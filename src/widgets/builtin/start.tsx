@@ -1,6 +1,8 @@
 import { Image, Pressable, View, store, type Style } from "@tarve/core";
 import { showDockMenu, type DockMenuItem } from "../../menu/dock-menu";
-import { openRunDialog, openStartMenu, openUri, signOut, sleep, toggleDesktop } from "../../native/desktop";
+import { openStartMenu, openUri, signOut, sleep } from "../../native/desktop";
+import { readWinX, type WinXEntry } from "../../native/winx";
+import { iconFor } from "../../services/icons";
 import { exePathOf, foregroundWindow, windowPid } from "../../native/win32";
 import { launch } from "../../services/windows";
 import { darken, devicePx, ui } from "../../theme";
@@ -19,17 +21,6 @@ const glyphs = {
   restart: { fluent: 0xe777 },
   moon: { fluent: 0xe708 },
   logout: { fluent: 0xf3b1 },
-  terminal: { fluent: 0xe756 },
-  shield: { fluent: 0xea18 },
-  monitor: { fluent: 0xe7f8 },
-  disk: { fluent: 0xeda2 },
-  network: { fluent: 0xe968 },
-  battery: { fluent: 0xe83f },
-  list: { fluent: 0xe71d },
-  chip: { fluent: 0xe950 },
-  activity: { fluent: 0xe9d9 },
-  run: { fluent: 0xe768 },
-  desktop: { fluent: 0xe7f4 },
 };
 
 /** The processes that draw the Start menu (and its search) on Windows 11. */
@@ -77,34 +68,22 @@ function run(...args: string[]) {
     runProcess(args);
 }
 
-/** The Windows "power user" menu (Win+X), as right-clicking the Start button shows it. */
+/** A Win+X entry's icon: the shell item a shell: argument opens (Run, Search…), else the shortcut's own. */
+function winxIcon(entry: WinXEntry): DockMenuItem["icon"] {
+  const image = iconFor(/^shell:/i.test(entry.args) ? entry.args : entry.path, 16);
+  return image ? { image } : glyphs.apps;
+}
+
+/** The Windows "power user" menu (Win+X), as right-clicking the Start button shows it, read from the WinX folders. */
 export function showStartMenu() {
-  const tools: DockMenuItem[] = [
-    { label: t("widgets.start.installedApps"), icon: glyphs.apps, onSelect: () => launch("ms-settings:appsfeatures") },
-    { label: t("widgets.start.powerOptions"), icon: glyphs.battery, onSelect: () => launch("ms-settings:powersleep") },
-    { label: t("widgets.start.eventViewer"), icon: glyphs.list, onSelect: () => launch("eventvwr.msc") },
-    { label: t("widgets.start.system"), icon: glyphs.monitor, onSelect: () => launch("ms-settings:about") },
-    { label: t("widgets.start.deviceManager"), icon: glyphs.chip, onSelect: () => launch("devmgmt.msc") },
-    { label: t("widgets.start.networkConnections"), icon: glyphs.network, onSelect: () => launch("ms-settings:network") },
-    { label: t("widgets.start.diskManagement"), icon: glyphs.disk, onSelect: () => launch("diskmgmt.msc") },
-    { label: t("widgets.start.computerManagement"), icon: glyphs.chip, onSelect: () => launch("compmgmt.msc") },
-    { label: "Terminal", icon: glyphs.terminal, onSelect: () => launch("wt.exe") },
-    {
-      label: "Terminal (Admin)",
-      icon: glyphs.shield,
-      // The shell's "runas" verb: the UAC prompt, as "Executar como administrador".
-      onSelect: () => openUri("wt.exe", undefined, "runas"),
-    },
-  ];
-  const shell: DockMenuItem[] = [
-    { label: t("widgets.start.taskManager"), icon: glyphs.activity, onSelect: () => launch("taskmgr.exe") },
-    { label: t("widgets.start.settings"), icon: "settings", onSelect: () => launch("ms-settings:") },
-    { label: t("widgets.start.fileExplorer"), icon: "folder", onSelect: () => launch("explorer.exe") },
-    // What Windows' own entry runs (WinX\Group2\2 - Search.lnk): the Search shell folder, which opens Search.
-    { label: t("widgets.start.search"), icon: "search", onSelect: () => openUri("shell:::{2559a1f8-21d7-11d4-bdaf-00c04f60b9f0}") },
-    { label: t("widgets.start.run"), icon: glyphs.run, onSelect: openRunDialog },
-  ];
-  // "Desligar ou sair" is a submenu on Windows; the dock menu lists its entries.
+  const groups = readWinX().map((group) =>
+    group.map((entry): DockMenuItem => ({
+      label: entry.label,
+      icon: winxIcon(entry),
+      onSelect: () => (entry.terminal ? openUri("wt.exe", undefined, entry.terminal) : launch(entry.path)),
+    })),
+  );
+  // "Desligar ou sair" is a submenu on Windows, above the last group; the dock menu lists its entries.
   const power: DockMenuItem[] = [
     { label: t("widgets.start.signOut"), icon: glyphs.logout, onSelect: signOut },
     { label: t("widgets.start.sleep"), icon: glyphs.moon, onSelect: sleep },
@@ -112,8 +91,8 @@ export function showStartMenu() {
     // Start's "Desligar" keeps Fast Startup (a hybrid shutdown) when it is on.
     { label: t("widgets.start.shutDown"), icon: glyphs.power, danger: true, onSelect: () => run("shutdown.exe", "/s", "/hybrid", "/t", "0") },
   ];
-  const desktop: DockMenuItem[] = [{ label: t("widgets.start.desktop"), icon: glyphs.desktop, onSelect: () => toggleDesktop() }];
-  showDockMenu({ title: t("widgets.start.start"), subtitle: t("widgets.start.quickLinkMenu"), sections: [tools, shell, power, desktop] });
+  const last = groups.length ? [groups[groups.length - 1]!] : [];
+  showDockMenu({ title: t("widgets.start.start"), subtitle: t("widgets.start.quickLinkMenu"), sections: [...groups.slice(0, -1), power, ...last] });
 }
 
 export default defineWidget({

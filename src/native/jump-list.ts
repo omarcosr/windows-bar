@@ -99,7 +99,7 @@ function takeWide(address: number): string {
 const wideBuffer = (buffer: Uint8Array) => decodeWide(buffer.buffer as ArrayBuffer, 0, buffer.length).replace(/\0.*$/s, "");
 
 /** "@shell32.dll,-1234" / "@{Package?ms-resource://…}" resolved as the shell shows it. */
-function indirect(text: string): string {
+export function indirect(text: string): string {
   if (!text.startsWith("@")) return text;
   const out = new Uint8Array(1024);
   return shlwapi.symbols.SHLoadIndirectString(encodeWide(text), out, 512, null) === 0 ? wideBuffer(out) : text;

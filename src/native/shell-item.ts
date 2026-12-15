@@ -44,6 +44,10 @@ export const PKEY = {
   appUserModelId: pkey("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3", 5),
   /** System.ItemNameDisplay: the name Explorer and Start show. */
   displayName: pkey("B725F130-47EF-101A-A5F1-02608C9EEBAC", 10),
+  /** System.Link.Arguments: the command-line arguments a shortcut passes. */
+  linkArguments: pkey("436F2667-14E2-4FEB-B30A-146C53B5B674", 100),
+  /** The Win+X menu's shortcut hash (VT_UI4): Explorer shows only WinX shortcuts whose hash matches. */
+  winxHash: pkey("FB8D2D7B-90D1-4E34-BF60-6EAC09922BBF", 2),
 };
 
 const IID_IPropertyStore = guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
@@ -115,20 +119,27 @@ export function programOfAppId(id: string): string {
 
 /** String properties of a shell item (a path or a shell: name), "" for the ones it lacks. */
 export function itemStrings(path: string, keys: Uint8Array[]): string[] {
+  return itemValues(path, keys).map((value) => (typeof value === "string" ? value : ""));
+}
+
+/** String (VT_LPWSTR) and unsigned (VT_UI4) properties of a shell item, null for the ones it lacks. */
+export function itemValues(path: string, keys: Uint8Array[]): (string | number | null)[] {
   ensureCom();
   const out = new BigUint64Array(1);
   if (shell32.symbols.SHGetPropertyStoreFromParsingName(encodeWide(path), null, 0 /* GPS_DEFAULT */, IID_IPropertyStore, new Uint8Array(out.buffer)) !== 0 || !out[0]) {
-    return keys.map(() => "");
+    return keys.map(() => null);
   }
   const store = Number(out[0]);
   try {
     return keys.map((key) => {
       const value = new Uint8Array(24);
       // IPropertyStore::GetValue: slot 5.
-      if (vcall(store, 5, ["ptr", "ptr"], key, value) !== 0) return "";
+      if (vcall(store, 5, ["ptr", "ptr"], key, value) !== 0) return null;
       try {
         const view = new DataView(value.buffer);
-        if (view.getUint16(0, true) !== 31 /* VT_LPWSTR */) return "";
+        const type = view.getUint16(0, true);
+        if (type === 19 /* VT_UI4 */) return view.getUint32(8, true);
+        if (type !== 31 /* VT_LPWSTR */) return null;
         const text = Number(view.getBigUint64(8, true));
         return text ? wideAt(text) : "";
       } finally {
@@ -137,6 +148,26 @@ export function itemStrings(path: string, keys: Uint8Array[]): string[] {
     });
   } finally {
     vcall(store, 2, []);
+  }
+}
+
+/** The name Explorer shows for a shell item (IShellItem::GetDisplayName, SIGDN_NORMALDISPLAY), "" when it has none. */
+export function displayName(path: string): string {
+  ensureCom();
+  const out = new BigUint64Array(1);
+  if (shell32.symbols.SHCreateItemFromParsingName(encodeWide(path), null, IID_IShellItem, new Uint8Array(out.buffer)) !== 0 || !out[0]) return "";
+  const item = Number(out[0]);
+  try {
+    out[0] = 0n;
+    // IShellItem::GetDisplayName: slot 5.
+    if (vcall(item, 5, ["u32", "ptr"], 0, new Uint8Array(out.buffer)) !== 0 || !out[0]) return "";
+    try {
+      return wideAt(Number(out[0]));
+    } finally {
+      ole32.symbols.CoTaskMemFree(Number(out[0]));
+    }
+  } finally {
+    vcall(item, 2, []);
   }
 }
 

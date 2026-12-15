@@ -1,4 +1,5 @@
 import { Column, Text } from "@tarve/core";
+import { showInputSwitcher } from "../../native/input-switcher";
 import { nextKeyboardLayout } from "../../native/status";
 import { foregroundApp, launch } from "../../services/windows";
 import { languagePoller, refreshLanguage, status } from "../../services/status";
@@ -8,15 +9,20 @@ import { defineWidget } from "../types";
 
 import { t } from "../../i18n";
 /**
- * Switches the app in front to the next input language, as Win+Space and the taskbar's language
- * button do: WM_INPUTLANGCHANGEREQUEST to its window (native/status.ts nextKeyboardLayout). The
- * indicator follows from HSHELL_LANGUAGE; the re-read is for a change the shell does not announce.
+ * Switches the app in front to the next input language: WM_INPUTLANGCHANGEREQUEST to its window
+ * (native/status.ts nextKeyboardLayout). The indicator follows from HSHELL_LANGUAGE; the re-read is
+ * for a change the shell does not announce.
  */
 function switchLanguage() {
   if (nextKeyboardLayout(foregroundApp())) setTimeout(refreshLanguage, 250);
 }
 
-/** The input language indicator ("POR / PTB2"); a click switches layouts like Win+Space. */
+/** Windows' input switcher panel, as the taskbar's language button opens it (native/input-switcher.ts). */
+function openInputSwitcher() {
+  showInputSwitcher(switchLanguage);
+}
+
+/** The input language indicator ("POR / PTB2"); a click opens Windows' input switcher like the taskbar's. */
 export default defineWidget({
   type: "tray-language",
   sideForm: "full",
@@ -39,7 +45,7 @@ export default defineWidget({
   View({ ctx, preview }) {
     const tip = () => [status.languageName || status.language, status.layout ? t("widgets.trayLanguage.keyboard", { layout: status.layout }) : "", t("widgets.trayLanguage.toSwitchPressWindows")];
     return (
-      <Tile onClick={switchLanguage} preview={preview} side="full" tip={{ id: `tip:${ctx.instanceId}`, lines: tip }}>
+      <Tile onClick={openInputSwitcher} preview={preview} side="full" tip={{ id: `tip:${ctx.instanceId}`, lines: tip }}>
         <Column style={{ align: "center", gap: ui.tile.lines.gap }}>
           <Text size={ui.tile.lines.primary} weight={600} color={ui.text} style={{ lineHeight: ui.tile.lines.lineHeight }}>
             {status.language || "–"}
