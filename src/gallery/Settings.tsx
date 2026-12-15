@@ -290,6 +290,9 @@ export function SettingsPage() {
             onChange={(v) => set("opacity", Math.round(v) / 100)}
           />
         </Setting>
+        <Setting label={t("settings.acrylic")} description={t("settings.acrylicDescription")}>
+          <Toggle checked={config.acrylic !== false} label={t("settings.acrylic")} onChange={(v) => set("acrylic", v)} />
+        </Setting>
         <Setting label={t("settings.joinWidgets")} description={t("settings.widgetsSideBySide")}>
           <Toggle checked={config.joinWidgets === true} label={t("settings.joinWidgets")} onChange={(v) => set("joinWidgets", v)} />
         </Setting>

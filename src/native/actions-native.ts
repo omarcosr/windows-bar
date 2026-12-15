@@ -238,6 +238,11 @@ function regDword(name: string): number | null {
   return advapi32.symbols.RegGetValueW(HKCU, PERSONALIZE, encodeWide(name), 0x10 /* RRF_RT_REG_DWORD */, null, new Uint8Array(data.buffer), new Uint8Array(size.buffer)) === 0 ? data[0]! : null;
 }
 
+/** Settings > Personalization > Colors "Transparency effects": off makes the taskbar solid. */
+export function readTransparency(): boolean {
+  return (regDword("EnableTransparency") ?? 1) !== 0;
+}
+
 /** Whether apps and Windows (taskbar, Start) use the light theme. */
 export function readTheme(): { appsLight: boolean; systemLight: boolean } {
   return { appsLight: (regDword("AppsUseLightTheme") ?? 1) !== 0, systemLight: (regDword("SystemUsesLightTheme") ?? 0) !== 0 };

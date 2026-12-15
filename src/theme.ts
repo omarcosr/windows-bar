@@ -157,6 +157,11 @@ export function dockBackground(opacity: number) {
   return a >= 1 ? ui.dock.background : `rgba(12,12,14,${a.toFixed(2)})`;
 }
 
+/** The tint over the bar's acrylic blur: the user's opacity, capped so the blur still shows through. */
+export function acrylicTint(opacity: number) {
+  return dockBackground(Math.min(opacity, 0.8));
+}
+
 /** `color` (rgb()/rgba()/#rrggbb) with its channels scaled by 1 - amount: 0.15 is 15% darker. */
 export function darken(color: string, amount = 0.15) {
   const k = 1 - amount;

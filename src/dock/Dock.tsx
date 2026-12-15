@@ -1,6 +1,6 @@
 import { Pressable, Row, Text, View, Window, darkTheme, store, type Child } from "@tarve/core";
 import { config, followsAppColor, reservesSpace, type WidgetInstance } from "../config";
-import { dockBackground, stripOverlapPx, ui } from "../theme";
+import { acrylicTint, dockBackground, stripOverlapPx, ui } from "../theme";
 import { mountWidget } from "../widgets/host";
 import { COMPACT_PAD } from "../widgets/ui";
 import { setFullForm } from "../widgets/form";
@@ -13,6 +13,13 @@ import { FluentGlyph } from "../menu/dock-menu";
 import { toggleDesktop } from "../native/desktop";
 import { currentExtra, dockCount, dockMetrics, dockRoom, fixedGroupSlots, inDockGroup, magnifying, magnifyRowProps, maxExtra, noteSlotWidth } from "../widgets/magnify";
 import { t } from "../i18n";
+import { readTransparency } from "../native/actions-native";
+import { onWatchChange } from "../native/shell-events";
+
+const transparency = store({ on: readTransparency() });
+onWatchChange(["personalize"], () => {
+  transparency.on = readTransparency();
+});
 export const DOCK_TITLE = "WindowsBar Dock";
 
 /**
@@ -259,6 +266,8 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
   const strip = inStrip && config.stripFollowsApp;
   // The full bar itself takes the app's colour (followsAppColor); its tiles stay dark.
   const tintedBar = full && docked && followsAppColor();
+  // Not over the app-coloured strip: the blur shows the windows behind the dock, not the strip.
+  const acrylic = config.acrylic && transparency.on && !strip;
   const stripMargin = config.bottomMargin;
   // Read during render, so a new colour renders the dock again.
   const stripColor = strip || tintedBar ? appColor.color : null;
@@ -485,7 +494,11 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
               gap: 0,
               padding: 0,
               radius: full ? 0 : ui.dock.radius,
-              background: tintedBar && sweep.base ? "rgba(0,0,0,0)" : dockBackground(config.opacity),
+              ...(tintedBar && sweep.base
+                ? { background: "rgba(0,0,0,0)" }
+                : acrylic
+                  ? { background: acrylicTint(config.opacity), windowBackdrop: "blur" as const }
+                  : { background: dockBackground(config.opacity) }),
               boxSizing: "border-box",
               shrink: 0,
             }}

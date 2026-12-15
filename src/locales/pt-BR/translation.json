@@ -63,6 +63,8 @@
     "autoHideDuration": "Duração da animação",
     "iconsAndWidgetsStay": "Ícones e widgets continuam sólidos.",
     "opacity": "Opacidade",
+    "acrylic": "Acrílico",
+    "acrylicDescription": "A barra desfoca o que está atrás dela, como a barra de tarefas, enquanto os efeitos de transparência do Windows estão ligados.",
     "joinWidgets": "Juntar widgets",
     "widgetsSideBySide": "Os widgets lado a lado viram um só cartão, separados por linhas finas.",
     "spaceBetweenWidgets": "Espaço entre widgets",

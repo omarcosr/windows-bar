@@ -63,6 +63,8 @@
     "autoHideDuration": "Animation duration",
     "iconsAndWidgetsStay": "Icons and widgets stay solid.",
     "opacity": "Opacity",
+    "acrylic": "Acrylic",
+    "acrylicDescription": "The bar blurs what is behind it, like the taskbar, while Windows transparency effects are on.",
     "joinWidgets": "Join widgets",
     "widgetsSideBySide": "Widgets side by side become a single card, separated by thin lines.",
     "spaceBetweenWidgets": "Space between widgets",

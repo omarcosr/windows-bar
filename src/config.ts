@@ -48,6 +48,8 @@ export interface DockConfig {
   barHeight: number;
   /** Opacity of the bar's background, 0–1; icons and widgets stay opaque. */
   opacity: number;
+  /** The bar blurs what is behind it (acrylic, like the taskbar) while Windows' transparency effects are on. */
+  acrylic: boolean;
   /** The dock slides away when the pointer leaves and comes back at the screen edge; no space is reserved. */
   autoHide: boolean;
   /** How long the pointer stays at the screen edge before the hidden dock comes back, in ms. */
@@ -103,6 +105,7 @@ export const defaultConfig = (): DockConfig => ({
   hoverPreview: true,
   showDesktop: true,
   opacity: 1,
+  acrylic: true,
   autoHide: false,
   autoHideShowDelay: 0,
   autoHideHideDelay: 400,
