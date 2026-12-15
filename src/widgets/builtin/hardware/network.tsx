@@ -36,7 +36,7 @@ function Chart(props: { down: readonly number[]; up: readonly number[]; width: n
 
 function Rate(props: { arrow: string; color: string; value: number }) {
   return (
-    <Row style={{ align: "center", gap: 3 }}>
+    <Row style={{ align: "center", gap: 3, lineHeight: ui.tile.lines.lineHeight }}>
       <Text size={10} weight={800} color={props.color}>
         {props.arrow}
       </Text>

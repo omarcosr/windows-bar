@@ -5,7 +5,7 @@ import { firstDayOfWeek } from "../../../native/clocks-zones";
 import { formatDate } from "../../../native/locale-format";
 import { clockTip } from "../../../services/clock-tooltip";
 import { weather, weatherLabel, weatherPoller } from "../../../services/weather";
-import { numeric, ui } from "../../../theme";
+import { lineBox, numeric, ui } from "../../../theme";
 import { DayMark, Tile } from "../../ui";
 import { defineWidget } from "../../types";
 import { Caption, clockMenu, clockState, hourFormatSetting, monthName, timeText, weekdayName, type HourFormat } from "./shared";
@@ -37,11 +37,14 @@ export const date = defineWidget({
   menu: clockMenu,
   View({ state, ctx, preview }) {
     const d = longDate(state.now);
+    const l = ui.tile.lines;
+    // The weekday's line closes up where both lines would not fit inside the tile's border (the 40–42 px bars).
+    const head = lineBox(l.primary + 3, 1.1) + lineBox(l.secondary, 1.15) <= ui.tile.height - 2 ? 1.1 : 1;
     return (
       <HoverTip id={`tip:${ctx.instanceId}`} tip={clockTip} disabled={preview}>
         <Tile icon={<DayMark now={state.now} />} padding={{ left: 12, right: 12 }} onClick={openNotificationCenter}>
           <Column style={{ gap: 0 }}>
-            <Text size={ui.tile.lines.primary + 3} weight={700} color={ui.text} style={{ lineHeight: 1.1 }}>
+            <Text size={ui.tile.lines.primary + 3} weight={700} color={ui.text} style={{ lineHeight: head }}>
               {d.head}
             </Text>
             <Text size={ui.tile.lines.secondary} weight={500} color={ui.muted} style={{ ...numeric, lineHeight: 1.15 }}>

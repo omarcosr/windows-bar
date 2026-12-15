@@ -45,7 +45,6 @@ export default defineWidget({
   View({ ctx, preview }) {
     return (
       <Tile
-        width={146}
         preview={preview}
         // As the CPU meter Task Manager leaves in the notification area: a click opens Task Manager.
         onClick={() => launch("taskmgr.exe")}

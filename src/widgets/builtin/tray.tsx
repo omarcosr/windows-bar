@@ -13,7 +13,9 @@ import {
 } from "../../menu/dock-menu";
 import { dragGhost, endDragGhost, moveDragGhost, startDragGhost } from "../../menu/drag-ghost";
 import { cursorPos } from "../../native/win32";
-import { windowPidOf } from "../../native/tray-host";
+import { isDoubleClick, pointIcon, windowPidOf } from "../../native/tray-host";
+import { readUserValue } from "../../native/shell-item";
+import { onShellEvent } from "../../native/shell-events";
 import { DockWindow } from "../../native/dock-window";
 import {
   acquireTaskbarHost,
@@ -28,7 +30,7 @@ import {
 import { launch, prettyName } from "../../services/windows";
 import { config } from "../../config";
 import { dockEdge, dockVertical } from "../../services/taskbar-prefs";
-import { ui } from "../../theme";
+import { devicePx, ui } from "../../theme";
 import { HitReach, Tile } from "../ui";
 import { HoverTip, hideTip, hoverTipAt } from "../../menu/hover-tip";
 import { defineWidget } from "../types";
@@ -36,8 +38,19 @@ import { defineWidget } from "../types";
 import { t } from "../../i18n";
 type InlineMode = "promoted" | "all" | "none";
 
-/** Tray icons follow the icon size setting (18 px at 100%). */
-const trayIcon = () => Math.round((18 * Math.max(0.7, Math.min(1.3, Number(config.iconScale ?? 100) / 100))) / 2) * 2;
+/**
+ * Tray icons at the size Windows draws them, the small-icon size (SM_CXSMICON: 16 px at 100 %) on
+ * whole device pixels, so an icon made at that size is not resampled; the icon size setting scales it.
+ */
+const trayIcon = () => devicePx(16 * Math.max(0.7, Math.min(1.3, Number(config.iconScale ?? 100) / 100)));
+
+const TRAY_NOTIFY = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\TrayNotify";
+/** Windows 11's "Hidden icon menu" (Settings > Personalization > Taskbar > Other system tray icons); off (0) puts every icon on the taskbar, with no arrow. */
+const readChevron = () => readUserValue(TRAY_NOTIFY, "SystemTrayChevronVisibility", "dword") !== 0;
+const trayPrefs = store({ chevron: true });
+
+/** The last click on a bar icon: the next one may complete a double click (isDoubleClick). */
+let lastClick: { key: string; at: number; x: number; y: number } | null = null;
 
 /**
  * Moving icons between the taskbar and the hidden-icons flyout by dragging, as on Windows 11: the
@@ -155,7 +168,10 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
   const { icon } = props;
   // A version-4 icon without NIF_SHOWTIP draws its own popup (NIN_POPUPOPEN): no standard tooltip.
   const popup = ownsPopup(icon);
-  const onHover = (hovered: boolean) => hoverTrayIcon(icon, hovered && !trayDrag.key);
+  const onHover = (hovered: boolean) => {
+    if (hovered && !trayDrag.key) pointIcon(icon, cursorPos());
+    hoverTrayIcon(icon, hovered && !trayDrag.key);
+  };
   const drag = props.movable
     ? {
         draggable: true,
@@ -212,7 +228,10 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
     : undefined;
   const onClick = () => {
     hideTip();
-    clickTrayIcon(icon, "left");
+    const click = { key: icon.key, at: performance.now(), ...cursorPos() };
+    const double = lastClick?.key === icon.key && isDoubleClick(lastClick, click);
+    lastClick = double ? null : click;
+    clickTrayIcon(icon, double ? "double" : "left");
   };
   const onContextMenu = () => {
     hideTip();
@@ -273,6 +292,8 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
 const label = (icon: TrayIcon) => icon.tip.split("\n")[0]!.trim() || (icon.exe ? prettyName(icon.exe) : t("widgets.tray.icon"));
 
 const OVERFLOW_MENU = "tray-overflow";
+/** The hidden-icons flyout draws its icons at the small-icon size too (SM_CXSMICON, 16 px), as Windows' does. */
+const FLYOUT_ICON = 16;
 
 /** The overflow arrow's Fluent glyph per dock edge: ChevronUp, ChevronDown, ChevronRight, ChevronLeft. */
 const ARROWS = { bottom: 0xe70e, top: 0xe70d, left: 0xe76c, right: 0xe76b } as const;
@@ -311,6 +332,7 @@ function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec & { id: 
     // Each icon in the flyout has its popup, as in Windows' overflow: the app's own one
     // (NIN_POPUPOPEN / NIN_POPUPCLOSE) or the standard tooltip with its tip text, above the icon.
     onHover: (hovered) => {
+      if (hovered) pointIcon(icon, cursorPos());
       if (ownsPopup(icon)) return hoverTrayIcon(icon, hovered);
       hoverTipAt(`tip:tray-overflow:${icon.key}`, () => tipLines(icon), hovered, () => gridCellRect(OVERFLOW_MENU, index));
     },
@@ -322,8 +344,8 @@ function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec & { id: 
             endTrayPopup();
             settle();
             trayDrag.key = icon.key;
-            // Lifted from its cell: the copy starts exactly over it (GridPanel draws icons at 20 px).
-            startDragGhost(icon.image, 20, gridCellRect(OVERFLOW_MENU, index));
+            // Lifted from its cell: the copy starts exactly over it, at the flyout's icon size.
+            startDragGhost(icon.image, FLYOUT_ICON, gridCellRect(OVERFLOW_MENU, index));
           },
           move: () => {
             moveDragGhost();
@@ -352,7 +374,7 @@ function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec & { id: 
         }
       : undefined,
   }));
-  return { id: OVERFLOW_MENU, title: t("widgets.tray.hiddenIcons"), sections: [items], grid: true };
+  return { id: OVERFLOW_MENU, title: t("widgets.tray.hiddenIcons"), sections: [items], grid: true, gridIconSize: FLYOUT_ICON };
 }
 
 /** The row's buttons, with the gap where a dragged icon will land (slot among the others). */
@@ -402,6 +424,16 @@ export default defineWidget({
   ],
   setup(ctx) {
     ctx.onDispose(acquireTaskbarHost());
+    const chevron = () => {
+      const next = readChevron();
+      if (next !== trayPrefs.chevron) trayPrefs.chevron = next;
+    };
+    chevron();
+    ctx.onDispose(
+      onShellEvent((event) => {
+        if (event.type === "setting") chevron();
+      }),
+    );
     return {};
   },
   menu() {
@@ -414,7 +446,9 @@ export default defineWidget({
     const icons = tray.icons.filter((i) => !i.hidden && i.image);
     const mode = ctx.config.inline;
     const order = ctx.config.order;
-    const inline = applyOrder(mode === "all" ? icons : mode === "none" ? [] : icons.filter((i) => i.promoted), order);
+    // "Like Windows" with Windows' hidden-icon menu off: every icon on the bar and no arrow, as the taskbar shows them.
+    const allShown = mode === "promoted" && !trayPrefs.chevron;
+    const inline = applyOrder(mode === "all" || allShown ? icons : mode === "none" ? [] : icons.filter((i) => i.promoted), order);
     const overflow = icons.filter((i) => !inline.includes(i));
     // A drop the registry has now applied: the icon is where it landed, so the gap and the copy go.
     if (trayDrag.arriving && inline.some((i) => i.key === trayDrag.arriving)) queueMicrotask(settle);
@@ -425,7 +459,7 @@ export default defineWidget({
     const arrow = `tray-overflow:${ctx.instanceId}`;
     const row = `tray-icons:${ctx.instanceId}`;
     // Moving icons only means something while Windows' own choice decides what shows.
-    const movable = mode === "promoted" && !preview;
+    const movable = mode === "promoted" && !allShown && !preview;
     const zones = movable ? [arrow, row] : [];
     const placer: Placer | undefined = movable
       ? {
@@ -480,6 +514,7 @@ export default defineWidget({
       : {};
     return (
       <Tile padding={{ left: 4, right: 4 }} gap={0} side="full">
+        {allShown ? null : (
         <Pressable
           id={preview ? undefined : arrow}
           onClick={() => overflow.length && openOverflow(overflow, arrow, zones)}
@@ -501,6 +536,7 @@ export default defineWidget({
           {/* Pointing to where the flyout opens: up, or down / right / left on the other edges. */}
           <FluentGlyph code={preview ? 0xe70e : ARROWS[dockEdge()]} size={12} color={ui.text} />
         </Pressable>
+        )}
         {inline.length || (movable && trayDrag.slot >= 0) ? (
           <View id={preview ? undefined : row} style={{ direction: vertical ? "column" : "row", align: "center", gap: 0 }}>
             {rowChildren(inline, preview, movable, placer)}

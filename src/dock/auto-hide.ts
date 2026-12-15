@@ -1,6 +1,6 @@
 import { config } from "../config";
-import { cursorPos, monitorOf, windowRect } from "../native/win32";
-import type { DockWindow } from "../native/dock-window";
+import { cursorPos, monitorOf, mouseButtonDown, windowRect } from "../native/win32";
+import { shellSurfaceInFront, type DockWindow } from "../native/dock-window";
 import { dockEdge } from "../services/taskbar-prefs";
 import { dockUi } from "./state";
 
@@ -29,14 +29,18 @@ function show(dock: DockWindow) {
  * Auto-hide driven by the dock itself, not Windows' auto-hide AppBar slot (Explorer's hidden taskbar
  * holds the bottom edge's only one, docs/taskbar-gaps.md §6): the pointer is checked every TICK_MS,
  * the dock comes back when it touches the screen edge the dock sits on and leaves once it has been
- * off the dock for the hide delay. It stays while a menu, preview or flyout of the dock is open.
+ * off the dock for the hide delay. It stays while a menu, preview or flyout of the dock is open,
+ * while a press that began on it is held (a drag), and while Start, Search or a taskbar flyout is
+ * in front, as the taskbar does.
  */
 export function startAutoHide(dock: () => DockWindow | undefined, busy: () => boolean) {
   let since = 0;
+  let wasDown = false;
+  let held = false;
   setInterval(() => {
     const d = dock();
     if (!d) return;
-    if (!config.autoHide || dockUi.editing || busy()) {
+    if (!config.autoHide || dockUi.editing || busy() || shellSurfaceInFront(false)) {
       since = 0;
       if (dockUi.autoHidden) show(d);
       return;
@@ -61,7 +65,10 @@ export function startAutoHide(dock: () => DockWindow | undefined, busy: () => bo
       : edge === "top" ? inX && p.y < r.bottom && p.y >= m.top - 1
       : edge === "left" ? inY && p.x < r.right && p.x >= m.left - 1
       : inY && p.x >= r.left && p.x <= m.right;
-    const flip = dockUi.autoHidden ? atEdge : !onDock;
+    const down = mouseButtonDown();
+    if (down !== wasDown) held = down && !dockUi.autoHidden && onDock;
+    wasDown = down;
+    const flip = dockUi.autoHidden ? atEdge : !onDock && !held;
     if (!flip) {
       since = 0;
       return;

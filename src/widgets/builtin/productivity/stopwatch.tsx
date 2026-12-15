@@ -103,7 +103,7 @@ export default defineWidget({
       };
       return (
         <HoverTip id={`tip:${ctx.instanceId}`} tip={tip} disabled={preview}>
-          <Tile icon={<FluentGlyph code={0xe916} size={ui.app.icon - 4} color={ui.text} />} value={clockTenths(ms)} valueColor={ms || state.running ? ui.text : ui.muted} width={156} onClick={a?.toggle}>
+          <Tile icon={<FluentGlyph code={0xe916} size={ui.app.icon - 4} color={ui.text} />} value={clockTenths(ms)} valueColor={ms || state.running ? ui.text : ui.muted} onClick={a?.toggle} style={{ minWidth: 156 }}>
             <Stack
               label={laps ? tr("widgets.productivity.stopwatch.lap3", { laps, p1: clockTenths(lapTime) }) : state.running ? tr("widgets.productivity.stopwatch.stopwatch") : ms ? tr("widgets.productivity.stopwatch.paused2") : tr("widgets.productivity.stopwatch.stopwatch")}
             value={clockTenths(ms)}

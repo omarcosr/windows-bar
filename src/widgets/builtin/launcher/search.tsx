@@ -2,7 +2,7 @@ import { Pressable, Text, View } from "@tarve/core";
 import { openRunDialog, openStartMenu } from "../../../native/desktop";
 import { launch } from "../../../services/windows";
 import { ui } from "../../../theme";
-import { Tile, iconHover } from "../../ui";
+import { Tile, axisBox, iconHover } from "../../ui";
 import { defineWidget } from "../../types";
 import { SEARCH_TYPE, dockIndex, dockMetrics, inDockGroup, magnifyStyles, searchLook, searchSlots } from "../../magnify";
 import { Glyph, fluentGlyph } from "./shared";
@@ -69,8 +69,7 @@ export default defineWidget({
           onClick={onClick}
           style={{
             position: "relative",
-            width: ui.app.slot,
-            height: ui.tile.height,
+            ...axisBox(ui.app.slot, ui.tile.height),
             radius: 10,
             align: "center",
             justify: "center",

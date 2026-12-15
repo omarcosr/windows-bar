@@ -18,12 +18,12 @@
     "build:node": "bunx tarve build src/main.tsx --runtime node --outfile dist/node/WindowsBar.exe"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.4",
+    "@types/bun": "1.4.5",
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@tarve/core": "0.13.7",
-    "i18next": "^27.2.9"
+    "@tarve/core": "0.16.0",
+    "i18next": "27.2.11"
   },
   "version": "0.8.0",
   "tarve": {

@@ -1,4 +1,4 @@
-import type { AppHandle } from "@tarve/core";
+import type { AppHandle, ScreenInfo } from "@tarve/core";
 import { dlopen, type Pointer } from "./ffi";
 import {
   monitorOf,
@@ -46,15 +46,18 @@ export function cloak(hwnd: HWND, on: boolean) {
 
 /** Processes that draw the shell's own surfaces: Start, Search and the taskbar's flyouts. */
 const SHELL_HOSTS = /\\(StartMenuExperienceHost|SearchHost|SearchApp|ShellExperienceHost|ShellHost)\.exe$/i;
-/** Explorer's own shell windows (the taskbar, Task View / Alt+Tab), not its File Explorer windows. */
-const EXPLORER_SHELL = new Set(["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame"]);
+/** Explorer's taskbar windows: in front while the keyboard is on the taskbar. */
+const EXPLORER_TASKBAR = new Set(["Shell_TrayWnd", "Shell_SecondaryTrayWnd"]);
+/** Explorer's Task View / Alt+Tab windows. */
+const EXPLORER_SWITCHER = new Set(["XamlExplorerHostIslandWindow", "MultitaskingViewFrame"]);
 const shellHosts = new Map<number, boolean>();
 
-/** Whether the window in front is part of the shell (Start, Search, a flyout, Task View). */
-function shellSurfaceInFront() {
+/** Whether the window in front is part of the shell (Start, Search, a flyout, the taskbar; Task View with `switcher`). */
+export function shellSurfaceInFront(switcher = true) {
   const fg = foregroundWindow();
   if (!fg) return false;
-  if (EXPLORER_SHELL.has(windowClass(fg))) return true;
+  const cls = windowClass(fg);
+  if (EXPLORER_TASKBAR.has(cls) || (switcher && EXPLORER_SWITCHER.has(cls))) return true;
   const pid = windowPid(fg);
   let host = shellHosts.get(pid);
   if (host === undefined) {
@@ -313,7 +316,9 @@ export class DockWindow {
     if (this.#disposed) return;
     const run = ++this.#layoutRun;
     const full = this.#options.mode === "full";
-    const screen = await this.#app.screen().catch(() => undefined);
+    // The dock stands in for the main taskbar, which Explorer keeps on the primary display and moves
+    // to the display the user makes the main one.
+    const screen = (await this.#app.screens().catch(() => undefined))?.screens.find((s) => s.primary);
     if (run !== this.#layoutRun || this.#disposed) return;
     if (screen) this.#scale = screen.scale;
 
@@ -336,6 +341,7 @@ export class DockWindow {
       if (!this.#size.width) return;
       // The window spans the reserved strip and the view adds the margins.
       const thickness = this.#options.barHeight + (full ? 0 : this.#options.bottomMargin * 2);
+      if (screen) this.#moveToScreen(screen, edge);
       this.#dock(edge, thickness, edge === "bottom" ? this.#options.stripOverlap : 0);
       return;
     }
@@ -387,6 +393,32 @@ export class DockWindow {
 
   #dockSettle: ReturnType<typeof setTimeout> | undefined;
   #dockPending = false;
+  /** The display the docked window was last moved off to the primary one (its monitor rect). */
+  #movedTo = "";
+
+  /**
+   * An AppBar docks on the display its window is on: off `screen`, the strip is released and the
+   * window moved to `screen`'s `edge`, so #dock reserves it there. Once per display it is moved
+   * off: every docking changes a work area, which runs layout() again (app.onScreensChange). The
+   * primary display always starts at 0,0, so the display left behind tells the moves apart.
+   */
+  #moveToScreen(screen: ScreenInfo, edge: TaskbarEdge) {
+    const m = monitorOf(this.#hwnd).monitor;
+    const key = `${m.left},${m.top},${m.right},${m.bottom}`;
+    if ((m.left === screen.x && m.top === screen.y) || this.#movedTo === key) return;
+    this.#movedTo = key;
+    this.#unreserve();
+    const r = windowRect(this.#hwnd);
+    const width = Math.min(r.right - r.left, screen.width);
+    const height = Math.min(r.bottom - r.top, screen.height);
+    this.#app.setBounds({
+      x: edge === "right" ? screen.x + screen.width - width : screen.x,
+      y: edge === "bottom" ? screen.y + screen.height - height : screen.y,
+      width,
+      height,
+      physical: true,
+    });
+  }
 
   #applyDock() {
     this.#app.appBar(this.#reservedEdge, { size: this.#reserved, overlap: this.#overlap });
@@ -481,9 +513,13 @@ export class DockWindow {
     }
   }
 
-  /** Explorer's ABN_FULLSCREENAPP for this screen (see shell-events.ts). */
+  /**
+   * Explorer's ABN_FULLSCREENAPP (see shell-events.ts). It names no monitor, and one for an app on
+   * another display stays set while any window of this one comes in front: it counts only when the
+   * window in front as it arrives (the full-screen app) is on the dock's screen.
+   */
   setShellFullscreen(on: boolean) {
-    this.#shellFullscreen = on;
+    this.#shellFullscreen = on && this.#foregroundOnOwnScreen();
     this.checkFullscreen();
   }
 

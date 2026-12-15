@@ -5,7 +5,7 @@ import { refreshWidget, remoteJson as getJson } from "../../../services/remote";
 import { numeric, ui } from "../../../theme";
 import { Meter, Sparkline, Tile } from "../../ui";
 import { BrandIcon, type BrandName } from "../../brand-icons";
-import { oneRow } from "../finance/shared";
+import { TITLE_ROW, chartRow, oneRow } from "../finance/shared";
 import { defineWidget } from "../../types";
 import type { DockMenuItem } from "../../../menu/dock-menu";
 import { Badge, Title, Trend, changeLine, compact, errorText, percentChange, refreshNow, registerRefresh, sourceLines, Stat } from "./common";
@@ -44,6 +44,9 @@ const periodSetting = {
 
 const periodOf = (value: unknown) => (String(value) === "30" ? 30 : 7);
 
+/** The second row of a two-row tile: 18 px, less where it and the title row would not fit inside the tile's border. */
+const chartHeight = () => Math.min(18, chartRow());
+
 /** Shared tile: brand, title, big number, sparkline + trend. */
 function MetricTile(props: {
   color: string;
@@ -65,7 +68,7 @@ function MetricTile(props: {
   return (
     <Tile icon={props.logo ? <BrandIcon brand={props.logo} /> : <Badge color={props.color} letter={props.letter} fg={props.fg} size={ui.app.icon} />} value={props.value} width={176} onClick={props.onClick} tip={props.tip} preview={props.preview}>
       <Column style={{ flex: 1, gap: 2 }}>
-        <Row style={{ align: "center", gap: 6 }}>
+        <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
           <Badge color={props.color} letter={props.letter} fg={props.fg} size={14} />
           <Title text={props.title} demo={props.demo} error={props.error} />
           {oneRow() && props.change !== null ? <Trend change={props.change} /> : null}
@@ -73,8 +76,8 @@ function MetricTile(props: {
             {props.value}
           </Text>
         </Row>
-        <Row style={{ align: "center", gap: 6, height: 18, display: oneRow() ? "none" : "flex" }}>
-          <Sparkline values={props.series} width={props.change === null ? 156 : 112} height={18} color={props.sparkColor ?? ui.green} />
+        <Row style={{ align: "center", gap: 6, height: chartHeight(), display: oneRow() ? "none" : "flex" }}>
+          <Sparkline values={props.series} width={props.change === null ? 156 : 112} height={chartHeight()} color={props.sparkColor ?? ui.green} />
           {props.change === null ? null : (
             <View style={{ flex: 1, align: "end" }}>
               <Trend change={props.change} />
@@ -165,13 +168,17 @@ const linear = defineWidget({
       ...sourceLines(state, tr("widgets.online.services.linearApiGraphql"), tr("widgets.online.services.clickToOpenLinear")),
     ];
     return (
-      <Tile icon={<BrandIcon brand="linear" />} value={String(state.issues.length)} width={150} onClick={() => launch("https://linear.app")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
+      <Tile icon={<BrandIcon brand="linear" />} value={String(state.issues.length)} onClick={() => launch("https://linear.app")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview} style={{ minWidth: 150 }}>
         <Column style={{ flex: 1, gap: 1 }}>
-          <Row style={{ align: "center", gap: 6 }}>
-            <Badge color="#5e6ad2" letter="L" size={14} />
-            <Title text="Linear" demo={state.demo} error={state.error} />
-          </Row>
+          {/* One row on a 28-32 px tile (oneRow): the badge beside the counts; the title is in the tip. */}
+          {oneRow() ? null : (
+            <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
+              <Badge color="#5e6ad2" letter="L" size={14} />
+              <Title text="Linear" demo={state.demo} error={state.error} />
+            </Row>
+          )}
           <Row style={{ align: "center", gap: 8 }}>
+            {oneRow() ? <Badge color="#5e6ad2" letter="L" size={14} /> : null}
             <Stat label="minhas" value={String(state.issues.length)} />
             <Stat label={tr("widgets.online.services.inProgress2")} value={String(started)} color={started ? "#f2c94c" : ui.text} />
           </Row>
@@ -394,14 +401,14 @@ const resend = defineWidget({
     return (
       <Tile icon={<BrandIcon brand="resend" />} value={compact(state.sent)} width={176} onClick={() => launch("https://resend.com/emails")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         <Column style={{ flex: 1, gap: 2 }}>
-          <Row style={{ align: "center", gap: 6 }}>
+          <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
             <Badge color="#000" letter="R" size={14} />
             <Title text="Resend" demo={state.demo} error={state.error} />
             <Text size={12} weight={700} color={ui.text} style={numeric}>
               {compact(state.sent)}
             </Text>
           </Row>
-          <Row style={{ align: "center", gap: 6, height: 18, display: oneRow() ? "none" : "flex" }}>
+          <Row style={{ align: "center", gap: 6, height: chartHeight(), display: oneRow() ? "none" : "flex" }}>
             <Meter value={rate / 100} width={84} color={rate >= 95 ? ui.green : rate >= 80 ? ui.orange : ui.danger} />
             <View style={{ flex: 1, align: "end" }}>
               <Text size={10} weight={700} color={rate >= 95 ? ui.green : ui.text} style={numeric}>

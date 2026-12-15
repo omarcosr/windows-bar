@@ -1,4 +1,4 @@
-import { createApp, requestSingleInstance, type AppHandle } from "@tarve/core";
+import { createApp, requestSingleInstance, type AppHandle, type ScreenInfo } from "@tarve/core";
 import appIcon from "../assets/icon.png";
 import { config, followsAppColor, onConfigSaved, reservesSpace, saveConfig } from "./config";
 import { startAutoHide } from "./dock/auto-hide";
@@ -17,6 +17,7 @@ import { hidePreview, initWindowPreview, previewOpen } from "./menu/window-previ
 import { DockWindow } from "./native/dock-window";
 import { waitForProcessExit } from "./native/process-wait";
 import { HSHELL, onShellEvent, startShellEvents } from "./native/shell-events";
+import { setDockScale } from "./native/shell-icon";
 import { explorerTray, showOwnWindowOnTaskbar, windowExists } from "./native/win32";
 import { probeEvents } from "./runtime/perf-probe";
 import { run, sleep } from "./runtime/proc";
@@ -217,6 +218,16 @@ setGalleryOpener(() => openGallery());
 await app.ready;
 probeEvents("dock", app);
 
+// The dock lays itself on the primary display (DockWindow.layout): it snaps to that display's
+// pixels and reads its icons at them. A new scale gives the strip another overlap (stripOverlapPx);
+// a window not attached yet reads its options then.
+const followScale = (screens: readonly ScreenInfo[]) => {
+  const primary = screens.find((s) => s.primary);
+  if (primary && setDockScale(primary.scale) && dockWindow) applyNative();
+};
+void app.screens().then(({ screens }) => followScale(screens));
+app.onScreensChange(followScale);
+
 watchTaskbarPrefs();
 /**
  * Covers the 1–2 px frame line of the app above the strip. Constant while the strip is on, also
@@ -302,10 +313,23 @@ if (!explorerTray()) {
     if (explorerTray()) done();
   });
 }
+// Settings changed in the gallery (saved) or in Windows (taskbar alignment, height) apply to the
+// native window right away; nothing is polled.
+let applied = JSON.stringify(nativeOptions());
+const applyNative = () => {
+  const next = JSON.stringify(nativeOptions());
+  if (next === applied) return;
+  applied = next;
+  dockWindow?.update(nativeOptions());
+};
 dockWindow = DockWindow.attach(app, nativeOptions());
-// The logical length of the dock's edge of its monitor (its width, or height on a side edge): the room the dock may take.
+// Started (or restarted by an update) under a full-screen app: no shell event comes until it changes.
+dockWindow.checkFullscreen();
+// The logical length of the dock's edge of its monitor, the primary one (DockWindow.layout): its
+// width, or height on a side edge, the room the dock may take.
 const followScreen = () =>
-  void app.screen().then((screen) => {
+  void app.screens().then(({ screens }) => {
+    const screen = screens.find((s) => s.primary);
     const width = screen ? (dockVertical() ? screen.height : screen.width) / screen.scale : 0;
     if (width && Math.abs(dockRoom.screen - width) > 0.5) dockRoom.screen = width;
   });
@@ -330,15 +354,6 @@ await initWidgetPeek(app);
 await initMediaFlyout(app);
 await initChartPanel(app);
 
-// Settings changed in the gallery (saved) or in Windows (taskbar alignment, height) apply to the
-// native window right away; nothing is polled.
-let applied = JSON.stringify(nativeOptions());
-const applyNative = () => {
-  const next = JSON.stringify(nativeOptions());
-  if (next === applied) return;
-  applied = next;
-  dockWindow?.update(nativeOptions());
-};
 onConfigSaved(applyNative);
 onTaskbarPrefsChange(applyNative);
 // A new edge turns the room along it from the screen's width to its height or back.

@@ -606,8 +606,15 @@ function onCoreMessage(event: MessageWindowEvent, registryIds: WatchId[], folder
   else if (msg === WM_DISPLAYCHANGE) emit({ type: "display" });
   // Our own tray host broadcasts TaskbarCreated too: only a new Explorer process counts, the first one
   // included (the dock started at logon before Explorer: main.tsx waits for it).
-  else if (msg === core?.messageIds.TaskbarCreated && hookExplorer()) emit({ type: "explorerRestarted" });
+  else if (msg === core?.messageIds.TaskbarCreated && hookExplorer()) {
+    // A new Explorer knows no AppBars: register again for ABN_FULLSCREENAPP.
+    registerAppBar?.();
+    emit({ type: "explorerRestarted" });
+  }
 }
+
+/** Registers the ABN_FULLSCREENAPP AppBar with the running Explorer (set by startShellEvents). */
+let registerAppBar: (() => void) | undefined;
 
 const guid = (s: string) => {
   const h = s.replace(/-/g, "");
@@ -655,7 +662,8 @@ export function startShellEvents(onEvent: (event: ShellEvent) => void) {
   a.setUint32(0, 48, true);
   a.setBigUint64(8, core.hwnd, true);
   a.setUint32(16, APPBAR_CALLBACK, true);
-  shell.symbols.SHAppBarMessage(0 /* ABM_NEW */, abd);
+  registerAppBar = () => shell.symbols.SHAppBarMessage(0 /* ABM_NEW */, abd);
+  registerAppBar();
   closers.push(() => shell.symbols.SHAppBarMessage(1 /* ABM_REMOVE */, abd));
   // Every percent of charge and every plug/unplug, as the taskbar's battery icon follows them; the panel
   // brightness the quick settings slider follows, and the display turning off or on. Windows sends each

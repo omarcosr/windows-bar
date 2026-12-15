@@ -24,7 +24,7 @@ export const WIDGET_DRAG = "widget:";
 
 /** The widget a drag carries: from its own node's id, or the tile drag in progress. */
 function draggedWidget(source: string, prefix: string): string | null {
-  // First: a tile's node may be unnamed, and then its id derives from the slot's ("widget:<id>/children/0").
+  // First: a tile's node may be unnamed, and then its id derives from the slot's ("widget:<id>/0" or "widget:<id>/c").
   if (prefix === WIDGET_DRAG && widgetDrag.tile && widgetDrag.source) return widgetDrag.source;
   if (!source.startsWith(prefix)) return null;
   const id = source.slice(prefix.length);

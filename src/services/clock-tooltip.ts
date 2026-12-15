@@ -6,13 +6,15 @@ const dayKey = (d: Date, timeZone?: string) => d.toLocaleDateString("en-CA", { t
 
 /**
  * What the Windows clock's hover tip says: the long date and the time in the user's regional
- * formats, then each of Windows' additional clocks ("Tóquio: 02:35 · amanhã").
+ * formats, then each of Windows' additional clocks ("Tóquio: 02:35 · amanhã"). With additional
+ * clocks, Windows heads the local date and time with "Local time".
  */
 export function clockTip(): string[] {
   const now = new Date();
-  const lines = [formatDate(now, "long"), formatTime(now)];
+  const clocks = additionalClocks(now);
+  const lines = [...(clocks.length ? [t("services.clockTooltip.localTime")] : []), formatDate(now, "long"), formatTime(now)];
   const today = dayKey(now);
-  for (const clock of additionalClocks(now)) {
+  for (const clock of clocks) {
     // The zone's wall clock, read as UTC so the local zone does not shift it again.
     const there = new Date(now.getTime() + clock.offset * 60_000);
     const day = dayKey(there, "UTC");

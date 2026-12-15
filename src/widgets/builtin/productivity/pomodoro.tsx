@@ -148,7 +148,7 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       const button = buttonSize();
       return (
         <HoverTip id={`tip:${ctx.instanceId}`} tip={tip} disabled={preview}>
-          <Tile width={ui.tile.height >= 46 ? 160 : 150} onClick={a?.toggle} background={flashBackground(state)} padding={{ left: 8, right: 8 }}>
+          <Tile onClick={a?.toggle} background={flashBackground(state)} padding={{ left: 8, right: 8 }} style={{ minWidth: ui.tile.height >= 46 ? 160 : 150 }}>
             <Ring value={progress} size={size} color={PHASE_COLOR[state.phase]} label={String(round)} />
             <Stack label={state.running || state.left !== state.total ? PHASE_LABEL[state.phase] : t("widgets.productivity.pomodoro.ready", { p0: PHASE_LABEL[state.phase] })} value={clock(left)} />
           <RoundButton size={button} onClick={() => a?.skip()}>

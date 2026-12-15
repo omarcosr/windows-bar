@@ -3,7 +3,7 @@ import { HoverTip } from "../../../menu/hover-tip";
 import { openNotificationCenter } from "../../../native/desktop";
 import { formatDate, formatDayMonth } from "../../../native/locale-format";
 import { clockTip } from "../../../services/clock-tooltip";
-import { numeric, ui } from "../../../theme";
+import { lineBox, numeric, ui } from "../../../theme";
 import { Tile, compactView } from "../../ui";
 import { defineWidget } from "../../types";
 import { Colon, SegmentDigit, clockMenu, clockParts, clockState, hourFormatSetting, monthName, timeText, weekdayName, type HourFormat } from "./shared";
@@ -172,6 +172,9 @@ export const segment = defineWidget({
     const color = segmentColors[ctx.config.color as keyof typeof segmentColors] ?? ui.green;
     const h = Math.round(ui.tile.height * 0.56);
     const digits = (s: string, size = h) => s.padStart(2, " ").split("").map((c) => <SegmentDigit digit={c} h={size} color={color} />);
+    // AM/PM on a third line where three fit inside the tile's border, else after the weekday.
+    const third = !!p.suffix && 3 * lineBox(9, 1.15) <= ui.tile.height - 2;
+    const day = weekdayName(now).toUpperCase();
     // Minimal (side-edge column): the hours over the minutes.
     const stacked = (
       <Column style={{ gap: 3, align: "center" }}>
@@ -189,12 +192,12 @@ export const segment = defineWidget({
           </Row>
           <Column style={{ gap: 0 }}>
             <Text size={9} weight={700} color={color} style={{ lineHeight: 1.15 }}>
-              {weekdayName(now).toUpperCase()}
+              {p.suffix && !third ? `${day} ${p.suffix}` : day}
             </Text>
             <Text size={9} weight={600} color={ui.muted} style={{ ...numeric, lineHeight: 1.15 }}>
               {`${now.getDate()} ${monthName(now).toUpperCase()}`}
             </Text>
-            {p.suffix ? (
+            {third ? (
               <Text size={9} weight={600} color={ui.muted} style={{ lineHeight: 1.15 }}>
                 {p.suffix}
               </Text>

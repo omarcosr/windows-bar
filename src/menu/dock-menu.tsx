@@ -17,7 +17,8 @@ import {
 } from "@tarve/core";
 import { DockWindow, cloak } from "../native/dock-window";
 import { raiseDragGhost } from "./drag-ghost";
-import { activateDesktop, activateWindow, foregroundWindow, isWindowVisible, popupMenuVisible, windowPid, type HWND } from "../native/win32";
+import { activateDesktop, activateWindow, cursorPos, foregroundWindow, isWindowVisible, popupMenuVisible, windowPid, type HWND } from "../native/win32";
+import { isDoubleClick } from "../native/tray-host";
 import { ui } from "../theme";
 import { onShellEvent, watchMenuPopups } from "../native/shell-events";
 
@@ -55,6 +56,8 @@ export interface DockMenuSpec {
    * close it; it closes when something else comes to the front, a press lands outside or Esc.
    */
   grid?: boolean;
+  /** The grid's icon size in logical px, drawn on whole device pixels of the menu's monitor (20 when unset). */
+  gridIconSize?: number;
   /** Names a live menu, so its owner can refresh it while open (updateDockMenu). */
   id?: string;
 }
@@ -219,16 +222,16 @@ function MenuRow(props: { item: DockMenuItem }) {
   );
 }
 
-let lastGridClick = { item: null as DockMenuItem | null, at: 0 };
+let lastGridClick: { item: DockMenuItem | null; at: number; x: number; y: number } = { item: null, at: 0, x: 0, y: 0 };
 
-function GridCell(props: { item: DockMenuItem }) {
+function GridCell(props: { item: DockMenuItem; iconSize: number }) {
   const { item } = props;
   return (
     <Pressable
       onClick={() => {
-        const now = Date.now();
-        const double = lastGridClick.item === item && now - lastGridClick.at < 450;
-        lastGridClick = { item: double ? null : item, at: now };
+        const click = { item, at: performance.now(), ...cursorPos() };
+        const double = lastGridClick.item === item && isDoubleClick(lastGridClick, click);
+        lastGridClick = double ? { ...click, item: null } : click;
         if (double && item.onDoubleSelect) item.onDoubleSelect();
         else item.onSelect();
       }}
@@ -249,12 +252,13 @@ function GridCell(props: { item: DockMenuItem }) {
         active: { background: "rgba(255,255,255,0.12)", transform: "scale(0.94)" },
       }}
     >
-      <ItemIcon icon={item.icon} color="#c7c7cc" size={20} />
+      <ItemIcon icon={item.icon} color="#c7c7cc" size={props.iconSize} />
     </Pressable>
   );
 }
 
-function GridPanel(props: { items: DockMenuItem[] }) {
+function GridPanel(props: { items: DockMenuItem[]; iconSize?: number }) {
+  const iconSize = Math.round((props.iconSize ?? 20) * scale) / scale;
   const rows: DockMenuItem[][] = [];
   for (let i = 0; i < props.items.length; i += GRID.columns) rows.push(props.items.slice(i, i + GRID.columns));
   return (
@@ -262,7 +266,7 @@ function GridPanel(props: { items: DockMenuItem[] }) {
       {rows.map((row, i) => (
         <Row key={i} style={{ gap: GRID.gap }}>
           {row.map((item, j) => (
-            <GridCell key={j} item={item} />
+            <GridCell key={j} item={item} iconSize={iconSize} />
           ))}
         </Row>
       ))}
@@ -290,7 +294,7 @@ function MenuView() {
       <View style={{ flex: 1, align: "start", justify: "start" }}>
         <View onSize={({ width, height }) => resize(width, height)} style={{ shrink: 0 }}>
           {spec?.grid ? (
-            <GridPanel items={spec.sections.flat()} />
+            <GridPanel items={spec.sections.flat()} iconSize={spec.gridIconSize} />
           ) : spec ? (
             <Column
               style={{

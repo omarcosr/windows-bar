@@ -3,15 +3,15 @@ import { acquireBadges, badgeFor } from "../../services/badges";
 import { iconFor } from "../../services/icons";
 import { glyph, showDockMenu, type DockMenuItem, updateDockMenu, type DockMenuSpec } from "../../menu/dock-menu";
 import { clickApp, hidePreview, hoverApp, dragOverApp } from "../../menu/window-preview";
-import { activateApp, closeApp, desktop, endTask, focusWindow, launch, openFileLocation, prettyName, windowsPoller, cycleApp, launchAsAdmin, minimizeApp, restoreApp, showWindowSystemMenu, activateWindowButton, type AppWindow } from "../../services/windows";
+import { activateApp, closeApp, desktop, endTask, focusWindow, launch, openFileLocation, prettyName, windowsPoller, cycleApp, launchAsAdmin, minimizeApp, restoreApp, showWindowSystemMenu, activateWindowButton, type AppWindow, type RunningApp } from "../../services/windows";
 import { config } from "../../config";
 import { devicePx, ui } from "../../theme";
 import { dockVertical, taskbarPrefs } from "../../services/taskbar-prefs";
 import { taskbarPins, unpinFromTaskbar, watchTaskbarPins, type TaskbarPin } from "../../services/taskbar-pins";
-import { progressFor, type ButtonProgress } from "../../services/taskbar-host";
+import { progress, type ButtonProgress } from "../../services/taskbar-host";
 import { explorerStateFor } from "../../services/explorer-buttons";
 import { HitReach, axisBox, iconHover, windowsHighlight, windowsHoverPlate } from "../ui";
-import { appRoom, dockIndex, dockMetrics, magnifying, magnifyStyles, peakSize, setAppCount } from "../magnify";
+import { appRoom, dockIndex, dockMetrics, magnifyBitmap, magnifying, magnifyStyles, setAppCount } from "../magnify";
 import { defineWidget } from "../types";
 import { dropFilesOn } from "../../native/drop-target";
 import { cursorPos, mouseHoverTime, windowRect } from "../../native/win32";
@@ -46,9 +46,16 @@ function watchPresses(app: AppHandle): () => void {
         // An app button (or its HitReach, its first child) entered or left. Read here and not with
         // onHover: Tarve re-renders the whole dock after every element handler (~11 ms under txiki),
         // and the pointer crossing the icons fires several of these a second.
-        const key = /^app:(.+?)(\/children\/0)?$/.exec(event.id)?.[1];
+        // Its HitReach has a generated id: "app:<key>/0" (first of a list) or "app:<key>/c" (only child).
+        const key = /^app:(.+?)(\/[0c])?$/.exec(event.id)?.[1];
         // No preview while a button is being dragged to a new place.
         if (key) hoverApp(key, event.entered && !appDrag.source);
+        // A window's own button (the taskbar not combining) previews that window alone.
+        const win = Number(/^win:(\d+)(\/[0c])?$/.exec(event.id)?.[1] ?? 0);
+        if (win) {
+          const app = desktop.apps.find((a) => a.windows.some((w) => Number(w.hwnd) === win));
+          hoverApp(app?.key ?? "", !!app && event.entered && !appDrag.source, win);
+        }
         return;
       }
       if (event.type !== "pointer" || event.phase === "wheel") return;
@@ -123,25 +130,30 @@ interface Item {
   running: boolean;
   active: boolean;
   windows: number;
+  /** Its windows' handles: what overlays and progress (ITaskbarList3) are set on. */
+  hwnds: number[];
   /** One of its windows asked for attention (FlashWindowEx). */
   attention: boolean;
 }
 
-/** Progress the app reports on its button (ITaskbarList3), from the dock's host or Explorer's. */
-function appProgress(exe: string): ButtonProgress | undefined {
-  const own = progressFor(exe);
+/**
+ * Progress shown on the button of the app grouped as `key` holding `windows` (ITaskbarList3 names a
+ * window, so the button that holds it shows it), from the dock's host or Explorer's.
+ */
+function appProgress(key: string, windows: readonly number[]): ButtonProgress | undefined {
+  const own = windows.map((hwnd) => progress[String(hwnd)]).find((p) => p);
   if (own) return own;
   // Apps started before the dock report progress to Explorer only.
-  const value = explorerStateFor(exe)?.progress;
-  return value !== undefined ? { key: exe.toLowerCase(), state: 2, value } : undefined;
+  const value = explorerStateFor(key)?.progress;
+  return value !== undefined ? { key, state: 2, value } : undefined;
 }
 
 /**
  * Drawn like Windows 11: a bar along the bottom of the slot in place of the running pill.
  * Accent while running, yellow paused, red on error; indeterminate pulses the whole track.
  */
-function AppProgress(props: { exe: string }) {
-  const p = appProgress(props.exe);
+function AppProgress(props: { appKey: string; windows: readonly number[] }) {
+  const p = appProgress(props.appKey, props.windows);
   if (!p) return null;
   const color = p.state & 4 ? ui.red : p.state & 8 ? "#fce100" : taskbarPrefs.accent;
   const indeterminate = !!(p.state & 1);
@@ -181,8 +193,8 @@ function AppProgress(props: { exe: string }) {
 }
 
 /** Unread count (or the app's own overlay picture) on the icon's top-right corner. */
-function AppBadge(props: { exe: string }) {
-  const badge = badgeFor(props.exe);
+function AppBadge(props: { item: Item }) {
+  const badge = badgeFor(props.item.exe, props.item.key, props.item.hwnds);
   if (!badge) return null;
   if (badge.image && !badge.text) {
     return <Image src={badge.image} width={16} height={16} fit="contain" style={{ position: "absolute", top: 4, right: 2, radius: 0 }} />;
@@ -258,10 +270,10 @@ function AppIcon(props: {
     shift: number;
 }) {
   const { item } = props;
-  // Sharp when magnified: the bitmap is read once at the largest size the icon reaches.
+  // 1:1 at rest; while magnified, the bitmap of the largest size the icon reaches, only scaled down.
   // A pin shows its shortcut's icon, as the taskbar does (it can differ from the program's).
   const magnified = magnifying();
-  const icon = iconFor(item.pin?.path ?? item.exe, magnified ? peakSize(dockMetrics()) : ui.app.icon, magnified);
+  const icon = iconFor(item.pin?.path ?? item.exe, magnifyBitmap("dock", props.dockIndex, dockMetrics()), magnified);
   const magnify = magnifyStyles("dock", props.dockIndex, dockMetrics());
   // Several windows: the list of them opens, as on the Windows taskbar.
   const onClick = () => {
@@ -354,12 +366,12 @@ function AppIcon(props: {
         </View>
       </View>
       <View style={magnify.corner}>
-        <AppBadge exe={item.exe} />
+        <AppBadge item={item} />
       </View>
-      <AppProgress exe={item.exe} />
+      <AppProgress appKey={item.key} windows={item.hwnds} />
       {/* Out of the flow, so the icon stays centred like the Start button. */}
       {/* Running: a short grey pill; in front: a longer one in the accent colour. */}
-      <View style={{ ...indicatorBox(), opacity: config.runningIndicator && !appProgress(item.exe) ? 1 : 0 }}>
+      <View style={{ ...indicatorBox(), opacity: config.runningIndicator && !appProgress(item.key, item.hwnds) ? 1 : 0 }}>
         <View
           style={{
             ...(dockVertical()
@@ -562,8 +574,8 @@ function WindowButton(props: {
           {win.title || item.name}
         </Text>
       </Row>
-      <AppProgress exe={item.exe} />
-      <View style={{ ...indicatorBox(), opacity: config.runningIndicator && !appProgress(item.exe) ? 1 : 0 }}>
+      <AppProgress appKey={item.key} windows={[hwnd]} />
+      <View style={{ ...indicatorBox(), opacity: config.runningIndicator && !appProgress(item.key, [hwnd]) ? 1 : 0 }}>
         <View
           style={{
             width: devicePx(active || attention ? 16 : 6, true),
@@ -774,6 +786,7 @@ export default defineWidget({
     // Pins come from the Windows taskbar itself (same apps, same order); pin, unpin and reorder there.
     const running = new Map(desktop.apps.map((a) => [a.key, a]));
     const attention = (key: string) => !!running.get(key)?.windows.some((w) => desktop.flashing.includes(w.hwnd as unknown as number));
+    const hwnds = (app: RunningApp | undefined) => app?.windows.map((w) => Number(w.hwnd)) ?? [];
     const items: Item[] = [];
     for (const pin of taskbarPins.items) {
       // As the taskbar matches a pin: by AppUserModelID, else (windows that set none) by program.
@@ -791,13 +804,18 @@ export default defineWidget({
         running: !!app,
         active: desktop.activeKey === key,
         windows: app?.windows.length ?? 0,
+        hwnds: hwnds(app),
         attention: attention(key),
       });
     }
     // Then the dock's own pins, in the order they were pinned.
     const dockPins = (ctx.config.dockPins ??= []);
     for (const pin of dockPins) {
-      const app = running.get(pin.key) ?? desktop.apps.find((a) => !a.explicitId && a.program === pin.program);
+      // A dock pin kept under its program's path takes that program's windows whatever ID they carry.
+      const app =
+        running.get(pin.key) ??
+        desktop.apps.find((a) => !a.explicitId && a.program === pin.program) ??
+        (pin.key.startsWith("shell:appsfolder\\") ? undefined : desktop.apps.find((a) => a.program === pin.program));
       const key = app?.key ?? pin.key;
       if (items.some((i) => i.key === key)) continue;
       items.push({
@@ -811,6 +829,7 @@ export default defineWidget({
         running: !!app,
         active: desktop.activeKey === key,
         windows: app?.windows.length ?? 0,
+        hwnds: hwnds(app),
         attention: attention(key),
       });
     }
@@ -827,6 +846,7 @@ export default defineWidget({
         running: true,
         active: desktop.activeKey === app.key,
         windows: app.windows.length,
+        hwnds: hwnds(app),
         attention: attention(app.key),
       });
     }
@@ -915,7 +935,8 @@ export default defineWidget({
               ? [{ label: tr("widgets.apps.endTask"), icon: glyph.endTask, danger: true, onSelect: () => endTask(item.key) }]
               : []),
             {
-              label: tr("widgets.apps.closeWindows", { count: windows.length }),
+              // The taskbar's wording: "Close window", or "Close all windows" for a group.
+              label: windows.length > 1 ? tr("widgets.apps.closeAllWindows") : tr("widgets.apps.closeWindows", { count: 1 }),
               icon: "x",
               danger: true,
               onSelect: () => closeApp(item.key),

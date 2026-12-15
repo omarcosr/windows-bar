@@ -60,6 +60,9 @@ export function stripOverlapPx() {
   return 2;
 }
 
+/** A Text's laid-out height: its size × lineHeight, rounded up to a whole logical px as Tarve lays it out. */
+export const lineBox = (size: number, lineHeight: number) => Math.ceil(size * lineHeight - 0.001);
+
 /** A side-edge column's padding across it, in logical px: its compact tiles get the room. */
 export const COMPACT_PAD = 3;
 
@@ -97,14 +100,14 @@ export const ui = {
       return devicePx(Math.min(30, this.height - 10), true);
     },
     /**
-     * Two lines of text in a tile (clock, media, language), sized so both fit with room to spare:
-     * the 48 px Windows-height bar gets the taskbar clock's 12 px lines.
+     * Two lines of text in a tile (clock, media, language), sized so both fit inside the tile's
+     * 1 px border: the 48 px Windows-height bar gets the taskbar clock's 12 px lines. 12 + 11 px
+     * lines take 29 px (lineBox), so the 40–42 px bars' 28–30 px tiles get 11 + 10 px lines (25 px).
      */
     get lines() {
-      const compact = this.height < 44;
-      return compact
-        ? { primary: 12, secondary: 11, gap: 0, lineHeight: 1.2 }
-        : { primary: 13, secondary: 12, gap: 2, lineHeight: 1.25 };
+      if (this.height >= 44) return { primary: 13, secondary: 12, gap: 2, lineHeight: 1.25 };
+      if (this.height - 2 >= lineBox(12, 1.2) + lineBox(11, 1.2)) return { primary: 12, secondary: 11, gap: 0, lineHeight: 1.2 };
+      return { primary: 11, secondary: 10, gap: 0, lineHeight: 1.15 };
     },
     /** The bar minus its padding. */
     get height() {

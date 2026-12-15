@@ -36,6 +36,7 @@ const user32 = dlopen("user32.dll", {
   SwitchToThisWindow: { args: ["ptr", "i32"], returns: "void" },
   SystemParametersInfoW: { args: ["u32", "u32", "ptr", "u32"], returns: "i32" },
   GetAsyncKeyState: { args: ["i32"], returns: "i16" },
+  GetDpiForWindow: { args: ["ptr"], returns: "u32" },
 });
 
 const kernel32 = dlopen("kernel32.dll", {
@@ -114,6 +115,11 @@ export function monitorOf(hwnd: HWND): { monitor: Rect; work: Rect } {
   view.setUint32(0, 40, true);
   U.GetMonitorInfoW(mon, buf);
   return { monitor: readRect(view, 4), work: readRect(view, 20) };
+}
+
+/** Physical px per logical px of a window: its monitor's DPI for a per-monitor aware window such as Explorer's taskbar. */
+export function windowScale(hwnd: HWND): number {
+  return (U.GetDpiForWindow(hwnd) || 96) / 96;
 }
 
 export function windowRect(hwnd: HWND): Rect {
@@ -252,19 +258,23 @@ export function setTaskbarState(state: number) {
 
 const qunsBuf = new Int32Array(1);
 let qunsAt = -Infinity;
+let qunsFor: HWND | null = null;
 let qunsBusy = false;
 
 /**
  * SHQueryUserNotificationState asks Explorer across processes: ~7 ms a call (measured). The window
- * moves of a drag check full screen up to 20 times a second, so its answer is reused for 1 s; the
- * geometry check below and ABN_FULLSCREENAPP (shell-events.ts) still react at once.
+ * moves of a drag check full screen up to 20 times a second, so its answer is reused for 1 s while
+ * the same window stays in front; the geometry check below and ABN_FULLSCREENAPP (shell-events.ts)
+ * still react at once. Presentation settings (QUNS_PRESENTATION_MODE) only hold notifications
+ * back: the taskbar stays.
  */
-function shellBusy(): boolean {
+function shellBusy(fg: HWND): boolean {
   const now = performance.now();
-  if (now - qunsAt < 1000) return qunsBusy;
+  if (fg === qunsFor && now - qunsAt < 1000) return qunsBusy;
   qunsAt = now;
+  qunsFor = fg;
   const state = shell32.symbols.SHQueryUserNotificationState(new Uint8Array(qunsBuf.buffer)) === 0 ? qunsBuf[0]! : 0;
-  qunsBusy = state === 2 || state === 3 || state === 4; // BUSY, D3D full screen, presentation
+  qunsBusy = state === 2 || state === 3; // QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN
   return qunsBusy;
 }
 
@@ -277,23 +287,24 @@ const frameBuf = new Int32Array(4);
  * not maximized, and its visible frame covers the whole monitor.
  */
 export function fullscreenAppActive(dock?: HWND | null): boolean {
-  if (shellBusy()) return true;
   const fg = U.GetForegroundWindow() as HWND | null;
   if (!fg) return false;
-  // A maximized window with a title bar fills the work area, not the screen (with the taskbar on
-  // auto-hide they are the same). Borderless maximized windows (many games, players) are full screen.
-  const WS_CAPTION = 0xc00000;
-  if (U.IsZoomed(fg) && (Number(U.GetWindowLongPtrW(fg, -16 /* GWL_STYLE */)) & WS_CAPTION) === WS_CAPTION) return false;
   U.GetWindowThreadProcessId(fg, pidBytes);
   if (pidBuf[0] === process.pid) return false;
   const cls = windowClass(fg);
   if (cls === "Progman" || cls === "WorkerW" || cls === "Shell_TrayWnd") return false;
-  if (dwmapi.symbols.DwmGetWindowAttribute(fg, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, new Uint8Array(frameBuf.buffer), 16) !== 0) {
-    U.GetWindowRect(fg, new Uint8Array(frameBuf.buffer));
-  }
+  // The shell's answer names no screen: a full-screen app on another display leaves this one alone.
   const { monitor } = monitorOf(dock ?? fg);
   const { monitor: own } = monitorOf(fg);
   if (own.left !== monitor.left || own.top !== monitor.top) return false; // another screen
+  // A maximized window with a title bar fills the work area, not the screen (with the taskbar on
+  // auto-hide they are the same). Borderless maximized windows (many games, players) are full screen.
+  const WS_CAPTION = 0xc00000;
+  if (U.IsZoomed(fg) && (Number(U.GetWindowLongPtrW(fg, -16 /* GWL_STYLE */)) & WS_CAPTION) === WS_CAPTION) return false;
+  if (shellBusy(fg)) return true;
+  if (dwmapi.symbols.DwmGetWindowAttribute(fg, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, new Uint8Array(frameBuf.buffer), 16) !== 0) {
+    U.GetWindowRect(fg, new Uint8Array(frameBuf.buffer));
+  }
   return frameBuf[0]! <= monitor.left && frameBuf[1]! <= monitor.top && frameBuf[2]! >= monitor.right && frameBuf[3]! >= monitor.bottom;
 }
 
@@ -335,6 +346,8 @@ const GW_OWNER = 4;
 const GWL_EXSTYLE = -20;
 const WS_EX_TOOLWINDOW = 0x80;
 const WS_EX_APPWINDOW = 0x40000;
+/** Like a tool window, off the taskbar unless it also has WS_EX_APPWINDOW (Microsoft's taskbar rules). */
+const WS_EX_NOACTIVATE = 0x8000000;
 const DWMWA_CLOAKED = 14;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
@@ -383,7 +396,7 @@ function windowTitle(hwnd: HWND, own: boolean): string {
   return len > 0 ? decodeWide(textBuf.buffer, 0, len * 2) : "";
 }
 
-/** Windows that belong on a taskbar: visible, unowned, not tool windows, not cloaked. */
+/** Windows that belong on a taskbar: visible, unowned, not tool or no-activate windows, not cloaked. */
 let collected: TopWindow[] = [];
 const ownTaskbarTitles = new Set<string>();
 
@@ -426,7 +439,7 @@ export function listTaskbarWindows(allDesktops = false): TopWindow[] {
       if (!own && U.GetWindowTextLengthW(hwnd) === 0) return 1;
       const ex = Number(U.GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
       const owned = U.GetWindow(hwnd, GW_OWNER) !== null;
-      if (ex & WS_EX_TOOLWINDOW && !(ex & WS_EX_APPWINDOW)) return 1;
+      if (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) && !(ex & WS_EX_APPWINDOW)) return 1;
       if (owned && !(ex & WS_EX_APPWINDOW)) return 1;
       cloakBuf[0] = 0;
       dwmapi.symbols.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, cloakBytes, 4);

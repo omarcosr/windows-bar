@@ -14,6 +14,8 @@ import {
   windowRect,
   type HWND,
   clientRectInWindow, mouseHoverTime } from "../native/win32";
+import { popupSystemMenu } from "../native/system-menu";
+import { readUserValue } from "../native/shell-item";
 import { iconFor } from "../services/icons";
 import { desktop, focusWindow, scheduleRefresh } from "../services/windows";
 import { ui } from "../theme";
@@ -116,6 +118,8 @@ function ThumbBarRow(props: { hwnd: HWND }) {
 
 const preview = store({
   key: "",
+  /** The one window shown, for an uncombined button (0: all of the app's windows). */
+  only: 0,
   /** Thumbnail width per card, in logical px. */
   widths: [] as number[],
   list: false,
@@ -139,7 +143,7 @@ let anchorX = 0;
 let pinned = false;
 let scale = 1;
 let area = { x: 0, y: 0, width: 1920, height: 1080 };
-/** The app icon under the pointer, as reported by the icons' hover events. */
+/** The dock button under the pointer (its node id), as reported by the buttons' hover events. */
 let hoveredKey = "";
 let leaveTimer: ReturnType<typeof setTimeout> | undefined;
 let peekTimer: ReturnType<typeof setTimeout> | undefined;
@@ -148,8 +152,11 @@ let peeking = false;
 let screens: ScreenInfo[] = [];
 /** Last bounds given to the window, so a relayout that changes nothing sends nothing. */
 let placed = "";
-/** The hovered icon's centre, asked of the dock's renderer as the pointer arrives (during the hover delay). */
+/** The hovered button's centre, asked of the dock's renderer as the pointer arrives (during the hover delay). */
 let center: { key: string; at: Promise<number | null> } | null = null;
+
+/** The node id of the dock button a preview of app `key` (or of its window `only`) belongs to. */
+const anchorOf = (key: string, only: number) => (only ? "win:" + only : "app:" + key);
 
 /** Stays visible while a window is peeked from the preview (DWMWA_EXCLUDED_FROM_PEEK). */
 function excludeFromPeek(window: HWND) {
@@ -166,6 +173,10 @@ function disableTransitions(window: HWND) {
 
 function startPeek(target: HWND) {
   clearTimeout(peekTimer);
+  // Performance Options > "Enable Peek" off: hovering a thumbnail peeks at nothing, as on the taskbar.
+  if (readUserValue("Software\\Microsoft\\Windows\\DWM", "EnableAeroPeek", "dword") === 0) return;
+  // The wait Explorer takes from ThumbnailLivePreviewHoverTime when it is set.
+  const wait = readUserValue("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "ThumbnailLivePreviewHoverTime", "dword");
   peekTimer = setTimeout(() => {
     peeking = true;
     // Exclusion keeps a window visible, but only keepOnTop keeps it above the peek target.
@@ -176,7 +187,7 @@ function startPeek(target: HWND) {
     } catch (error) {
       console.error("[preview] peek", error);
     }
-  }, 350);
+  }, typeof wait === "number" ? wait : 350);
 }
 
 function stopPeek() {
@@ -188,8 +199,10 @@ function stopPeek() {
   } catch {}
 }
 
-function windowsOf(key: string) {
-  const windows = desktop.apps.find((a) => a.key === key)?.windows ?? [];
+/** The windows a preview of app `key` shows: all of them, or window `only` (an uncombined button's). */
+function windowsOf(key: string, only: number) {
+  const all = desktop.apps.find((a) => a.key === key)?.windows ?? [];
+  const windows = only ? all.filter((w) => Number(w.hwnd) === only) : all;
   return preview.closed.length ? windows.filter((w) => !preview.closed.includes(Number(w.hwnd))) : windows;
 }
 
@@ -245,6 +258,13 @@ function pick(target: HWND) {
   focusWindow(target);
 }
 
+/** Right-click on a thumbnail or row: the window's own system menu at the pointer, as on the taskbar. */
+function windowMenu(target: HWND) {
+  const at = cursorPos();
+  hidePreview(true);
+  popupSystemMenu(target, at.x, at.y);
+}
+
 
 /** The app icon files are dragged over, and the card they rest on (see dragOverApp). */
 let dragKey = "";
@@ -260,7 +280,7 @@ export function dragOverApp(key: string, hovered: boolean) {
   if (hovered) {
     clearTimeout(leaveTimer);
     dragKey = key;
-    void showFor(key, () => dragKey === key || dragCard !== null);
+    void showFor(key, 0, () => dragKey === key || dragCard !== null);
     return;
   }
   if (dragKey === key) dragKey = "";
@@ -298,6 +318,7 @@ function Card(props: { hwnd: HWND; title: string; exe: string; width: number }) 
     <Pressable
       onHover={(hovered) => hoverWindow(props.hwnd, hovered)}
       onClick={() => pick(props.hwnd)}
+      onContextMenu={() => windowMenu(props.hwnd)}
       onFileDragEnter={() => dragOverCard(props.hwnd, true)}
       onFileDragLeave={() => dragOverCard(props.hwnd, false)}
       style={{
@@ -335,6 +356,7 @@ function ListRow(props: { hwnd: HWND; title: string; exe: string }) {
     <Pressable
       onHover={(hovered) => hoverWindow(props.hwnd, hovered)}
       onClick={() => pick(props.hwnd)}
+      onContextMenu={() => windowMenu(props.hwnd)}
       onFileDragEnter={() => dragOverCard(props.hwnd, true)}
       onFileDragLeave={() => dragOverCard(props.hwnd, false)}
       style={{
@@ -361,7 +383,7 @@ function ListRow(props: { hwnd: HWND; title: string; exe: string }) {
 
 function PreviewView() {
   const app = desktop.apps.find((a) => a.key === preview.key);
-  const windows = windowsOf(preview.key);
+  const windows = windowsOf(preview.key, preview.only);
   return (
     <Window
       title={TITLE}
@@ -431,7 +453,7 @@ function sourceOf(source: HWND, thumb: WindowThumbnail) {
 /** Sizes and places the window above its icon, then lays the live thumbnails into their cards. */
 function layout() {
   if (!hwnd || !preview.key) return;
-  const windows = windowsOf(preview.key);
+  const windows = windowsOf(preview.key, preview.only);
   if (!windows.length) return hidePreview(true);
   const gap = Math.round(8 * scale);
   const room = area.width / scale - 16;
@@ -512,18 +534,18 @@ function checkPointer() {
 }
 
 /**
- * The centre of `key`'s dock icon in physical px. Asked of the dock's renderer without blocking
+ * The centre of dock button `anchor` (its node id) in physical px. Asked of the dock's renderer without blocking
  * (a synchronous layout read waited up to 1 s while it was busy); hoverApp asks as the pointer
  * arrives, so the answer is usually in by the time the preview opens. A slow answer does not hold
  * the preview: it opens at the pointer and moves over the icon when the answer comes.
  */
-function centerOf(key: string, fresh = false): Promise<number | null> {
-  if (fresh || center?.key !== key) center = { key, at: DockWindow.nodeCenterAsync("app:" + key).catch(() => null) };
+function centerOf(anchor: string, fresh = false): Promise<number | null> {
+  if (fresh || center?.key !== anchor) center = { key: anchor, at: DockWindow.nodeCenterAsync(anchor).catch(() => null) };
   const at = center.at;
   return Promise.race([at, new Promise<null>((resolve) => setTimeout(() => resolve(null), 80))]).then((x) => {
     if (x === null)
       void at.then((late) => {
-        if (late === null || preview.key !== key) return;
+        if (late === null || !preview.key || anchorOf(preview.key, preview.only) !== anchor) return;
         anchorX = late;
         layout();
       });
@@ -558,18 +580,22 @@ export async function initWindowPreview(app: AppHandle) {
     // A list opened by a click closes when something else is clicked (it lost focus). A press on
     // its own icon leaves it to clickApp, which closes it when that click arrives.
     if (focused || !pinned || (peeking && pointerInsidePreview())) return;
-    if (change.to === "main" && DockWindow.pressedOn("app:" + preview.key, change.pointerTarget)) return;
+    const anchor = anchorOf(preview.key, preview.only);
+    if (change.to === "main" && DockWindow.pressedOn(anchor, change.pointerTarget)) return;
     // No target reported: the pointer on the app's icon is the same press.
-    if (!change.to && DockWindow.pointerOn("app:" + preview.key)) return;
+    if (!change.to && DockWindow.pointerOn(anchor)) return;
     hidePreview(true);
   });
 }
 
-/** Places the preview for `key` above the pointer and shows it, unless `still()` turned false meanwhile. */
-async function showFor(key: string, still: () => boolean) {
+/**
+ * Places the preview for `key` (its window `only`, or all of them) above the pointer and shows it,
+ * unless `still()` turned false meanwhile.
+ */
+async function showFor(key: string, only: number, still: () => boolean) {
   if (!handle) return;
   const cursor = cursorPos();
-  const iconX = await centerOf(key);
+  const iconX = await centerOf(anchorOf(key, only));
   if (!still() || !handle) return;
   const screen = screenAt(screens, cursor);
   if (screen) {
@@ -577,8 +603,9 @@ async function showFor(key: string, still: () => boolean) {
     area = { x: screen.x, y: screen.y, width: screen.width, height: screen.height };
   }
   anchorX = iconX ?? DockWindow.along(cursor, area);
-  if (preview.key !== key) clearThumbs();
+  if (preview.key !== key || preview.only !== only) clearThumbs();
   preview.key = key;
+  preview.only = only;
   // This app's cards render now, before the window moves and shows: no frame of the previous
   // app's cards (or of none) at the new place.
   handle.flush();
@@ -594,7 +621,7 @@ async function showFor(key: string, still: () => boolean) {
  */
 export function clickApp(key: string): boolean {
   clearTimeout(showTimer);
-  if (windowsOf(key).length < 2 || config.multiWindowClick === "recent") {
+  if (windowsOf(key, 0).length < 2 || config.multiWindowClick === "recent") {
     hidePreview(true);
     return false;
   }
@@ -603,7 +630,7 @@ export function clickApp(key: string): boolean {
     return true;
   }
   pinned = true;
-  void showFor(key, () => pinned).then(() => {
+  void showFor(key, 0, () => pinned).then(() => {
     // Focus lets a click elsewhere (focus loss) or Esc close it, like the taskbar's list. The dock
     // never takes the foreground, so this does not take the pointer's hover from it.
     if (!pinned || preview.key !== key) return;
@@ -613,23 +640,27 @@ export function clickApp(key: string): boolean {
   return true;
 }
 
-/** The pointer entered (or left) an app icon. */
-export function hoverApp(key: string, hovered: boolean) {
+/**
+ * The pointer entered (or left) the button of app `key`, or the uncombined button of its window
+ * `only`, which previews that window alone, as on the taskbar.
+ */
+export function hoverApp(key: string, hovered: boolean, only = 0) {
   clearTimeout(showTimer);
+  const anchor = anchorOf(key, only);
   if (!hovered) {
-    if (hoveredKey === key) hoveredKey = "";
+    if (hoveredKey === anchor) hoveredKey = "";
     checkPointer();
     return;
   }
-  hoveredKey = key;
+  hoveredKey = anchor;
   checkPointer();
-  if (key === preview.key) return;
-  if (config.hoverPreview) void centerOf(key, true);
+  if (preview.key && anchor === anchorOf(preview.key, preview.only)) return;
+  if (config.hoverPreview) void centerOf(anchor, true);
   const open = async () => {
     // The pointer may have only crossed this icon on its way up to the open preview.
-    if (hoveredKey !== key || !handle || pinned) return;
-    if (!config.hoverPreview || !windowsOf(key).length) return hidePreview(true);
-    await showFor(key, () => hoveredKey === key && !pinned);
+    if (hoveredKey !== anchor || !handle || pinned) return;
+    if (!config.hoverPreview || !windowsOf(key, only).length) return hidePreview(true);
+    await showFor(key, only, () => hoveredKey === anchor && !pinned);
   };
   // With a preview up, another icon takes over only if the pointer rests on it a moment, so
   // reaching for the first or last window across neighbouring icons keeps the preview.
@@ -652,6 +683,7 @@ export function hidePreview(now = false) {
   pinned = false;
   if (!preview.key) return;
   preview.key = "";
+  preview.only = 0;
   clearTimeout(leaveTimer);
   clearThumbs();
   handle?.hide();
@@ -665,11 +697,11 @@ onShellEvent((event) => {
   clearTimeout(relayout);
   // The icon may have moved too (the dock re-centres when an app opens or closes).
   relayout = setTimeout(() => {
-    const key = preview.key;
-    if (!key) return;
+    if (!preview.key) return;
+    const anchor = anchorOf(preview.key, preview.only);
     layout();
-    void centerOf(key, true).then((x) => {
-      if (x === null || preview.key !== key || x === anchorX) return;
+    void centerOf(anchor, true).then((x) => {
+      if (x === null || !preview.key || anchorOf(preview.key, preview.only) !== anchor || x === anchorX) return;
       anchorX = x;
       layout();
     });

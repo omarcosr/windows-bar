@@ -50,7 +50,7 @@ export const storageSpace = defineWidget({
               {drive}
             </Text>
             <Text size={l.primary} weight={700} color={ui.text} style={{ ...numeric, lineHeight: l.lineHeight, flex: 1, textAlign: "right", whiteSpace: "nowrap" }}>
-              {`${formatBytes(free, 0)} livres`}
+              {t("widgets.hardware.storage.freeAmount", { p0: formatBytes(free, 0) })}
             </Text>
           </Row>
           <Meter value={used} width={110} color={tone} />

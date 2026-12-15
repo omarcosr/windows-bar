@@ -2,7 +2,7 @@ import { Column, Row, Text, View } from "@tarve/core";
 import { HoverTip } from "../../../menu/hover-tip";
 import type { DockMenuItem } from "../../../menu/dock-menu";
 import { acquireScreenTime, formatDuration, kindInfo, kindOf, usageOf, type AppKind, type DayUsage } from "../../../services/launcher-screen-time";
-import { numeric, ui } from "../../../theme";
+import { lineBox, numeric, ui } from "../../../theme";
 import { Tile } from "../../ui";
 import { FluentGlyph } from "../../../menu/dock-menu";
 import { defineWidget } from "../../types";
@@ -83,6 +83,9 @@ export default defineWidget({
     // The hour scale needs a 44 px tile (the 56 px bar); below it the title and the line fit and the
       // scale is in the tooltip (three lines in a 28-36 px tile were cut at the top).
       const scale = ui.tile.height >= 44;
+      // The three rows' gaps, as wide as the tile's border leaves room for.
+      const rows = lineBox(lines.secondary, 1.2) + 8 + lineBox(9, 1.15);
+      const scaleGap = Math.min(Math.max(4, lines.gap + 3), Math.floor((ui.tile.height - 2 - rows) / 2));
       const tip = () => [
         t("widgets.launcher.dayTimeline.todayWithPcIn", { p0: formatDuration(usageOf().total) }),
         ...kindTotals(usageOf()).map(([kind, seconds]) => `${kindInfo[kind].label}: ${formatDuration(seconds)}`),
@@ -91,8 +94,8 @@ export default defineWidget({
       ];
       return (
         <HoverTip id={`tip:${ctx.instanceId}`} tip={tip} disabled={preview}>
-        <Tile icon={<FluentGlyph code={0xe787} size={ui.app.icon - 4} color={ui.text} />} value={formatDuration(day.total)} width={BAR_WIDTH + 20} padding={{ left: 10, right: 10 }}>
-        <Column style={{ gap: scale ? Math.max(4, lines.gap + 3) : ui.tile.height < 32 ? 3 : 5, flex: 1, justify: "center" }}>
+        <Tile icon={<FluentGlyph code={0xe787} size={ui.app.icon - 4} color={ui.text} />} value={formatDuration(day.total)} width={BAR_WIDTH + 22} padding={{ left: 10, right: 10 }}>
+        <Column style={{ gap: scale ? scaleGap : ui.tile.height < 32 ? 3 : 5, flex: 1, justify: "center" }}>
           <Row style={{ align: "center" }}>
             <Text size={lines.secondary} color={ui.muted} style={{ flex: 1, lineHeight: 1.2 }}>
               {t("widgets.launcher.dayTimeline.today")}

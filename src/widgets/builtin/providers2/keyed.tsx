@@ -4,11 +4,11 @@ import { errorText } from "../../../services/finance-providers";
 import { datafastVisitors, deepseekBalance, zaiQuota, type DeepseekBalance, type ZaiQuota } from "../../../services/providers2-keyed";
 import { resetLabel } from "../../../services/ai-usage";
 import { rowGap, tight } from "../ai/shared";
-import { numeric, ui } from "../../../theme";
+import { lineBox, numeric, ui } from "../../../theme";
 import { Meter, Tile } from "../../ui";
 import { BrandIcon } from "../../brand-icons";
 import { defineWidget, type WidgetContext } from "../../types";
-import { Badge, Bars, Delta, TileTitle, oneRow, changeText, momentLabel, poll, refreshItem, refreshers } from "../finance/shared";
+import { Badge, Bars, Delta, TITLE_ROW, TileTitle, chartRow, oneRow, changeText, momentLabel, poll, refreshItem, refreshers } from "../finance/shared";
 
 import { t, language } from "../../../i18n";
 interface Keyed<T> {
@@ -44,7 +44,7 @@ const tone = (used: number) => (used >= 90 ? ui.danger : used >= 70 ? "#ff9f0a" 
 
 function Title(props: { color: string; letter: string; title: string; demo: boolean; error: string; right?: string; value?: { text: string; color: string } }) {
   return (
-    <Row style={{ align: "center", gap: 6 }}>
+    <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
       <Badge color={props.color} letter={props.letter} />
       <TileTitle text={props.title} demo={props.demo} error={props.error} />
       {props.right ? (
@@ -114,7 +114,7 @@ const deepseek = defineWidget({
             // One row on a 28 px tile (oneRow): the balance beside the title; the bonus is in the tip.
             value={oneRow() ? { text: money(b.total, b.currency), color: b.available ? ui.text : ui.danger } : undefined}
           />
-          <Row style={{ align: "center", gap: 6, display: oneRow() ? "none" : "flex" }}>
+          <Row style={{ align: "center", gap: 6, height: chartRow(), display: oneRow() ? "none" : "flex" }}>
             <Text size={13} weight={700} color={b.available ? ui.text : ui.danger} style={numeric}>
               {money(b.total, b.currency)}
             </Text>
@@ -193,9 +193,10 @@ const zai = defineWidget({
       state.demo ? t("widgets.providers2.keyed.sampleDataEnterKey") : state.error ? `Z.ai: ${state.error}` : t("widgets.providers2.keyed.sourceQuotaQueryFrom"),
       t("widgets.providers2.keyed.clickToOpenSubscription"),
     ];
-      // Three rows (title, 5h, MCP) need a 44 px tile; below it the title gives way to the badge on
-      // the left and the reset time moves onto the 5h row.
-      const compact = !!q.mcp && ui.tile.height < 44;
+      // The title over the 5h row (and the MCP row) where they fit inside the tile's border; else the
+      // title gives way to the badge on the left and the reset time moves onto the 5h row.
+      const stacked = TITLE_ROW + (q.mcp ? 2 : 1) * (2 + lineBox(11, tight().lineHeight));
+      const compact = stacked > ui.tile.height - 2;
       const reset = resetLabel(q.tokens?.resetsAt ?? null);
       return (
         <Tile icon={<Badge color="#2d5bff" letter="Z" size={ui.app.icon} />} value={q.tokens ? `${q.tokens.used}%` : undefined} width={compact ? 228 : 196} lead={compact ? "round" : undefined} onClick={() => launch(zaiUrl(ctx.config.region))} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
@@ -262,15 +263,16 @@ const datafast = defineWidget({
     return (
       <Tile icon={<Badge color="#e7663b" letter="D" size={ui.app.icon} />} value={compact.format(week)} width={196} onClick={() => launch("https://datafa.st/dashboard")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         <Column style={{ flex: 1, gap: 2 }}>
-          <Row style={{ align: "center", gap: 6 }}>
+          <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
             <Badge color="#e7663b" letter="D" />
             <TileTitle text={String(ctx.config.label || "DataFast")} demo={state.demo} error={state.error} />
             <Text size={12} weight={700} color={ui.text} style={numeric}>
               {compact.format(week)}
             </Text>
           </Row>
-          <Row style={{ align: "center", gap: 6, height: 18, display: oneRow() ? "none" : "flex" }}>
-            <Bars values={days} width={112} height={16} color="#e7663b" />
+          {/* 18 px, less where both rows would not fit inside the tile's border. */}
+          <Row style={{ align: "center", gap: 6, height: Math.min(18, chartRow()), display: oneRow() ? "none" : "flex" }}>
+            <Bars values={days} width={112} height={Math.min(16, chartRow() - 2)} color="#e7663b" />
             {before > 0 ? <Delta value={((week - before) / before) * 100} /> : <View style={{ flex: 1, align: "end" }}><Text size={10} color={ui.faint}>{"7 dias"}</Text></View>}
           </Row>
         </Column>

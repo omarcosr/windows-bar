@@ -1,5 +1,7 @@
 import { Row, Text, View } from "@tarve/core";
 import { openQuickSettings } from "../../native/desktop";
+import { DockWindow } from "../../native/dock-window";
+import { stepVolume, wheelNotchDelta } from "../../native/status";
 import { launch } from "../../services/windows";
 import { status, statusPoller } from "../../services/status";
 import { ui } from "../../theme";
@@ -79,6 +81,9 @@ function batteryTip() {
   return [status.charging ? t("widgets.trayStatus.batteryAvailablePluggedIn", { pct }) : t("widgets.trayStatus.batteryRemaining", { pct })];
 }
 
+/** The speaker's dock node, where the wheel changes the volume. */
+const volumeId = (instanceId: string) => `tray-volume:${instanceId}`;
+
 /** Network, volume and battery in one block, as Windows groups them; a click opens Quick Settings. */
 export default defineWidget({
   type: "tray-status",
@@ -89,6 +94,29 @@ export default defineWidget({
   defaultConfig: {},
   setup(ctx) {
     ctx.onDispose(statusPoller.acquire());
+    // The wheel over the speaker steps the volume, one step a notch, as on the Windows 11 taskbar.
+    // Partial notches (fine-grained wheels) add up until a whole one, as WHEEL_DELTA does.
+    let notches = 0;
+    let off: (() => void) | null = null;
+    let disposed = false;
+    // The app handle is set right after the first render.
+    queueMicrotask(() => {
+      if (disposed) return;
+      off = ctx.app.onEvent((event) => {
+        if (event.type !== "pointer" || event.phase !== "wheel" || !event.deltaY) return;
+        const dock = DockWindow.handle();
+        if (!dock || !DockWindow.pointerOn(volumeId(ctx.instanceId))) return;
+        const delta = event.deltaY / wheelNotchDelta();
+        if (Math.sign(delta) !== Math.sign(notches)) notches = 0;
+        notches += delta;
+        // Wheel up (negative deltaY) raises the volume.
+        for (; Math.abs(notches) >= 1; notches -= Math.sign(notches)) stepVolume(dock, notches < 0);
+      });
+    });
+    ctx.onDispose(() => {
+      disposed = true;
+      off?.();
+    });
     return {};
   },
   menu() {
@@ -111,7 +139,9 @@ export default defineWidget({
             <NetworkGlyph />
           </HoverTip>
           <HoverTip id={id("volume")} tip={volumeTip} disabled={preview} side="full">
-            <VolumeGlyph />
+            <View id={preview ? undefined : volumeId(ctx.instanceId)}>
+              <VolumeGlyph />
+            </View>
           </HoverTip>
           {status.hasBattery ? (
             <HoverTip id={id("battery")} tip={batteryTip} disabled={preview} side="full">

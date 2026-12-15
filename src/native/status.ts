@@ -27,6 +27,7 @@ const user32 = dlopen("user32.dll", {
   ActivateKeyboardLayout: { args: ["u64", "u32"], returns: "u64" },
   GetClassNameW: { args: ["ptr", "ptr", "i32"], returns: "i32" },
   FindWindowExW: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "ptr" },
+  SystemParametersInfoW: { args: ["u32", "u32", "ptr", "u32"], returns: "i32" },
 });
 const kernel32 = dlopen("kernel32.dll", {
   GetLocaleInfoW: { args: ["u32", "u32", "ptr", "i32"], returns: "i32" },
@@ -349,6 +350,29 @@ export function setEndpointMuted(flow: AudioFlow, muted: boolean): boolean {
 }
 
 export const setMuted = (muted: boolean) => setEndpointMuted(0, muted);
+
+/**
+ * One volume step, as a turn of the wheel over the taskbar's speaker makes it: WM_APPCOMMAND
+ * (APPCOMMAND_VOLUME_UP / _DOWN) through `hwnd`'s DefWindowProc, whose HSHELL_APPCOMMAND shell hook
+ * reaches Explorer, which steps the default device by 2 (unmuting on the way up) and shows the
+ * system's volume indicator, as it does for the volume keys.
+ */
+export function stepVolume(hwnd: Pointer, up: boolean): boolean {
+  const command = up ? 10 /* APPCOMMAND_VOLUME_UP */ : 9; /* APPCOMMAND_VOLUME_DOWN */
+  return !!user32.symbols.PostMessageW(hwnd, 0x319 /* WM_APPCOMMAND */, BigInt(Number(hwnd)), BigInt(command << 16));
+}
+
+const wheelLines = new Uint32Array(1);
+
+/**
+ * The deltaY one wheel notch gives in Tarve's pointer events: the Mouse settings' lines per notch
+ * (SPI_GETWHEELSCROLLLINES, at most 30) at 100/3 px a line, as its runtime converts them.
+ */
+export function wheelNotchDelta(): number {
+  const ok = user32.symbols.SystemParametersInfoW(0x68 /* SPI_GETWHEELSCROLLLINES */, 0, new Uint8Array(wheelLines.buffer), 0);
+  const lines = ok && wheelLines[0]! > 0 ? Math.min(30, wheelLines[0]!) : 3;
+  return (lines * 100) / 3;
+}
 
 // ---------- Network ----------
 

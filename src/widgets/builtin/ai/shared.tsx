@@ -13,8 +13,11 @@ import { t, language } from "../../../i18n";
  * both fit; whatever is left out is in the tile's tip.
  */
 export const short = oneRow;
-/** The line height of a meter-row text: tight on a short tile, the font's own above. */
-export const tight = () => (short() ? { lineHeight: 1.1 } : {});
+/**
+ * The line height of a meter-row text: tight on a short tile, the tile's line metrics above (two
+ * rows at the font's own 1.5 do not fit the 48 px bar's 36 px tile).
+ */
+export const tight = () => ({ lineHeight: short() ? 1.1 : ui.tile.lines.lineHeight });
 /** The gap between two meter rows: none on a short tile. */
 export const rowGap = (gap: number) => (short() ? 0 : gap);
 
@@ -110,7 +113,7 @@ export function StatusLine(props: { usage: LimitUsage | LocalUsage }) {
   const u = props.usage;
   const text = u.status === "loading" ? t("widgets.ai.shared.loading") : u.note || (u.status === "error" ? t("widgets.ai.shared.unavailable") : "");
   return (
-    <Text size={10} color={u.status === "expired" ? "#ff9f0a" : ui.muted}>
+    <Text size={10} color={u.status === "expired" ? "#ff9f0a" : ui.muted} style={tight()}>
       {text}
     </Text>
   );

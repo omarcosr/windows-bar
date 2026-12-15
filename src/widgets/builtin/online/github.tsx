@@ -7,6 +7,7 @@ import { Tile, compactView, compactWidth } from "../../ui";
 import { BrandIcon } from "../../brand-icons";
 import { defineWidget } from "../../types";
 import { Badge, Stat, Title, compact, errorText, refreshNow, registerRefresh, sourceLines } from "./common";
+import { TITLE_ROW, oneRow } from "../finance/shared";
 
 import { t, language } from "../../../i18n";
 const API = "https://api.github.com";
@@ -85,9 +86,9 @@ const github = defineWidget({
       ...sourceLines(state, t("widgets.online.github.githubApiNotifications"), t("widgets.online.github.clickToOpenNotifications"), t("widgets.online.github.enterTokenInSettings")),
     ];
     return (
-      <Tile icon={<BrandIcon brand="github" />} width={112} value={state.unread > 499 ? "500+" : String(state.unread)} valueColor={state.unread ? ui.text : ui.muted} onClick={() => launch("https://github.com/notifications")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
+      <Tile icon={<BrandIcon brand="github" />} value={state.unread > 499 ? "500+" : String(state.unread)} valueColor={state.unread ? ui.text : ui.muted} onClick={() => launch("https://github.com/notifications")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview} style={{ minWidth: 112 }}>
         <GithubMark size={18} />
-        <Column style={{ flex: 1, gap: l.gap }}>
+        <Column style={{ flex: 1, gap: l.gap, lineHeight: l.lineHeight }}>
           <Text size={l.primary} weight={700} color={state.unread ? ui.text : ui.muted} style={numeric}>
             {state.unread > 499 ? "500+" : String(state.unread)}
           </Text>
@@ -163,11 +164,15 @@ const overview = defineWidget({
     return (
       <Tile icon={<BrandIcon brand="github" />} width={176} value={String(state.unread)} valueColor={state.unread ? ui.blue : ui.muted} onClick={() => launch("https://github.com/notifications")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         <Column style={{ flex: 1, gap: 1 }}>
-          <Row style={{ align: "center", gap: 6 }}>
-            <GithubMark size={14} />
-            <Title text={state.login || "GitHub"} demo={state.demo} error={state.error} />
-          </Row>
+          {/* One row on a 28-32 px tile (oneRow): the mark beside the counts; the login is in the tip. */}
+          {oneRow() ? null : (
+            <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
+              <GithubMark size={14} />
+              <Title text={state.login || "GitHub"} demo={state.demo} error={state.error} />
+            </Row>
+          )}
           <Row style={{ align: "center", gap: 8 }}>
+            {oneRow() ? <GithubMark size={14} /> : null}
             <Stat label="notif." value={String(state.unread)} color={state.unread ? ui.blue : ui.text} />
             <Stat label="PRs" value={String(state.prs)} />
             <Stat label="★" value={compact(state.stars)} />
@@ -322,7 +327,7 @@ const activity = defineWidget({
         preview={preview}
       >
         <WeekGrid gap={gap}>{columns}</WeekGrid>
-        <Column style={{ gap: l.gap }}>
+        <Column style={{ gap: l.gap, lineHeight: l.lineHeight }}>
           <Text size={l.primary} weight={700} color={streak ? ui.green : ui.muted} style={numeric}>
             {t("widgets.online.github.days", { count: streak })}
           </Text>

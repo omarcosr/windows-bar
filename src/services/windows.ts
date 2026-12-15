@@ -22,6 +22,7 @@ import {
 import { readFileSync, writeFileSync } from "node:fs";
 import { configDir } from "../config";
 import { windowAppId } from "../native/app-id";
+import { appIdForWindow } from "../native/jump-list";
 import { openUri, showInFolder } from "../native/desktop";
 import { fileDescription } from "../native/version-info";
 import { explorerButtonRank } from "./explorer-buttons";
@@ -38,8 +39,8 @@ export interface AppWindow {
 
 export interface RunningApp {
   /**
-   * The app's identity as the taskbar groups it: its AppUserModelID (from the window, the package or
-   * the Store frame) as "shell:appsfolder\\<id>", lower-cased; the exe path for plain Win32 apps.
+   * The app's identity as the taskbar groups it: its AppUserModelID (from the window, its process,
+   * the package or the Store frame) as "shell:appsfolder\\<id>", lower-cased; the exe path for plain Win32 apps.
    */
   key: string;
   /** What its icon is read from and what starts it again: the package entry or the exe. */
@@ -116,8 +117,9 @@ const windowIdCache = new Map<HWND, string>();
 export const appIdKey = (id: string) => `shell:appsfolder\\${id}`.toLowerCase();
 
 /**
- * The app a window belongs to, resolved as the taskbar does: the window's own AppUserModelID
- * (Chrome profiles and web apps, the Store frame), then its process's package, then the exe path.
+ * The app a window belongs to, resolved as the taskbar does: the AppUserModelID Explorer's resolver
+ * gives the window (its own, its process's or its shortcut's: Chrome profiles and web apps, the
+ * Store frame), then its process's package, then the exe path.
  */
 function identityOf(hwnd: HWND, exe: string, pid: number): { key: string; exe: string; explicitId: boolean } {
   if (/\\ApplicationFrameHost\.exe$/i.test(exe)) {
@@ -140,7 +142,11 @@ function identityOf(hwnd: HWND, exe: string, pid: number): { key: string; exe: s
   if (own === undefined) {
     // Not for the dock's own windows (the widgets window): the property store asks the window's
     // thread, which is this one, busy right then, and it stalled the dock ~300 ms on every open.
-    own = pid === process.pid ? "" : windowAppId(hwnd);
+    // Explorer's resolver also knows the ID a process sets for itself (VS Code, Electron and Squirrel
+    // apps) or got from the shortcut that started it; the window's property store has neither.
+    own = pid === process.pid ? "" : appIdForWindow(Number(hwnd)) || windowAppId(hwnd);
+    // A default ID is the program's own path (known folder as a GUID): grouped by the program.
+    if (/^(\{[0-9a-f-]{36}\}|[a-z]:)\\/i.test(own)) own = "";
     windowIdCache.set(hwnd, own);
   }
   const id = own || packaged;

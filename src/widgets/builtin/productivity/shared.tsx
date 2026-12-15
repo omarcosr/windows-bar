@@ -81,7 +81,9 @@ export function Stack(props: { label: string; value: string; labelColor?: string
   const big = props.valueSize ?? (short ? 13 : ui.tile.height >= 46 ? 16 : 15);
   const small = short ? 9 : 10;
   return (
-    <Column style={{ flex: 1, minWidth: 0, gap: 0, justify: "center" }}>
+    // grow, not flex: 1: with a 0 basis a tile sized by its content (progress "ring", a timer past
+    // its minimum width) leaves the text no room.
+    <Column style={{ grow: 1, minWidth: 0, gap: 0, justify: "center" }}>
       <Text size={small} weight={600} color={props.labelColor ?? ui.muted} style={{ lineHeight: 1.15, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
         {props.label}
       </Text>

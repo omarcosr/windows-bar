@@ -3,7 +3,7 @@ import { forecastPoller, compass, upcomingDays, upcomingHours } from "../../../s
 import { weatherLabel } from "../../../services/weather";
 import { launch } from "../../../services/windows";
 import { formatTime } from "../../../native/locale-format";
-import { numeric, ui } from "../../../theme";
+import { lineBox, numeric, ui } from "../../../theme";
 import { Tile } from "../../ui";
 import { defineWidget, type WidgetContext } from "../../types";
 import { every, onClock, type ClockUnit } from "../../../services/clock";
@@ -63,12 +63,14 @@ const weatherNow = defineWidget({
     const today = upcomingDays(1, state.now)[0] ?? f.days[0];
     const icon = Math.round(ui.tile.control * 0.9);
     const lines = ui.tile.lines;
+    // The temperature's line closes up where both lines would not fit inside the tile's border (the 40–42 px bars).
+    const head = lineBox(lines.primary + 3, 1.1) + lineBox(10, 1.15) <= ui.tile.height - 2 ? 1.1 : 1;
     return (
       <Tip id={ctx.instanceId} preview={preview} tip={() => weatherTip(f, u, today ? [tr("widgets.weatherMedia.weather.todayHighLow", { p0: temp(today.max, u), p1: temp(today.min, u) })] : [])}>
         <Tile onClick={preview ? undefined : openWeather} padding={{ left: 8, right: 12 }} gap={6}>
           <WeatherIcon code={f.code} isDay={f.isDay} size={icon} />
           <Column style={{ gap: 0, minWidth: 0, justify: "center" }}>
-            <Text size={lines.primary + 3} weight={700} color={ui.text} style={{ ...numeric, lineHeight: 1.1 }}>
+            <Text size={lines.primary + 3} weight={700} color={ui.text} style={{ ...numeric, lineHeight: head }}>
               {f.ready ? `${temp(f.temperature, u)}°` : "–"}
             </Text>
             <Small>{today ? `↑${temp(today.max, u)}° ↓${temp(today.min, u)}°` : tr("widgets.weatherMedia.weather.loading")}</Small>
@@ -155,8 +157,9 @@ const weatherForecast = defineWidget({
         <Tile onClick={preview ? undefined : openWeather} gap={4} padding={{ left: 8, right: 8 }}>
           {list.length ? (
             list.map((d, i) => (
-              // Fixed cells: the min temperature of one day no longer runs into the next day's icon.
-              <Column style={{ width: 44, align: "center", gap: 1, justify: "center" }}>
+              // Cells of at least 44 px, wider for their row ("24° 18°" is 47 px), so the min
+              // temperature of one day does not run into the next day's icon.
+              <Column style={{ minWidth: 44, align: "center", gap: 1, justify: "center" }}>
                 <Small size={9} weight={i === 0 ? 700 : 500} color={i === 0 ? ui.text : ui.muted}>
                   {i === 0 ? tr("widgets.weatherMedia.weather.today") : weekday(new Date(d.date))}
                 </Small>
@@ -195,7 +198,8 @@ const weatherStatus = defineWidget({
       <Tip id={ctx.instanceId} preview={preview} tip={() => weatherTip(f, u)}>
         <Tile onClick={preview ? undefined : openWeather} gap={7} padding={{ left: 8, right: 12 }} style={{ maxWidth: 220 }}>
           <WeatherIcon code={f.code} isDay={f.isDay} size={Math.round(ui.tile.control * 0.85)} />
-          <Column style={{ flex: 1, gap: lines.gap, minWidth: 0, justify: "center" }}>
+          {/* grow, not flex: 1: with a 0 basis a tile sized by its content leaves the text no room. */}
+          <Column style={{ grow: 1, gap: lines.gap, minWidth: 0, justify: "center" }}>
             <Text size={lines.primary - 1} weight={650} color={ui.text} style={{ ...line, lineHeight: lines.lineHeight }}>
               {f.ready ? `${ctx.config.showTemperature ? `${temp(f.temperature, u)}° · ` : ""}${weatherLabel(f.code)}` : tr("widgets.weatherMedia.weather.loading2")}
             </Text>
@@ -230,7 +234,7 @@ const weatherHourly = defineWidget({
         <Tile onClick={preview ? undefined : openWeather} gap={2} padding={{ left: 8, right: 8 }}>
           {hours.length ? (
             hours.map((h, i) => (
-              <Column style={{ width: 34, align: "center", gap: 1, justify: "center" }}>
+              <Column style={{ minWidth: 34, align: "center", gap: 1, justify: "center" }}>
                 <Small size={9} weight={i === 0 ? 700 : 500} color={i === 0 ? ui.text : ui.muted}>
                   {i === 0 ? tr("widgets.weatherMedia.weather.now") : `${new Date(h.time).getHours()}h`}
                 </Small>

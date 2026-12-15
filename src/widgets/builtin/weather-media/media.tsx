@@ -187,7 +187,7 @@ const nowBar = defineWidget({
           )}
           <Row style={{ align: "center", gap: 6 }}>
             {showTime ? (
-              <Text size={9} color={ui.muted} style={numeric}>
+              <Text size={9} color={ui.muted} style={{ ...numeric, lineHeight: 1 }}>
                 {clock(t.position)}
               </Text>
             ) : null}
@@ -203,7 +203,7 @@ const nowBar = defineWidget({
               />
             </View>
             {showTime ? (
-              <Text size={9} color={ui.muted} style={numeric}>
+              <Text size={9} color={ui.muted} style={{ ...numeric, lineHeight: 1 }}>
                 {clock(t.duration)}
               </Text>
             ) : null}

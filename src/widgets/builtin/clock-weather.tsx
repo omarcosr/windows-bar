@@ -56,16 +56,16 @@ export default defineWidget({
     return (
       // A clock: a click opens the calendar and notifications, as the taskbar clock does.
       <Tile
-        width={66}
         background="#000"
         padding={0}
         gap={0}
         onClick={openNotificationCenter}
         preview={preview}
         tip={{ id: `tip:${ctx.instanceId}`, lines: tip }}
-        style={{ direction: "column", align: "stretch" }}
+        // At least 66 px, wider for a 12-hour time ("10:09 PM" at 16 px is 71 px).
+        style={{ direction: "column", align: "stretch", minWidth: 66 }}
       >
-        <Row style={{ height: head, background: ui.red, align: "center", justify: "center" }}>
+        <Row style={{ height: head, background: ui.red, align: "center", justify: "center", padding: { left: 6, right: 6 } }}>
           <Text size={compact ? 12 : 16} weight={700} color="#fff" style={numeric}>
             {formatTime(now)}
           </Text>

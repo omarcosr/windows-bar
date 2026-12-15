@@ -7,6 +7,7 @@ import { BrandIcon } from "../../brand-icons";
 import { defineWidget } from "../../types";
 import { Badge, errorText, refreshNow, registerRefresh, sourceLines } from "./common";
 import { refreshWidget } from "../../../services/remote";
+import { oneRow } from "../finance/shared";
 
 import { t as tr } from "../../../i18n";
 const QUERY = `query userStats($username: String!) {
@@ -108,7 +109,8 @@ export default defineWidget({
     return (
       <Tile icon={<BrandIcon brand="leetcode" />} value={String(state.solved)} width={168} onClick={() => launch(user ? `https://leetcode.com/u/${user}/` : "https://leetcode.com")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         <Badge color="#ffa116" letter="L" fg="#1a1a1a" size={18} />
-        <Column style={{ flex: 1, gap: 1 }}>
+        {/* Both rows at the font's own line height take 34 px: a 28-32 px tile (oneRow) closes them up. */}
+        <Column style={{ flex: 1, gap: 1, ...(oneRow() ? { lineHeight: 1.1 } : {}) }}>
           <Row style={{ align: "center", gap: 4 }}>
             <Text size={12} weight={700} color={ui.text} style={numeric}>
               {String(state.solved)}

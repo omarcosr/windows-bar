@@ -29,6 +29,8 @@ const user32 = dlopen("user32.dll", {
   SetPropW: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
   GetDC: { args: ["ptr"], returns: "ptr" },
   ReleaseDC: { args: ["ptr", "ptr"], returns: "i32" },
+  GetDoubleClickTime: { args: [], returns: "u32" },
+  GetSystemMetrics: { args: ["i32"], returns: "i32" },
 });
 const gdi32 = dlopen("gdi32.dll", {
   GetObjectW: { args: ["ptr", "i32", "ptr"], returns: "i32" },
@@ -485,42 +487,61 @@ const WM_LBUTTONDBLCLK = 0x0203;
 const WM_RBUTTONDOWN = 0x0204;
 const WM_RBUTTONUP = 0x0205;
 
+type IconOwner = { hwnd: number; uid: number; callback: number; version: number };
+
 /**
- * Plays a click on an icon to its owner the way Explorer does: button down and up, then
- * NIN_SELECT / WM_CONTEXTMENU for version-4 icons, which take the anchor point in wParam.
+ * One callback message to an icon's owner, as Explorer sends it: a version-4 icon takes the
+ * anchor point in wParam and the uid over the event in lParam; older ones the uid in wParam and
+ * the event in lParam.
  */
-export function clickIcon(
-  icon: { hwnd: number; uid: number; callback: number; version: number },
-  button: "left" | "right" | "double",
-  at: { x: number; y: number },
-) {
+function notifyIcon(icon: IconOwner, event: number, at: { x: number; y: number }) {
+  const v4 = icon.version >= 4;
+  const wParam = v4 ? BigInt((((at.y & 0xffff) << 16) | (at.x & 0xffff)) >>> 0) : BigInt(icon.uid >>> 0);
+  const lParam = v4 ? (((icon.uid & 0xffff) << 16) | event) >>> 0 : event;
+  U.SendNotifyMessageW(icon.hwnd as unknown as Pointer, icon.callback, wParam, lParam);
+}
+
+/**
+ * Whether a click is the second of a double click after `prev`, by Windows' own rule: within the
+ * double-click time and the double-click rectangle (SM_CXDOUBLECLK × SM_CYDOUBLECLK) around it.
+ */
+export function isDoubleClick(prev: { at: number; x: number; y: number }, next: { at: number; x: number; y: number }) {
+  return (
+    next.at - prev.at <= U.GetDoubleClickTime() &&
+    Math.abs(next.x - prev.x) * 2 <= U.GetSystemMetrics(36 /* SM_CXDOUBLECLK */) &&
+    Math.abs(next.y - prev.y) * 2 <= U.GetSystemMetrics(37 /* SM_CYDOUBLECLK */)
+  );
+}
+
+/**
+ * Plays a click on an icon to its owner the way Explorer does: the button's messages, then
+ * NIN_SELECT / WM_CONTEXTMENU for icons of version 3 and up (Explorer sends them to version 3
+ * too, not only to version 4 as documented). "double" is the second click of one already played:
+ * WM_LBUTTONDBLCLK takes the place of its button down, as in Explorer's CS_DBLCLKS tray window.
+ */
+export function clickIcon(icon: IconOwner, button: "left" | "right" | "double", at: { x: number; y: number }) {
   if (!icon.callback) return;
-  const hwnd = icon.hwnd as unknown as Pointer;
   // The app usually brings a window forward in answer; let it (ASFW_ANY also covers helpers
   // of the owner process). This only works while the dock is the foreground app.
   U.AllowSetForegroundWindow(windowPidOf(icon.hwnd));
   U.AllowSetForegroundWindow(-1);
-  const v4 = icon.version >= 4;
-  const wParam = v4 ? BigInt(((at.y & 0xffff) << 16) | (at.x & 0xffff)) : BigInt(icon.uid);
-  const send = (event: number) => {
-    const lParam = v4 ? ((icon.uid & 0xffff) << 16) | event : event;
-    U.SendNotifyMessageW(hwnd, icon.callback, wParam, lParam);
-  };
+  const select = icon.version >= 3;
+  const send = (event: number) => notifyIcon(icon, event, at);
   send(WM_MOUSEMOVE);
   if (button === "right") {
     send(WM_RBUTTONDOWN);
     send(WM_RBUTTONUP);
-    if (v4) send(WM_CONTEXTMENU);
-  } else if (button === "double") {
-    send(WM_LBUTTONDOWN);
-    send(WM_LBUTTONUP);
-    send(WM_LBUTTONDBLCLK);
-    send(WM_LBUTTONUP);
+    if (select) send(WM_CONTEXTMENU);
   } else {
-    send(WM_LBUTTONDOWN);
+    send(button === "double" ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN);
     send(WM_LBUTTONUP);
-    if (v4) send(NIN_SELECT);
+    if (select) send(NIN_SELECT);
   }
+}
+
+/** The pointer came onto an icon: WM_MOUSEMOVE to its owner, as Explorer relays the pointer's moves over it (apps refresh their tip on it). */
+export function pointIcon(icon: IconOwner, at: { x: number; y: number }) {
+  if (icon.callback) notifyIcon(icon, WM_MOUSEMOVE, at);
 }
 
 /** NOTIFYICON_VERSION_4: the pointer rests on the icon (the app draws its own popup) / left it. */
@@ -535,20 +556,14 @@ export const NIF_SHOWTIP = 0x80;
  * the high word and the event in the low word, the same layout clickIcon uses. Older icons get no
  * popup messages (Explorer shows their szTip).
  */
-export function popupIcon(
-  icon: { hwnd: number; uid: number; callback: number; version: number },
-  open: boolean,
-  at: { x: number; y: number },
-) {
+export function popupIcon(icon: IconOwner, open: boolean, at: { x: number; y: number }) {
   if (!icon.callback || icon.version < 4) return;
   // The popup may take the foreground (some apps activate it): allowed as for a click.
   if (open) {
     U.AllowSetForegroundWindow(windowPidOf(icon.hwnd));
     U.AllowSetForegroundWindow(-1);
   }
-  const wParam = BigInt(((at.y & 0xffff) << 16) | (at.x & 0xffff));
-  const lParam = ((icon.uid & 0xffff) << 16) | (open ? NIN_POPUPOPEN : NIN_POPUPCLOSE);
-  U.SendNotifyMessageW(icon.hwnd as unknown as Pointer, icon.callback, wParam, lParam);
+  notifyIcon(icon, open ? NIN_POPUPOPEN : NIN_POPUPCLOSE, at);
 }
 
 // ---------- HICON -> PNG ----------

@@ -3,7 +3,7 @@ import { launch } from "../../../services/windows";
 import { onClock, type ClockSubscription } from "../../../services/clock";
 import { aiUsage, opencodePoller, refreshOpencode, resetLabel, tokensLabel } from "../../../services/ai-usage";
 import { gemini, geminiDemo, geminiPoller, refreshGemini } from "../../../services/providers2-gemini";
-import { numeric, ui } from "../../../theme";
+import { lineBox, numeric, ui } from "../../../theme";
 import { Meter, Tile } from "../../ui";
 import { BrandIcon } from "../../brand-icons";
 import { defineWidget, type WidgetContext } from "../../types";
@@ -87,16 +87,16 @@ const geminiWidget = defineWidget({
             <>
               <Row style={{ align: "center", gap: 6 }}>
                 <Badge color="#4285f4" letter="G" />
-                <Text size={11} weight={600} color={ui.text}>
+                <Text size={11} weight={600} color={ui.text} style={tight()}>
                   {"Gemini CLI"}
                 </Text>
               </Row>
               {short() ? null : u.status === "ok" ? (
-                <Text size={10} color={ui.muted}>
+                <Text size={10} color={ui.muted} style={tight()}>
                   {t("widgets.providers2.local.noQuotaReported")}
                 </Text>
               ) : (
-                <Text size={10} color={u.status === "expired" ? "#ff9f0a" : ui.muted}>
+                <Text size={10} color={u.status === "expired" ? "#ff9f0a" : ui.muted} style={tight()}>
                   {u.status === "loading" ? t("widgets.providers2.local.loading") : u.note || t("widgets.providers2.local.unavailable2")}
                 </Text>
               )}
@@ -154,13 +154,13 @@ const opencodePlan = defineWidget({
         {short() ? (
           <Badge color="#3b3b40" letter="O" />
         ) : (
-        <Column style={{ align: "center", gap: 3, width: 58 }}>
+        <Column style={{ align: "center", gap: 3, width: 58, ...tight() }}>
           <Badge color="#3b3b40" letter="O" />
           <Text size={9} color={ui.muted} style={{ textAlign: "center" }}>
             {top ? `${top.model.length > 11 ? `${top.model.slice(0, 10)}…` : top.model}` : "OpenCode"}
           </Text>
-          {/* Badge, model and share are 42 px tall: the share goes on a tile under 44 px. */}
-          {top && ui.tile.height >= 44 ? (
+          {/* The share only where badge, model and share fit inside the tile's border. */}
+          {top && 14 + 2 * (3 + lineBox(9, tight().lineHeight)) <= ui.tile.height - 2 ? (
             <Text size={9} color={ui.faint} style={numeric}>
               {`${top.share}%`}
             </Text>

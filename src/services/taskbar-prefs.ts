@@ -1,8 +1,7 @@
 import { store } from "@tarve/core";
 import { config } from "../config";
 import { readUserValue } from "../native/shell-item";
-import { ABS_AUTOHIDE, explorerTray, taskbarState, windowRect } from "../native/win32";
-import { systemScale } from "../native/shell-icon";
+import { ABS_AUTOHIDE, explorerTray, taskbarState, windowRect, windowScale } from "../native/win32";
 import { onShellEvent, onWatchChange, SPI_SETWORKAREA } from "../native/shell-events";
 
 /** How the taskbar combines buttons: 0 always, 1 when the taskbar is full, 2 never. */
@@ -101,7 +100,8 @@ function readTaskbarHeight(edge: TaskbarEdge): number | null {
   if (!tray || taskbarState() & ABS_AUTOHIDE) return null;
   const rect = windowRect(tray);
   const side = edge === "left" || edge === "right";
-  const height = Math.round((side ? rect.right - rect.left : rect.bottom - rect.top) / systemScale());
+  // The taskbar display's own scale: the system DPI keeps its sign-in value after a scale change.
+  const height = Math.round((side ? rect.right - rect.left : rect.bottom - rect.top) / windowScale(tray));
   if (height < 32 || height > 120) return null;
   heightMeasured = true;
   return height;

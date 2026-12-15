@@ -2,7 +2,7 @@ import { Column, Image, Pressable, Row, Text, View } from "@tarve/core";
 import { media, mediaControls, mediaPosition, openPlayer, playerIcon, selectSource, sourceName, useMedia } from "../../services/media";
 import { status, statusPoller, toggleMute } from "../../services/status";
 import { launch } from "../../services/windows";
-import { devicePx, ui } from "../../theme";
+import { devicePx, lineBox, ui } from "../../theme";
 import { RoundButton, Tile, glyphs } from "../ui";
 import { defineWidget } from "../types";
 import { MediaHover, hideMediaFlyout } from "../../menu/media-flyout";
@@ -203,6 +203,9 @@ export default defineWidget({
       TEXT_WIDTH[size] +
       (buttons ? 8 + buttons * control + (buttons - 1) * 5 : 0);
     const click = c.clickAction === "open" ? () => openPlayer() : c.clickAction === "playPause" ? mediaControls.playPause : undefined;
+    // The progress bar's space above it, what is left of 2 px once both lines and the bar fit inside the tile's border.
+    const textHeight = lineBox(lines.primary - 1, lines.lineHeight) + lineBox(lines.secondary, lines.lineHeight) + 2 * lines.gap;
+    const barSpace = Math.max(0, Math.min(2, ui.tile.height - 2 - textHeight - devicePx(2)));
     const body = (
       <>
         {c.showArt ? <Art /> : null}
@@ -215,7 +218,7 @@ export default defineWidget({
           </Text>
           {c.showProgress ? (
             // Under the text it belongs to, aligned with it, instead of along the tile's rounded edge.
-            <View style={{ height: devicePx(2), radius: devicePx(2) / 2, background: "rgba(255,255,255,0.12)", margin: { top: 2 } }}>
+            <View style={{ height: devicePx(2), radius: devicePx(2) / 2, background: "rgba(255,255,255,0.12)", margin: { top: barSpace } }}>
               <View
                 style={{
                   width: `${Math.round(state.progress * 1000) / 10}%`,

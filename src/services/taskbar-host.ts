@@ -70,13 +70,6 @@ export const overlays = store<Record<string, OverlayBadge>>({});
 /** Progress (downloads, copies, installs) by window handle. */
 export const progress = store<Record<string, ButtonProgress>>({});
 
-/** The progress an app shows on its button (the first of its windows that has one), or undefined. */
-export function progressFor(exe: string): ButtonProgress | undefined {
-  const key = exe.toLowerCase();
-  return Object.values(progress).find((p) => p.key === key);
-}
-
-
 /** A thumbnail toolbar button (ITaskbarList3::ThumbBarAddButtons), with its picture resolved to a PNG. */
 export interface ThumbButton {
   id: number;

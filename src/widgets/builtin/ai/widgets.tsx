@@ -20,7 +20,7 @@ import {
   type LimitUsage,
 } from "../../../services/ai-usage";
 import { gemini, geminiLimits, geminiPoller } from "../../../services/providers2-gemini";
-import { LimitRow, Logo, StatusLine, brand, demo, limitTip, rowGap, short, showsData, ticker, tone, whenLabel, type Brand } from "./shared";
+import { LimitRow, Logo, StatusLine, brand, demo, limitTip, rowGap, short, showsData, ticker, tight, tone, whenLabel, type Brand } from "./shared";
 
 import { t, language, formatDecimal } from "../../../i18n";
 const CLAUDE_SOURCE = t("widgets.ai.widgets.anthropicUsageApiWith");
@@ -34,7 +34,7 @@ function Header(props: { brand: Brand; title?: string; plan?: string; right?: st
   return (
     <Row style={{ align: "center", gap: 6 }}>
       <Logo brand={props.brand} />
-      <Text size={11} weight={600} color={ui.text} style={{ flex: 1 }}>
+      <Text size={11} weight={600} color={ui.text} style={{ flex: 1, ...tight() }}>
         {props.title ?? brand[props.brand].name}
         {props.plan ? (
           <Text size={9} color={ui.faint}>
@@ -43,7 +43,7 @@ function Header(props: { brand: Brand; title?: string; plan?: string; right?: st
         ) : null}
       </Text>
       {props.right ? (
-        <Text size={10} color={ui.muted} style={numeric}>
+        <Text size={10} color={ui.muted} style={{ ...numeric, ...tight() }}>
           {props.right}
         </Text>
       ) : null}
@@ -145,7 +145,7 @@ const claudePlan = defineWidget({
           ) : (
           <Column style={{ align: "center", gap: 3, width: 46 }}>
               <Logo brand="claude" size={16} />
-              <Text size={9} color={ui.muted} style={{ textAlign: "center" }}>
+              <Text size={9} color={ui.muted} style={{ textAlign: "center", ...tight() }}>
                 {top ? `${top.model}` : u.plan || "Claude"}
             </Text>
           </Column>
@@ -273,7 +273,7 @@ const opencode = defineWidget({
         <Column style={{ flex: 1, gap: 2 }}>
           <Header brand="opencode" right={showsData(u) ? (week ? "7 dias" : "5 h") : ""} />
           {showsData(u) ? (
-            <Row style={{ align: "end", gap: 6 }}>
+            <Row style={{ align: "end", gap: 6, ...tight() }}>
               <Text size={12} weight={700} color={ui.text} style={numeric}>
                 {tokensLabel(tokens)}
               </Text>

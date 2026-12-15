@@ -1,5 +1,5 @@
 import { Circle, Column, Row, Svg, Text, store } from "@tarve/core";
-import { numeric, ui } from "../../../theme";
+import { lineBox, numeric, ui } from "../../../theme";
 import { Meter, Tile } from "../../ui";
 import { HoverTip } from "../../../menu/hover-tip";
 import { Ring, Stack } from "./shared";
@@ -10,6 +10,7 @@ import { every, onClock, type ClockUnit } from "../../../services/clock";
 import { t, formatDecimal } from "../../../i18n";
 const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const DAY_MS = 86_400_000;
+const METER = 5;
 
 /**
  * A store with `now`, moved by the shared clock only on the `unit` boundary the face shows (the
@@ -38,13 +39,17 @@ const styleSetting = {
 };
 
 /**
- * Title and share over a meter, the detail line under it when the tile has room (a 36 px tile or
- * taller; on the 40 px bar it moves to the tooltip). "ring" draws the share as a ring beside two
- * lines. A click opens the calendar flyout, as the taskbar clock does.
+ * Title and share over a meter, the detail line under it when the three fit inside the tile's
+ * border (from the 46 px bar; on a shorter one it moves to the tooltip). "ring" draws the share as
+ * a ring beside two lines. A click opens the calendar flyout, as the taskbar clock does.
  */
 function Bar(props: { id: string; preview: boolean; title: string; detail: string; tip: string[]; value: number; color: string; width: number; style?: string }) {
-  const inner = props.width - 20;
-  const tall = ui.tile.height >= 34;
+  // Inside the tile's 10 px padding and 1 px border.
+  const inner = props.width - 22;
+  const room = ui.tile.height - 2;
+  const rows = lineBox(11, 1.15) + METER + lineBox(9, 1.15);
+  const tall = rows + 2 <= room;
+  const gap = tall ? Math.min(4, Math.floor((room - rows) / 2)) : 3;
   const tip = () => [`${props.title}: ${exact(props.value)}`, ...props.tip, t("widgets.productivity.progress.clickToOpenCalendar")];
   const open = props.preview ? undefined : () => launch("ms-actioncenter:");
   if (props.style === "ring") {
@@ -60,7 +65,7 @@ function Bar(props: { id: string; preview: boolean; title: string; detail: strin
   return (
     <HoverTip id={props.id} tip={tip} disabled={props.preview}>
       <Tile width={props.width} padding={{ left: 10, right: 10 }} onClick={open}>
-        <Column style={{ flex: 1, gap: tall ? 4 : 3, justify: "center" }}>
+        <Column style={{ flex: 1, gap, justify: "center" }}>
           <Row style={{ align: "center", gap: 6 }}>
             <Text size={11} weight={600} color={ui.text} style={{ flex: 1, lineHeight: 1.15 }}>
               {props.title}
@@ -69,7 +74,7 @@ function Bar(props: { id: string; preview: boolean; title: string; detail: strin
               {percent(props.value)}
             </Text>
           </Row>
-          <Meter value={props.value} width={inner} color={props.color} />
+          <Meter value={props.value} width={inner} color={props.color} height={METER} />
           {tall ? (
             <Text size={9} color={ui.muted} style={{ ...numeric, lineHeight: 1.15 }}>
               {props.detail}

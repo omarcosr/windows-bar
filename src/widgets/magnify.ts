@@ -1,7 +1,8 @@
 import { store, type Style } from "@tarve/core";
 import { config, reservesSpace, type WidgetInstance } from "../config";
 import { dockEdge, dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
-import { COMPACT_PAD, ui } from "../theme";
+import { devicePx, ui } from "../theme";
+import { systemScale } from "../native/shell-icon";
 import { cursorPos, topWindowAt } from "../native/win32";
 import { onShellEvent, watchPointerLeave } from "../native/shell-events";
 
@@ -15,6 +16,9 @@ export type MagnifyRowId = "dock" | "preview";
 
 /** Pointer position over each row, in unmagnified px from its first slot; null while outside. */
 const pointer = store({ dock: null as number | null, preview: null as number | null });
+/** Where the pointer left each row, while its icons shrink back (see magnifyBitmap). */
+const leaving = store({ dock: null as number | null, preview: null as number | null });
+const leaveTimers: Partial<Record<MagnifyRowId, ReturnType<typeof setTimeout>>> = {};
 const enteredAt: Record<MagnifyRowId, number> = { dock: 0, preview: 0 };
 const widths: Partial<Record<MagnifyRowId, number>> = {};
 const watchers: Partial<Record<MagnifyRowId, () => void>> = {};
@@ -22,7 +26,13 @@ const watchers: Partial<Record<MagnifyRowId, () => void>> = {};
 function release(id: MagnifyRowId) {
   watchers[id]?.();
   delete watchers[id];
-  if (pointer[id] !== null) pointer[id] = null;
+  const u = pointer[id];
+  if (u === null) return;
+  pointer[id] = null;
+  // The shrink back takes speed() ms (magnifyStyles).
+  leaving[id] = u;
+  clearTimeout(leaveTimers[id]);
+  leaveTimers[id] = setTimeout(() => (leaving[id] = null), speed());
 }
 
 /**
@@ -89,9 +99,18 @@ function maxScale(m: MagnifyMetrics) {
   return Math.max(1, Math.min(wanted, cap));
 }
 
+/**
+ * `base` (an icon or slot length) at scale `s`: it grows by whole even device pixels, so an icon
+ * on even device pixels stays centred on whole pixels in its slot and reaches its peak at the
+ * bitmap's exact size.
+ */
+function grown(base: number, s: number) {
+  return base + devicePx(base * (s - 1), true);
+}
+
 /** Icon size at the peak of the bell, in px. */
 export function peakSize(m: MagnifyMetrics) {
-  return Math.ceil(m.icon * maxScale(m));
+  return grown(m.icon, maxScale(m));
 }
 
 /** Props for the row: tracks the pointer while it is over the row. */
@@ -135,13 +154,28 @@ export function magnifyScale(id: MagnifyRowId, index: number, m: MagnifyMetrics)
   return bell(u, index, m, maxScale(m));
 }
 
+/**
+ * Pixel size to read the bitmap of the icon in slot `index` at: its own size at rest, drawn 1:1
+ * like the taskbar's; the peak size while the bell reaches it and while it shrinks back after the
+ * pointer left, so the renderer only ever scales the bitmap down.
+ */
+export function magnifyBitmap(id: MagnifyRowId, index: number, m: MagnifyMetrics) {
+  if (!magnifying()) return m.icon;
+  const peak = maxScale(m);
+  const u = pointer[id];
+  const left = leaving[id];
+  const grows = (u !== null && bell(u, index, m, peak) > 1) || (left !== null && bell(left, index, m, peak) > 1);
+  return grows ? peakSize(m) : m.icon;
+}
+
 /** The most width `count` slots can gain, wherever the pointer is. */
 export function maxExtra(count: number, m: MagnifyMetrics) {
   if (!magnifying() || count <= 0) return 0;
   const peak = maxScale(m);
+  const scale = systemScale();
   // Asked several times per render (window room, app slots, reportSize) with the same inputs;
   // the scan is O(8·count²) cosines, so the last answers are kept.
-  const key = `${count}|${m.slot}|${peak}`;
+  const key = `${count}|${m.slot}|${peak}|${scale}`;
   const known = extraCache.get(key);
   if (known !== undefined) return known;
   let most = 0;
@@ -150,9 +184,12 @@ export function maxExtra(count: number, m: MagnifyMetrics) {
     for (let i = 0; i < count; i++) extra += m.slot * (bell(u, i, m, peak) - 1);
     most = Math.max(most, extra);
   }
+  // grown() rounds each slot's gain up by at most one device pixel, and the bell reaches at most
+  // 2·RANGE slots.
+  const room = Math.ceil(most + Math.min(count, 2 * RANGE) / scale);
   if (extraCache.size > 64) extraCache.clear();
-  extraCache.set(key, Math.ceil(most));
-  return Math.ceil(most);
+  extraCache.set(key, room);
+  return room;
 }
 
 const extraCache = new Map<string, number>();
@@ -190,15 +227,15 @@ export function magnifyStyles(id: MagnifyRowId, index: number, m: MagnifyMetrics
   const following = pointer[id] !== null && Date.now() - enteredAt[id] > ms;
   const duration = following ? Math.min(ms, 60) : ms;
   const t = { duration, easing: "easeOut" as const };
-  const size = Math.round(m.icon * s * 10) / 10;
-  const grow = (m.slot * (s - 1)) / 2;
+  const size = grown(m.icon, s);
+  const along = grown(m.slot, s);
+  const grow = (along - m.slot) / 2;
   const rise = size - m.icon;
   if (columnRow(id)) {
     // Down a side-edge column: the slot grows in height, the icon grows away from the screen edge
     // (its outer side stays put, as its bottom does in a row), centred along the column.
     const right = dockEdge() === "right";
     const outer = (m.height - m.icon) / 2;
-    const along = Math.round(m.slot * s * 10) / 10;
     return {
       slot: { height: along, transition: { height: t } },
       box: { position: "absolute", top: 0, bottom: 0, [right ? "right" : "left"]: outer, width: size, justify: "center", transition: { width: t } },
@@ -210,7 +247,7 @@ export function magnifyStyles(id: MagnifyRowId, index: number, m: MagnifyMetrics
     };
   }
   return {
-    slot: { width: Math.round(m.slot * s * 10) / 10, transition: { width: t } },
+    slot: { width: along, transition: { width: t } },
     box: {
       position: "absolute",
       left: 0,
@@ -322,8 +359,8 @@ export function dockIndex(instanceId: string, local: number) {
 /** The dock's slots: the icon may grow over the dock padding and, in the strip, its margin. */
 export function dockMetrics(): MagnifyMetrics {
   const strip = reservesSpace() && config.mode !== "full" ? Number(config.bottomMargin) || 0 : 0;
-  // Across a side-edge column the bar pads its tiles by COMPACT_PAD only.
-  return { slot: ui.app.slot, icon: ui.app.icon, height: ui.tile.height, headroom: (dockVertical() ? COMPACT_PAD : ui.dock.padding) + strip };
+  // The slots are centred across the bar, a row's and a side-edge column's alike.
+  return { slot: ui.app.slot, icon: ui.app.icon, height: ui.tile.height, headroom: (ui.dock.height - ui.tile.height) / 2 + strip };
 }
 
 export function dockCount() {

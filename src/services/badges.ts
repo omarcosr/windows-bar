@@ -93,17 +93,20 @@ export function packageFamilyOf(exe: string): string | undefined {
 
 const countText = (n: number) => (n > 99 ? "99+" : String(n));
 
-/** The badge to draw on an app icon, or undefined. Reads stores, so the icon follows changes. */
-export function badgeFor(exe: string): Badge | undefined {
+/**
+ * The badge to draw on the button of app `exe` grouped as `key` (its AppUserModelID key or program)
+ * holding `windows`, or undefined. Reads stores, so the icon follows changes.
+ */
+export function badgeFor(exe: string, key: string, windows: readonly number[]): Badge | undefined {
   const family = packageFamilyOf(exe);
   if (family) {
     const value = Object.entries(packageBadges).find(([key]) => key.toLowerCase() === family.toLowerCase())?.[1];
     if (value) return { text: /^\d+$/.test(value) ? countText(Number(value)) : "", image: "" };
   }
-  const key = exe.toLowerCase();
-  const overlay = Object.values(overlays).find((o) => o.key === key);
+  // SetOverlayIcon names a window: the badge shows on the button that holds it.
+  const overlay = windows.map((hwnd) => overlays[String(hwnd)]).find((o) => o);
   if (overlay) return { text: "", image: overlay.image };
   // Apps started before the dock badge Explorer's button only: take the count from there.
-  const badge = explorerStateFor(exe)?.badge;
+  const badge = explorerStateFor(key)?.badge;
   return badge !== undefined ? { text: badge, image: "" } : undefined;
 }

@@ -100,7 +100,8 @@ export function showStartMenu() {
     { label: t("widgets.start.taskManager"), icon: glyphs.activity, onSelect: () => launch("taskmgr.exe") },
     { label: t("widgets.start.settings"), icon: "settings", onSelect: () => launch("ms-settings:") },
     { label: t("widgets.start.fileExplorer"), icon: "folder", onSelect: () => launch("explorer.exe") },
-    { label: t("widgets.start.search"), icon: "search", onSelect: openStartMenu },
+    // What Windows' own entry runs (WinX\Group2\2 - Search.lnk): the Search shell folder, which opens Search.
+    { label: t("widgets.start.search"), icon: "search", onSelect: () => openUri("shell:::{2559a1f8-21d7-11d4-bdaf-00c04f60b9f0}") },
     { label: t("widgets.start.run"), icon: glyphs.run, onSelect: openRunDialog },
   ];
   // "Desligar ou sair" is a submenu on Windows; the dock menu lists its entries.

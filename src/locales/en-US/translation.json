@@ -222,6 +222,7 @@
       "now": "now"
     },
     "clockTooltip": {
+      "localTime": "Local time",
       "tomorrow": " · tomorrow",
       "yesterday": " · yesterday"
     },
@@ -787,6 +788,7 @@
         "openDrive": "Open drive",
         "diskCleanup": "Disk Cleanup",
         "driveFreeOf": "Drive {{drive}}: {{p1}} free of {{p2}}",
+        "freeAmount": "{{p0}} free",
         "used": "{{p0}}% used",
         "clickStorageSettings": "Click: Storage settings"
       },
