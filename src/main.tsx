@@ -269,7 +269,7 @@ const onForegroundMoved = () => {
 };
 // Shell events: full-screen notices, window lifecycle, attention requests. No polling needed.
 startShellEvents((event) => {
-  if (event.type === "fullscreen") return dockWindow?.setShellFullscreen(event.on);
+  if (event.type === "fullscreen") return dockWindow?.checkFullscreen();
   if (event.type === "moved") return onForegroundMoved();
   if (event.type === "foreground") {
     dockWindow?.checkFullscreen();

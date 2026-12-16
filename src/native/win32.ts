@@ -67,7 +67,6 @@ const gdi32 = dlopen("gdi32.dll", {
 
 const shell32 = dlopen("shell32.dll", {
   SHAppBarMessage: { args: ["u32", "ptr"], returns: "u64" },
-  SHQueryUserNotificationState: { args: ["ptr"], returns: "i32" },
 });
 
 const U = user32.symbols;
@@ -256,35 +255,14 @@ export function setTaskbarState(state: number) {
   appBarMessage(ABM_SETSTATE, appBarData(state));
 }
 
-const qunsBuf = new Int32Array(1);
-let qunsAt = -Infinity;
-let qunsFor: HWND | null = null;
-let qunsBusy = false;
-
-/**
- * SHQueryUserNotificationState asks Explorer across processes: ~7 ms a call (measured). The window
- * moves of a drag check full screen up to 20 times a second, so its answer is reused for 1 s while
- * the same window stays in front; the geometry check below and ABN_FULLSCREENAPP (shell-events.ts)
- * still react at once. Presentation settings (QUNS_PRESENTATION_MODE) only hold notifications
- * back: the taskbar stays.
- */
-function shellBusy(fg: HWND): boolean {
-  const now = performance.now();
-  if (fg === qunsFor && now - qunsAt < 1000) return qunsBusy;
-  qunsAt = now;
-  qunsFor = fg;
-  const state = shell32.symbols.SHQueryUserNotificationState(new Uint8Array(qunsBuf.buffer)) === 0 ? qunsBuf[0]! : 0;
-  qunsBusy = state === 2 || state === 3; // QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN
-  return qunsBusy;
-}
-
 const frameBuf = new Int32Array(4);
 
 /**
- * True while a full-screen app, game, video or presentation owns the screen `dock` is on.
- * The shell's own answer (SHQueryUserNotificationState) misses many borderless full-screen
- * windows (browsers on F11, players, most games), so the window in front is checked as well:
- * not maximized, and its visible frame covers the whole monitor.
+ * True while a full-screen app, game, video or presentation owns the screen `dock` is on: the
+ * window in front is on that screen, is not a maximized window with a title bar, and its visible
+ * frame covers the whole monitor. Only that window decides, as for the taskbar of each monitor.
+ * The shell's global answers (SHQueryUserNotificationState, ABN_FULLSCREENAPP) name no monitor
+ * and stay set while a full-screen app runs anywhere (another screen, behind other windows).
  */
 export function fullscreenAppActive(dock?: HWND | null): boolean {
   const fg = U.GetForegroundWindow() as HWND | null;
@@ -301,7 +279,6 @@ export function fullscreenAppActive(dock?: HWND | null): boolean {
   // auto-hide they are the same). Borderless maximized windows (many games, players) are full screen.
   const WS_CAPTION = 0xc00000;
   if (U.IsZoomed(fg) && (Number(U.GetWindowLongPtrW(fg, -16 /* GWL_STYLE */)) & WS_CAPTION) === WS_CAPTION) return false;
-  if (shellBusy(fg)) return true;
   if (dwmapi.symbols.DwmGetWindowAttribute(fg, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, new Uint8Array(frameBuf.buffer), 16) !== 0) {
     U.GetWindowRect(fg, new Uint8Array(frameBuf.buffer));
   }
@@ -310,7 +287,6 @@ export function fullscreenAppActive(dock?: HWND | null): boolean {
 
 export const SW_HIDE = 0;
 export const SW_SHOWNA = 8;
-export const SW_RESTORE = 9;
 export const SW_MINIMIZE = 6;
 
 export function showWindow(hwnd: HWND, cmd: number) {
@@ -559,9 +535,8 @@ export function activateWindow(hwnd: HWND) {
   // As the taskbar does it: no synthetic keys. The click on the dock makes this process the one
   // that received the last input, so Windows lets it hand the foreground over. (An ALT tap here
   // would make the app show focus rectangles and keyboard cues on its controls.)
-  if (U.IsIconic(hwnd)) U.ShowWindow(hwnd, SW_RESTORE);
-  // Windows of elevated apps (run as administrator) refuse ShowWindow from this process;
-  // SwitchToThisWindow goes through the shell, restores them and brings them forward.
+  // SwitchToThisWindow restores a minimized window through the shell and returns at once, elevated
+  // apps included; ShowWindow on another process's window waits for its thread, forever if it hangs.
   if (U.IsIconic(hwnd) || !U.SetForegroundWindow(hwnd)) U.SwitchToThisWindow(hwnd, 1);
 }
 
@@ -597,7 +572,8 @@ export function ownerOf(hwnd: HWND): HWND | null {
 export function minimizeWindow(hwnd: HWND) {
   // The system menu's Minimize, as the taskbar sends it: the app minimizes itself (with its own
   // animation and state handling) and Windows activates the next window. Also works for elevated apps.
-  if (!U.PostMessageW(hwnd, 0x0112 /* WM_SYSCOMMAND */, 0xf020 /* SC_MINIMIZE */, 0)) U.ShowWindow(hwnd, SW_MINIMIZE);
+  // The post fails when a hung app's queue is full; ShowWindowAsync does not wait for the app.
+  if (!U.PostMessageW(hwnd, 0x0112 /* WM_SYSCOMMAND */, 0xf020 /* SC_MINIMIZE */, 0)) U.ShowWindowAsync(hwnd, SW_MINIMIZE);
 }
 
 export function closeWindow(hwnd: HWND) {

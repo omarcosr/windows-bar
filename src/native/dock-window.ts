@@ -495,7 +495,6 @@ export class DockWindow {
     rmSync(join(configDir, "taskbar-state.json"), { force: true });
   }
 
-  #shellFullscreen = false;
   /** Explorer's taskbar, just shown again by #restoreTaskbar. */
   #restored: HWND | null = null;
 
@@ -514,19 +513,10 @@ export class DockWindow {
   }
 
   /**
-   * Explorer's ABN_FULLSCREENAPP (see shell-events.ts). It names no monitor, and one for an app on
-   * another display stays set while any window of this one comes in front: it counts only when the
-   * window in front as it arrives (the full-screen app) is on the dock's screen.
-   */
-  setShellFullscreen(on: boolean) {
-    this.#shellFullscreen = on && this.#foregroundOnOwnScreen();
-    this.checkFullscreen();
-  }
-
-  /**
    * Gets out of the way of a full-screen window as soon as one takes the screen, and comes back
    * over it while Start, Search, a taskbar flyout or Task View is in front, as Explorer's taskbar
-   * does. Driven by shell events (full-screen notice, foreground change, foreground window resized).
+   * does. Driven by shell events (full-screen notice, foreground change, foreground window resized);
+   * what decides is the window in front (fullscreenAppActive), never the notice itself.
    *
    * Explorer drops its taskbar to the bottom of the z-order and raises it again for Start; raising
    * a window above the app in front takes foreground rights only the shell has (measured: the
@@ -536,7 +526,7 @@ export class DockWindow {
    */
   checkFullscreen() {
     if (this.#disposed) return false;
-    const fullscreen = !shellSurfaceInFront() && ((this.#shellFullscreen && this.#foregroundOnOwnScreen()) || fullscreenAppActive(this.#hwnd));
+    const fullscreen = !shellSurfaceInFront() && fullscreenAppActive(this.#hwnd);
     if (fullscreen !== this.#hiddenForFullscreen) {
       this.#hiddenForFullscreen = fullscreen;
       // Nothing the dock draws can be seen now: pollers and timers rest until it returns.
@@ -560,15 +550,6 @@ export class DockWindow {
 
   #applyCloak() {
     cloak(this.#hwnd, this.#hiddenForFullscreen || this.#autoHidden);
-  }
-
-  /** ABN_FULLSCREENAPP does not say which monitor: only the dock's own screen counts. */
-  #foregroundOnOwnScreen() {
-    const fg = foregroundWindow();
-    if (!fg) return false;
-    const a = monitorOf(fg).monitor;
-    const b = monitorOf(this.#hwnd).monitor;
-    return a.left === b.left && a.top === b.top;
   }
 
   /**
