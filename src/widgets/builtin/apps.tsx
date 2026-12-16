@@ -15,7 +15,7 @@ import { appRoom, dockIndex, dockMetrics, magnifyBitmap, magnifying, magnifyStyl
 import { defineWidget } from "../types";
 import { dropFilesOn } from "../../native/drop-target";
 import { cursorPos, mouseHoverTime, windowRect } from "../../native/win32";
-import type { AppHandle, ImageRgbaSource } from "@tarve/core";
+import type { AppHandle, ImageRgbaSource, Style } from "@tarve/core";
 import { DockWindow } from "../../native/dock-window";
 import { appIdForShortcut, appIdForWindow, defaultAppIdForProgram, readJumpList, type JumpCategory, linkIconPixels } from "../../native/jump-list";
 import { popupSystemMenu } from "../../native/system-menu";
@@ -33,6 +33,37 @@ let stopPresses: (() => void) | null = null;
 function pressWith(button: number) {
   const p = lastPress;
   return p && p.button === button && Date.now() - p.at < 5000 ? p : null;
+}
+
+/**
+ * The button ("app:<key>", "win:<hwnd>", "overflow:<instance>") the left mouse button is held down
+ * on, by key, so only that button renders again. Tarve's `active` would scale the pressed node (the
+ * HitReach), and it drops a release outside that node as drawn.
+ */
+const pressed = store({} as Record<string, true>);
+let pressedId = "";
+
+function setPressed(id: string) {
+  if (id === pressedId) return;
+  if (pressedId) delete pressed[pressedId];
+  pressedId = id;
+  if (id) pressed[id] = true;
+}
+
+/** The button a pointer event's node is in: that node or one of its descendants, whose ids extend the button's with generated segments. */
+function buttonOf(node: string | null): string {
+  return (node && /^((?:app|win|overflow):.+?)(?:\/(?:\d+|c|k:[^/]*))*$/.exec(node)?.[1]) || "";
+}
+
+/** On the icon of button `id`: shrunk while it is pressed, as on the taskbar, where the icon shrinks and the button keeps its size. */
+function pressLook(id: string): Style {
+  return pressed[id] && config.pressEffect !== false ? { transform: "scale(0.9)" } : {};
+}
+
+/** The buttons' hover effect without its `active`: the press shrinks the icon (pressLook), never the button holding the HitReach. */
+function buttonHover(options: Parameters<typeof iconHover>[0]): Style {
+  const { active: _press, ...hover } = iconHover(options);
+  return hover;
 }
 
 /**
@@ -61,8 +92,10 @@ function watchPresses(app: AppHandle): () => void {
       if (event.type !== "pointer" || event.phase === "wheel") return;
       if (event.phase === "down") {
         lastPress = { button: event.button ?? 0, shift: event.shiftKey, ctrl: event.ctrlKey, at: Date.now() };
+        if ((event.button ?? 0) === 0) setPressed(buttonOf(event.id));
         return;
       }
+      if ((event.button ?? 0) === 0) setPressed("");
       // Middle button released over an app's button: a new instance, as on the taskbar.
       if (event.button !== 1 || !pressWith(1)) return;
       for (const items of middleTargets.values()) {
@@ -284,10 +317,11 @@ function AppIcon(props: {
     hidePreview(true);
     props.onContextMenu();
   };
+  const id = "app:" + item.key;
   return (
     <Pressable
       // The window preview anchors above the icon by this id.
-      id={"app:" + item.key}
+      id={id}
       // A taskbar button never keeps the keyboard: Enter or Space after a click must not press it again.
       focusable={false}
       onClick={onClick}
@@ -304,7 +338,7 @@ function AppIcon(props: {
         cursor: "pointer",
         radius: 10,
         group: true,
-        ...iconHover({ magnified: true, plate: true }),
+        ...buttonHover({ magnified: true, plate: true }),
         ...magnify.slot,
         opacity: appDrag.source === item.orderKey ? 0.4 : 1,
       }}
@@ -342,7 +376,7 @@ function AppIcon(props: {
       {/* The icon grows up from its bottom edge (macOS magnification), with its stacked copy, and
           the badge follows its corner; the plate and the indicators keep the slot's size. */}
       <View style={magnify.box}>
-        <View style={{ position: "relative", ...magnify.icon }}>
+        <View style={{ position: "relative", ...magnify.icon, ...pressLook(id) }}>
           {/* Two or more windows: a faded copy of the icon sits just behind it, as Windows does. */}
           {item.windows > 1 && icon && config.stackedIcons ? (
             <Image
@@ -409,7 +443,7 @@ interface DockPin {
  * The taskbar's overflow button: apps without room on the bar sit behind "•••", in a flyout
  * grid, as Windows 11 does when the taskbar fills up.
  */
-function OverflowButton(props: { items: Item[]; dockIndex: number; onContextMenu: (item: Item) => void }) {
+function OverflowButton(props: { instanceId: string; items: Item[]; dockIndex: number; onContextMenu: (item: Item) => void }) {
   const magnify = magnifyStyles("dock", props.dockIndex, dockMetrics());
   const open = () => {
     hidePreview(true);
@@ -430,8 +464,10 @@ function OverflowButton(props: { items: Item[]; dockIndex: number; onContextMenu
     });
   };
   const attention = props.items.some((i) => i.attention);
+  const id = "overflow:" + props.instanceId;
   return (
     <Pressable
+      id={id}
       focusable={false}
       onClick={open}
       style={{
@@ -441,14 +477,16 @@ function OverflowButton(props: { items: Item[]; dockIndex: number; onContextMenu
         justify: "center",
         cursor: "pointer",
         radius: 10,
-        ...iconHover({ magnified: true }),
+        ...buttonHover({ magnified: true }),
         ...magnify.slot,
       }}
     >
       <HitReach height={ui.tile.height} onClick={open} />
-      <Text size={16} color={attention ? "#ff9f0a" : ui.text} style={{ fontFamily: "Segoe Fluent Icons, Segoe MDL2 Assets", lineHeight: 1 }}>
-        {String.fromCharCode(0xe712)}
-      </Text>
+      <View style={pressLook(id)}>
+        <Text size={16} color={attention ? "#ff9f0a" : ui.text} style={{ fontFamily: "Segoe Fluent Icons, Segoe MDL2 Assets", lineHeight: 1 }}>
+          {String.fromCharCode(0xe712)}
+        </Text>
+      </View>
     </Pressable>
   );
 }
@@ -538,14 +576,16 @@ function WindowButton(props: {
     }
     props.onContextMenu();
   };
+  const id = "win:" + hwnd;
+  const look = pressLook(id);
   return (
     <Pressable
-      id={"win:" + hwnd}
+      id={id}
       focusable={false}
       onClick={onClick}
       onContextMenu={onContextMenu}
       {...props.drag}
-        style={{ position: "relative", width, height: ui.tile.height, cursor: "pointer", radius: 10, ...iconHover({ magnified: true }), opacity: appDrag.source === item.orderKey ? 0.4 : 1 }}
+        style={{ position: "relative", width, height: ui.tile.height, cursor: "pointer", radius: 10, ...buttonHover({ magnified: true }), opacity: appDrag.source === item.orderKey ? 0.4 : 1 }}
       >
       <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={onContextMenu} drag={props.drag} />
       <View style={shiftStyle(props.shift)}>
@@ -566,9 +606,9 @@ function WindowButton(props: {
       ) : null}
       <Row style={{ position: "absolute", top: 0, bottom: 0, left: (ui.app.slot - ui.app.icon) / 2, right: inset + devicePx(6), align: "center", gap: devicePx(8) }}>
         {icon ? (
-          <Image src={icon} width={ui.app.icon} height={ui.app.icon} fit="contain" style={{ radius: 0, shrink: 0 }} />
+          <Image src={icon} width={ui.app.icon} height={ui.app.icon} fit="contain" style={{ radius: 0, shrink: 0, ...look }} />
         ) : (
-          <View style={{ width: ui.app.icon, height: ui.app.icon, radius: 8, background: "#3a3a40", shrink: 0 }} />
+          <View style={{ width: ui.app.icon, height: ui.app.icon, radius: 8, background: "#3a3a40", shrink: 0, ...look }} />
         )}
         <Text size={12} color={ui.text} style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
           {win.title || item.name}
@@ -664,6 +704,7 @@ function appDragProps(instance: string, item: Item, onMove: (source: string, tar
     onDragStart: () => {
       hidePreview(true);
       clearTimeout(dragTimer);
+      setPressed("");
       appDrag.instance = instance;
       appDrag.source = key;
     },
@@ -978,7 +1019,7 @@ export default defineWidget({
           ),
         )}
         {overflow.length ? (
-          <OverflowButton items={overflow} dockIndex={dockIndex(ctx.instanceId, used)} onContextMenu={showMenu} />
+          <OverflowButton instanceId={ctx.instanceId} items={overflow} dockIndex={dockIndex(ctx.instanceId, used)} onContextMenu={showMenu} />
         ) : null}
       </View>
     );

@@ -1,5 +1,6 @@
 import { Image, View, Window, darkTheme, store, type AppHandle } from "@tarve/core";
 import { cursorPos, raiseTopmost, type HWND } from "../native/win32";
+import { POPUP_RENDERER } from "../dock/surfaces";
 
 /**
  * The icon that follows the pointer while a tray icon is dragged between the taskbar and the
@@ -155,7 +156,7 @@ async function measure() {
 }
 
 export async function initDragGhost(app: AppHandle) {
-  handle = app.openWindow(GhostView, { id: "drag-ghost", closeBehavior: "hide" });
+  handle = app.openWindow(GhostView, { id: "drag-ghost", renderer: POPUP_RENDERER, closeBehavior: "hide" });
   await handle.ready;
   await measure();
 }

@@ -1,5 +1,6 @@
 import { Circle, Input, Line, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, Window, darkTheme, store, type AppHandle, type ScreenInfo } from "@tarve/core";
 import { DockWindow } from "../native/dock-window";
+import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { numeric, ui } from "../theme";
 import type { History } from "../services/finance-providers";
 import { launch } from "../services/windows";
@@ -736,6 +737,7 @@ export async function openChartPanel(source: ChartSource) {
   setTimeout(() => {
     if (ticket !== opening) return;
     shown = true;
+    surfaceChanged();
     lastBounds = "";
     place();
     h.show();
@@ -750,6 +752,7 @@ export function closeChartPanel() {
   lastBounds = "";
   panel.key = "";
   handle?.hide();
+  surfaceChanged();
 }
 
 export function chartPanelOpen() {
@@ -768,7 +771,7 @@ export function setChartPanelHost(app: AppHandle) {
 }
 
 export async function initChartPanel(app: AppHandle) {
-  handle = app.openWindow(FlyoutView, { id: "chart-panel", closeBehavior: "hide", keyboardEvents: true });
+  handle = app.openWindow(FlyoutView, { id: "chart-panel", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true });
   host = handle;
   await handle.ready;
   handle.onEvent((event) => {

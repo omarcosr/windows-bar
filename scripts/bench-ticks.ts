@@ -31,12 +31,11 @@ const rows = [
   bench("fullscreenAppActive", 2000, () => fullscreenAppActive(null)),
   bench("SHQueryUserNotificationState", 2000, () => S.SHQueryUserNotificationState(quns)),
   bench("listTaskbarWindows", 2000, () => listTaskbarWindows(), 50),
-  bench("readExplorerButtons", 2000, () => readExplorerButtons(), 20),
   bench("readNetwork", 1000, () => readNetwork(), 50),
   bench("readVolume", 1000, () => readVolume(), 50),
   bench("powerStatus", 1000, () => powerStatus(), 500),
   bench("keyboardLayout", 400, () => keyboardLayout(fg), 200),
 ];
 console.table(rows);
-console.log("explorer buttons:", JSON.stringify(readExplorerButtons()));
+console.log("explorer buttons:", JSON.stringify(await readExplorerButtons()));
 process.exit(0);

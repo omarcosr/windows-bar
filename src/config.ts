@@ -127,7 +127,7 @@ export const defaultConfig = (): DockConfig => ({
   runningIndicator: true,
   stackedIcons: true,
   multiWindowClick: "list",
-  previewDelay: 450,
+  previewDelay: 400,
   autostart: false,
   autoUpdate: true,
   language: "system",

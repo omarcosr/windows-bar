@@ -12,6 +12,7 @@ import {
   activateDesktop,
   isWindowVisible,
   cloakedOff,
+  isCloaked,
   isMinimized,
   ownerOf,
   appProcessOf,
@@ -251,12 +252,19 @@ export function refreshWindows() {
   const lingering = new Set(keyOf.values());
   appOrder = appOrder.filter((key) => groups.has(key) || lingering.has(key));
   if (!appOrder.length && groups.size) {
-    // At start the apps already open take the places Explorer's own buttons have, not the z-order.
-    const rank = explorerButtonRank();
-    if (rank) {
-      const ranks = new Map([...groups.values()].map((g) => [g.key, rank(g.exe)]));
-      appOrder = [...groups.keys()].sort((a, b) => ranks.get(a)! - ranks.get(b)!);
-    }
+    // At start the apps already open take the places Explorer's own buttons have, not the z-order:
+    // listed now, they move there once Explorer's buttons are read (off the JS thread). Apps opened
+    // meanwhile keep their places after them.
+    const opened = new Map([...groups.values()].map((g) => [g.key, g.exe]));
+    explorerButtonRank()
+      .then((rank) => {
+        if (!rank) return;
+        const ranks = new Map([...opened].map(([key, exe]) => [key, rank(exe)]));
+        const ranked = appOrder.filter((key) => ranks.has(key)).sort((a, b) => ranks.get(a)! - ranks.get(b)!);
+        appOrder = [...ranked, ...appOrder.filter((key) => !ranks.has(key))];
+        refreshWindows();
+      })
+      .catch((error) => console.error("[windows]", error));
   }
   for (const key of groups.keys()) if (!appOrder.includes(key)) appOrder.push(key);
   const apps = appOrder.filter((key) => groups.has(key)).map((key) => groups.get(key)!);
@@ -300,11 +308,25 @@ export const windowsPoller = {
 };
 
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+let refreshAgain = false;
 
-/** Coalesces bursts of shell events (a window opening fires several) into one refresh. */
+/**
+ * The first shell event of a burst refreshes at once, as the taskbar answers it; the rest of the
+ * burst (a window opening fires several) coalesce into one more refresh 30 ms later. Waiting for
+ * the burst to end first put 30 ms or more between a click and its button changing.
+ */
 export function scheduleRefresh() {
-  clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(refreshWindows, 30);
+  if (refreshTimer) {
+    refreshAgain = true;
+    return;
+  }
+  refreshWindows();
+  refreshTimer = setTimeout(() => {
+    refreshTimer = undefined;
+    if (!refreshAgain) return;
+    refreshAgain = false;
+    scheduleRefresh();
+  }, 30);
 }
 
 /** An app called FlashWindowEx: its icon asks for attention until the window is activated. */
@@ -366,7 +388,6 @@ export function activateApp(key: string, launchPath?: string) {
     // Known at once, not when the foreground event arrives: a quick second click minimizes it.
     lastForeground = target;
   }
-  setTimeout(refreshWindows, 120);
 }
 
 /**
@@ -375,8 +396,10 @@ export function activateApp(key: string, launchPath?: string) {
  */
 function activateNext(app: RunningApp) {
   const mine = new Set(app.windows.map((w) => w.hwnd));
-  // Top to bottom (EnumWindows order): the first app window still on screen is the one under it.
-  const next = listTaskbarWindows().find((w) => !mine.has(w.hwnd) && !w.minimized && w.pid !== process.pid);
+  // The list the click just read, top to bottom (EnumWindows order): the first app window still
+  // on screen is the one under it. With apps of every desktop listed, the other desktops' windows
+  // are in it too, cloaked.
+  const next = [...lastListed.values()].find((w) => !mine.has(w.hwnd) && !w.minimized && w.pid !== process.pid && !isCloaked(w.hwnd));
   if (next) {
     activateWindow(next.hwnd);
     lastForeground = next.hwnd;
@@ -397,7 +420,6 @@ export function foregroundApp(): HWND | null {
 export function focusWindow(hwnd: HWND) {
   activateWindow(hwnd);
   lastForeground = hwnd;
-  setTimeout(refreshWindows, 120);
 }
 
 export function openFileLocation(path: string) {
@@ -416,13 +438,11 @@ export function endTask(key: string) {
     if (!pid || pid === process.pid || /\\explorer\.exe$/i.test(exePathOf(pid))) continue;
     if (!terminateProcess(pid)) console.error("[windows] Não foi possível encerrar o processo", pid);
   }
-  setTimeout(refreshWindows, 300);
 }
 
 export function closeApp(key: string) {
   const app = desktop.apps.find((a) => a.key === key);
   app?.windows.forEach((w) => closeWindow(w.hwnd));
-  setTimeout(refreshWindows, 400);
 }
 /**
  * Whether a window is on the primary display, where Explorer keeps its main taskbar (and the dock
@@ -453,7 +473,6 @@ export function activateWindowButton(hwnd: HWND) {
     activateWindow(hwnd);
     lastForeground = hwnd;
   }
-  setTimeout(refreshWindows, 120);
 }
 /** Ctrl+Shift+click: the pinned shortcut or program started with the shell's "runas" verb (UAC prompt), as the taskbar does. */
 export function launchAsAdmin(path: string) {
@@ -478,7 +497,6 @@ export function cycleApp(key: string, launchPath?: string) {
   const target = index < 0 ? (app.recent[0] ?? app.windows[0]!.hwnd) : app.windows[(index + 1) % app.windows.length]!.hwnd;
   activateWindow(target);
   lastForeground = target;
-  setTimeout(refreshWindows, 120);
 }
 /**
  * Shift+right-click on a one-window button: that window's own system menu at the pointer
@@ -495,11 +513,9 @@ export function showWindowSystemMenu(key: string, x: number, y: number): boolean
 export function restoreApp(key: string) {
   const app = desktop.apps.find((a) => a.key === key);
   for (const w of app?.windows ?? []) if (w.minimized) sysCommand(w.hwnd, SC_RESTORE);
-  setTimeout(refreshWindows, 120);
 }
 /** The group menu's "Minimizar todas as janelas": SC_MINIMIZE to each window on screen. */
 export function minimizeApp(key: string) {
   const app = desktop.apps.find((a) => a.key === key);
   for (const w of app?.windows ?? []) if (!w.minimized) minimizeWindow(w.hwnd);
-  setTimeout(refreshWindows, 120);
 }

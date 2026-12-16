@@ -1,6 +1,6 @@
 import { store } from "@tarve/core";
 import { programOfAppId } from "../native/shell-item";
-import { readExplorerButtons, watchExplorerButtons, type ExplorerButton } from "../native/taskbar-buttons";
+import { readExplorerButtons, taskbarContent, watchExplorerButtons, type ExplorerButton } from "../native/taskbar-buttons";
 import { onShellEvent } from "../native/shell-events";
 import { dockCovered, onDockCoveredChange } from "./poller";
 
@@ -22,24 +22,24 @@ export const explorerButtons = store({ list: [] as ExplorerButton[] });
 
 /**
  * Explorer's UIA events (a button's HelpText changed, buttons added or removed) trigger a read of
- * the buttons, one cross-process UIA search (15–20 ms in the app). A burst of events (a progress
- * bar moving, a window opening) is one read, never closer than GAP to the last one. Nothing is
- * read while the dock cannot be seen (covered, locked, screen off): the change waits until it can.
+ * the buttons: one cross-process UIA search, on taskbar-buttons.ts's UIA thread. A burst of events
+ * (a progress bar moving, a window opening) is one read, never closer than GAP to the last one, so
+ * Explorer answers at most one search a second. Nothing is read while the dock cannot be seen
+ * (covered, locked, screen off): the change waits until it can.
  */
 const GAP = 1000;
 const SETTLE = 250;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let users = 0;
 let lastRead = 0;
+/** Reads in flight: one may have taken the buttons before a HelpText event that arrives meanwhile. */
+let reading = 0;
 let stopWatch: (() => void) | null = null;
+/** The island the buttons are watched on; null while they are not. */
+let watched: number | null = null;
+/** Bumped by each watch() and the last release: a watch that resolves after it is stopped. */
+let watchId = 0;
 let offShell: (() => void) | undefined;
-let retry: ReturnType<typeof setTimeout> | undefined;
-
-/** True while a flyout is open (set by main.tsx): the blocking UIA read waits, so it never stalls it. */
-let busy: () => boolean = () => false;
-export function pauseExplorerButtonsWhile(check: () => boolean) {
-  busy = check;
-}
 
 /** A change that came while the dock could not be seen; read when it can again. */
 let waiting = false;
@@ -48,12 +48,13 @@ onDockCoveredChange(() => {
   waiting = false;
   clearTimeout(timer);
   timer = undefined;
-  read();
+  void read();
 });
 
 /** One button's HelpText changed (the event carries the button and its new text): no search needed. */
 function helpChanged(button: ExplorerButton) {
   if (!users) return;
+  if (reading) changed();
   const list = explorerButtons.list;
   const index = list.findIndex((b) => b.appId === button.appId);
   const shown = !!button.help.trim();
@@ -69,68 +70,77 @@ function changed() {
   timer = setTimeout(read, Math.max(SETTLE, GAP - (Date.now() - lastRead)));
 }
 
-function read() {
+async function read() {
   timer = undefined;
   if (dockCovered()) {
     waiting = true;
     return;
   }
-  if (busy()) {
-    // The flyout closes on the next click elsewhere; try again then.
-    if (users) timer = setTimeout(read, 1000);
-    return;
-  }
   lastRead = Date.now();
+  reading++;
   try {
-    const buttons = readExplorerButtons();
-    const list = buttons ? buttons.filter((b) => b.help.trim()) : [];
-    if (buttons && JSON.stringify(list) !== JSON.stringify(explorerButtons.list)) {
+    const buttons = await readExplorerButtons();
+    if (!users || !buttons) return;
+    const list = buttons.filter((b) => b.help.trim());
+    if (JSON.stringify(list) !== JSON.stringify(explorerButtons.list)) {
       if (process.env.TRAY_DEBUG) console.log("[explorer-buttons]", buttons.length, JSON.stringify(list));
       explorerButtons.list = list;
     }
   } catch (error) {
     console.error("[explorer-buttons]", error);
+  } finally {
+    reading--;
   }
 }
 
-/** Subscribes to Explorer's taskbar (again after Explorer restarts) and reads it once. */
-function watch(tries = 0) {
-  clearTimeout(retry);
+/** Subscribes to Explorer's taskbar buttons on the island they are in now, and reads them once. */
+async function watch() {
+  const id = ++watchId;
   stopWatch?.();
+  stopWatch = null;
+  watched = null;
+  const root = taskbarContent();
+  let stop: (() => void) | null = null;
   try {
-    stopWatch = watchExplorerButtons(changed, helpChanged);
+    stop = await watchExplorerButtons(changed, helpChanged, root);
   } catch (error) {
-    stopWatch = null;
     console.error("[explorer-buttons]", error);
   }
-  // A restarted Explorer announces TaskbarCreated before its XAML taskbar is up.
-  if (!stopWatch && tries < 5) retry = setTimeout(() => users && watch(tries + 1), 2000);
+  if (id !== watchId) {
+    stop?.();
+    return;
+  }
+  stopWatch = stop;
+  watched = stop ? root : null;
   clearTimeout(timer);
   timer = undefined;
   waiting = false;
-  read();
+  void read();
 }
 
 /** Starts reading Explorer's buttons; returns the release function. */
 export function acquireExplorerButtons(): () => void {
   if (users++ === 0) {
     offShell = onShellEvent((event) => {
-      if (event.type === "explorerRestarted") watch();
+      // A restarted Explorer announces TaskbarCreated before its XAML taskbar is up: the buttons are
+      // watched once that island is made (or made anew).
+      if (event.type === "explorerRestarted" || (event.type === "xamlIslandCreated" && taskbarContent() !== watched)) void watch();
     });
-    watch();
+    void watch();
   }
   let released = false;
   return () => {
     if (released) return;
     released = true;
     if (--users === 0) {
+      watchId++;
       clearTimeout(timer);
-      clearTimeout(retry);
       timer = undefined;
       offShell?.();
       offShell = undefined;
       stopWatch?.();
       stopWatch = null;
+      watched = null;
     }
   };
 }
@@ -179,12 +189,12 @@ export function explorerStateFor(exe: string): ButtonState | undefined {
 /**
  * The order of Explorer's own taskbar buttons (pinned and running, as the user arranged them), as
  * a rank for an app at `exe`: the dock places the apps open at start the same way. Infinity for
- * an app without a button; null when Explorer's buttons cannot be read. One UIA read.
+ * an app without a button; null when Explorer's buttons cannot be read. One UIA read, on the UIA thread.
  */
-export function explorerButtonRank(): ((exe: string) => number) | null {
+export async function explorerButtonRank(): Promise<((exe: string) => number) | null> {
   let buttons: ExplorerButton[] | null = null;
   try {
-    buttons = readExplorerButtons();
+    buttons = await readExplorerButtons();
   } catch (error) {
     console.error("[explorer-buttons]", error);
   }

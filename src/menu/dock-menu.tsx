@@ -16,6 +16,7 @@ import {
   type SvgNode,
 } from "@tarve/core";
 import { DockWindow, cloak } from "../native/dock-window";
+import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { raiseDragGhost } from "./drag-ghost";
 import { activateDesktop, activateWindow, cursorPos, foregroundWindow, isWindowVisible, popupMenuVisible, windowPid, type HWND } from "../native/win32";
 import { isDoubleClick } from "../native/tray-host";
@@ -438,7 +439,7 @@ let previousForeground: HWND | null = null;
 
 /** Creates the menu window once, hidden, so right-clicks open it without delay. */
 export async function initDockMenu(app: AppHandle) {
-  handle = app.openWindow(MenuView, { id: "menu", keyboardEvents: true, closeBehavior: "hide" });
+  handle = app.openWindow(MenuView, { id: "menu", renderer: POPUP_RENDERER, keyboardEvents: true, closeBehavior: "hide" });
   await handle.ready;
   // Shown for Tarve (it paints it from now on), hidden on screen until a menu opens.
   setShown(false);
@@ -548,6 +549,7 @@ export function showDockMenu(spec: DockMenuSpec, options: { activate?: boolean }
   awaitingSize = true;
   reveal = null;
   menu.spec = spec;
+  surfaceChanged();
   void h.screens().then(({ screens, cursor }) => {
     if (ticket !== opening) return;
     const screen = screenAt(screens, cursor);
@@ -631,4 +633,5 @@ export function closeDockMenu() {
   menu.spec = null;
   shown = false;
   setShown(false);
+  surfaceChanged();
 }

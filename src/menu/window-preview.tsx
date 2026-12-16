@@ -3,6 +3,7 @@ import { Image, Pressable, Row, Text, View, Window, darkTheme, peekWindow, setWi
 import { config } from "../config";
 import { FluentGlyph } from "./dock-menu";
 import { DockWindow } from "../native/dock-window";
+import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { onShellEvent } from "../native/shell-events";
 import {
   activateWindow,
@@ -136,6 +137,8 @@ let handle: AppHandle | undefined;
 let beforeList: HWND | null = null;
 let hwnd: HWND | null = null;
 let thumbs: { source: HWND; thumb: WindowThumbnail }[] = [];
+/** Thumbnails registered ahead for the app about to take over the shown preview (see stage). */
+let staged: { source: HWND; thumb: WindowThumbnail }[] = [];
 let showTimer: ReturnType<typeof setTimeout> | undefined;
 /** Where the preview opens, in physical screen px: the pointer's x and the monitor under it. */
 let anchorX = 0;
@@ -154,6 +157,13 @@ let screens: ScreenInfo[] = [];
 let placed = "";
 /** The hovered button's centre, asked of the dock's renderer as the pointer arrives (during the hover delay). */
 let center: { key: string; at: Promise<number | null> } | null = null;
+/** On screen: a preview is laid out (preview.key set) while hidden, ahead of its delay (see hoverApp). */
+let shown = false;
+/**
+ * How long before the hover delay is up a hidden preview starts being laid out: about what that
+ * takes (10–45 ms on a busy dock, most of it registering the DWM thumbnails), so it only has to show then.
+ */
+const PREPARE_AHEAD = 50;
 
 /** The node id of the dock button a preview of app `key` (or of its window `only`) belongs to. */
 const anchorOf = (key: string, only: number) => (only ? "win:" + only : "app:" + key);
@@ -430,7 +440,7 @@ function PreviewView() {
 }
 
 function pointerInsidePreview() {
-  if (!hwnd || !preview.key) return false;
+  if (!hwnd || !shown) return false;
   const p = cursorPos();
   const r = windowRect(hwnd);
   return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
@@ -439,6 +449,25 @@ function pointerInsidePreview() {
 function clearThumbs() {
   for (const t of thumbs) t.thumb.dispose();
   thumbs = [];
+}
+
+/**
+ * Registers, hidden, the live thumbnails of the windows a preview of `key` (or of its window
+ * `only`) shows, while another app's preview is up: taking over from it then registers nothing.
+ */
+function stage(key: string, only: number) {
+  if (!hwnd) return;
+  const sources = windowsOf(key, only).map((w) => w.hwnd);
+  for (const t of staged) if (!sources.includes(t.source)) t.thumb.dispose();
+  staged = staged.filter((t) => sources.includes(t.source));
+  for (const source of sources) {
+    if (staged.some((t) => t.source === source) || thumbs.some((t) => t.source === source)) continue;
+    try {
+      staged.push({ source, thumb: windowThumbnail(hwnd, source, { visible: false }) });
+    } catch {
+      // Gone already: layout() finds it missing too.
+    }
+  }
 }
 
 /** The visible size of a window (its invisible resize borders cropped) and the crop itself. */
@@ -462,14 +491,23 @@ function layout() {
   const bar = sources.some((s) => visibleButtons(thumbBars[String(s)]).length > 0);
   if (preview.bar !== bar) preview.bar = bar;
   if (thumbs.length !== sources.length || thumbs.some((t, i) => t.source !== sources[i])) {
-    clearThumbs();
+    const old = thumbs;
+    thumbs = [];
     for (const source of sources) {
+      const kept = old.findIndex((t) => t.source === source);
+      const ready = kept >= 0 ? old.splice(kept, 1)[0] : staged.find((t) => t.source === source);
+      if (ready) {
+        staged = staged.filter((t) => t !== ready);
+        thumbs.push(ready);
+        continue;
+      }
       try {
           thumbs.push({ source, thumb: windowThumbnail(hwnd, source) });
         } catch {
           // The window went away between the scan and now: its card shows no picture.
         }
     }
+    for (const t of old) t.thumb.dispose();
   }
   const shapes = thumbs.map((t) => sourceOf(t.source, t.thumb));
   const widths = sources.map((source) => {
@@ -481,6 +519,9 @@ function layout() {
   const list = rowWidth > room;
   if (preview.list !== list) preview.list = list;
   if (!list && widths.join() !== preview.widths.join()) preview.widths = widths;
+  // The cards render at these sizes before the window moves or resizes to fit them: no frame
+  // shows the previous app's cards at the new place.
+  handle?.flush();
 
   const width = Math.ceil((list ? (BORDER + PAD) * 2 + LIST_W : rowWidth) * scale);
   const height = Math.ceil(
@@ -559,7 +600,7 @@ function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
 }
 
 export async function initWindowPreview(app: AppHandle) {
-  handle = app.openWindow(PreviewView, { id: "preview", closeBehavior: "hide", keyboardEvents: true, pointerEvents: true });
+  handle = app.openWindow(PreviewView, { id: "preview", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true, pointerEvents: true });
   await handle.ready;
   // Screens once here, then from the change events: opening a preview needs no round trip for them.
   handle.onScreensChange((list) => (screens = list));
@@ -589,14 +630,15 @@ export async function initWindowPreview(app: AppHandle) {
 }
 
 /**
- * Places the preview for `key` (its window `only`, or all of them) above the pointer and shows it,
- * unless `still()` turned false meanwhile.
+ * Lays out the preview for `key` (its window `only`, or all of them) above its icon: its cards,
+ * bounds and live thumbnails, in the window as it is (hidden, or showing another app's). False
+ * when `still()` turned false meanwhile.
  */
-async function showFor(key: string, only: number, still: () => boolean) {
-  if (!handle) return;
+async function prepare(key: string, only: number, still: () => boolean): Promise<boolean> {
+  if (!handle) return false;
   const cursor = cursorPos();
   const iconX = await centerOf(anchorOf(key, only));
-  if (!still() || !handle) return;
+  if (!still() || !handle) return false;
   const screen = screenAt(screens, cursor);
   if (screen) {
     scale = screen.scale || 1;
@@ -606,12 +648,23 @@ async function showFor(key: string, only: number, still: () => boolean) {
   if (preview.key !== key || preview.only !== only) clearThumbs();
   preview.key = key;
   preview.only = only;
-  // This app's cards render now, before the window moves and shows: no frame of the previous
-  // app's cards (or of none) at the new place.
-  handle.flush();
   layout();
+  return true;
+}
+
+/** Shows the prepared preview. */
+function reveal() {
+  if (!preview.key || !handle) return;
   // activation="never": shown without taking the foreground, as the taskbar shows its thumbnails.
-  handle?.show();
+  handle.show();
+  if (shown) return;
+  shown = true;
+  surfaceChanged();
+}
+
+/** Places the preview for `key` (its window `only`, or all of them) and shows it, unless `still()` turned false meanwhile. */
+async function showFor(key: string, only: number, still: () => boolean) {
+  if (await prepare(key, only, still)) reveal();
 }
 
 /**
@@ -654,23 +707,35 @@ export function hoverApp(key: string, hovered: boolean, only = 0) {
   }
   hoveredKey = anchor;
   checkPointer();
-  if (preview.key && anchor === anchorOf(preview.key, preview.only)) return;
+  if (shown && anchor === anchorOf(preview.key, preview.only)) return;
   if (config.hoverPreview) void centerOf(anchor, true);
-  const open = async () => {
-    // The pointer may have only crossed this icon on its way up to the open preview.
-    if (hoveredKey !== anchor || !handle || pinned) return;
-    if (!config.hoverPreview || !windowsOf(key, only).length) return hidePreview(true);
-    await showFor(key, only, () => hoveredKey === anchor && !pinned);
-  };
   // With a preview up, another icon takes over only if the pointer rests on it a moment, so
   // reaching for the first or last window across neighbouring icons keeps the preview.
   // The user's delay caps the switch too, so a short delay is short everywhere.
-  const delay = Math.max(0, Number(config.previewDelay ?? 450));
-  showTimer = setTimeout(() => void open(), preview.key ? Math.min(220, delay) : delay);
+  const delay = Math.max(0, Number(config.previewDelay ?? 400));
+  const wait = shown ? Math.min(220, delay) : delay;
+  const due = performance.now() + wait;
+  const still = () => hoveredKey === anchor && !pinned;
+  const open = async () => {
+    // The pointer may have only crossed this icon on its way up to the open preview.
+    if (!still() || !handle) return;
+    if (!config.hoverPreview || !windowsOf(key, only).length) return hidePreview(true);
+    if (!(await prepare(key, only, still))) return;
+    const left = due - performance.now();
+    if (left <= 0) return reveal();
+    showTimer = setTimeout(() => still() && reveal(), left);
+  };
+  // A hidden preview is laid out ahead, so only showing it is left when the delay is up. A shown
+  // one changes on screen as it is laid out, so that waits for the delay; its thumbnails register ahead.
+  showTimer = setTimeout(() => {
+    if (!shown) return void open();
+    if (still()) stage(key, only);
+    showTimer = setTimeout(() => void open(), Math.max(0, due - performance.now()));
+  }, Math.max(0, wait - PREPARE_AHEAD));
 }
 
 export function previewOpen() {
-  return !!preview.key;
+  return shown;
 }
 
 export function hidePreview(now = false) {
@@ -682,11 +747,15 @@ export function hidePreview(now = false) {
   beforeList = null;
   pinned = false;
   if (!preview.key) return;
+  shown = false;
   preview.key = "";
   preview.only = 0;
   clearTimeout(leaveTimer);
   clearThumbs();
+  for (const t of staged) t.thumb.dispose();
+  staged = [];
   handle?.hide();
+  surfaceChanged();
 }
 
 // Windows open, close, resize or minimize while a preview is up: the shell events keep the cards'

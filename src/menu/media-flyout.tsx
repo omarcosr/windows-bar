@@ -1,6 +1,7 @@
 import { Image, Pressable, Row, Slider, Text, View, Window, darkTheme, store, type AppHandle, type Child, type ScreenInfo } from "@tarve/core";
 import { dockUi, widgetDrag } from "../dock/state";
 import { DockWindow } from "../native/dock-window";
+import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { cursorPos, windowRect, type HWND } from "../native/win32";
 import { cycleSource, media, mediaControls, mediaPosition, openPlayer, playerIcon, selectSource, sourceName } from "../services/media";
 import { changeVolume, status, statusPoller, toggleMute } from "../services/status";
@@ -339,6 +340,7 @@ async function open(id: string) {
   setTimeout(() => {
     if (flyout.anchor !== id || blocked()) return;
     shown = true;
+    surfaceChanged();
     place();
     handle?.show();
   }, 30);
@@ -354,6 +356,7 @@ export function hideMediaFlyout() {
   shown = false;
   lastBounds = "";
   handle?.hide();
+  surfaceChanged();
 }
 
 export function mediaFlyoutOpen() {
@@ -377,7 +380,7 @@ function hoverMedia(id: string, on: boolean, delay: number) {
 }
 
 export async function initMediaFlyout(app: AppHandle) {
-  handle = app.openWindow(FlyoutView, { id: "media", closeBehavior: "hide", keyboardEvents: true });
+  handle = app.openWindow(FlyoutView, { id: "media", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true });
   await handle.ready;
   const native = handle.nativeHandle();
   hwnd = native ? (Number(native) as unknown as HWND) : null;

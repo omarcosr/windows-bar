@@ -4,6 +4,7 @@ import { config, followsAppColor, onConfigSaved, reservesSpace, saveConfig } fro
 import { startAutoHide } from "./dock/auto-hide";
 import { DOCK_TITLE, DockView } from "./dock/Dock";
 import { dockUi } from "./dock/state";
+import { surfaceChanged } from "./dock/surfaces";
 import { setGalleryOpener } from "./dock/widget-menu";
 import { GALLERY_TITLE, GalleryView, PREVIEW_PREFIX, setGalleryPage, type GalleryPage } from "./gallery/Gallery";
 import { setRestarter, t } from "./i18n";
@@ -24,7 +25,6 @@ import { run, sleep } from "./runtime/proc";
 import { watchAppColor } from "./services/app-color";
 import { migrateAutostart, readAutostart, setAutostart } from "./services/autostart";
 import { exitApp } from "./services/exit";
-import { pauseExplorerButtonsWhile } from "./services/explorer-buttons";
 import { dockAlign, dockEdge, dockVertical, onTaskbarPrefsChange, watchTaskbarPrefs } from "./services/taskbar-prefs";
 import { checkNow, restartToUpdate, startUpdater, updateNow, updater } from "./services/updater";
 import { clearFlashing, launch, markFlashing, noteForeground, scheduleRefresh, windowGone, windowShown } from "./services/windows";
@@ -103,11 +103,13 @@ function openGallery(page: GalleryPage = "widgets") {
     return;
   }
   dockUi.editing = true;
+  surfaceChanged();
   gallery = app.openWindow(GalleryView, { id: "gallery", closeBehavior: "exit" });
   gallery.ready.then(() => gallery?.activate());
   gallery.closed.then(() => {
     gallery = undefined;
     dockUi.editing = false;
+    surfaceChanged();
     for (const w of allWidgets()) disposeWidget(PREVIEW_PREFIX + w.type);
   });
 }
@@ -170,6 +172,10 @@ const app = createApp(
   {
     // GPU (D3D11): the CPU renderer cost ~4x more CPU while animating; see docs/performance.md.
     renderer: "auto",
+    // Frames at the display's refresh rate, as Windows draws its own UI; Tarve's default of 60 fps
+    // stepped every hover, press and slide on a 120/240 Hz screen (docs/performance.md). The popups
+    // opened with app.openWindow inherit it.
+    maxFps: null,
     // The button and Shift/Ctrl of each press: the taskbar's modified clicks on app buttons (apps.tsx).
     pointerEvents: true,
     appIdentity: { id: "WindowsBar.Dock", name: "WindowsBar", icon: appIcon },
@@ -343,9 +349,7 @@ watchAppColor(
   followsAppColor,
   () => previewOpen() || menuOpen() || mediaFlyoutOpen(),
 );
-startAutoHide(() => dockWindow,() => previewOpen() || menuOpen() || mediaFlyoutOpen() || peekOpen() || chartPanelOpen());
-// Reading Explorer's buttons blocks the loop for a moment (UIA): not while a flyout is open.
-pauseExplorerButtonsWhile(() => previewOpen() || menuOpen() || mediaFlyoutOpen());
+startAutoHide(app, () => dockWindow, () => previewOpen() || menuOpen() || mediaFlyoutOpen() || peekOpen() || chartPanelOpen());
 await initDockMenu(app);
 await initWindowPreview(app);
 await initHoverTip(app);

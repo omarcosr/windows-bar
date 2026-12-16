@@ -11,7 +11,8 @@ import { onExit } from "../services/exit.ts";
  *    a full-screen ("rude") app activated, HSHELL_FLASH when an app asks for attention and
  *    HSHELL_LANGUAGE when the input language changes.
  *  - WinEvents: foreground changes, the foreground window resizing (F11, games), windows
- *    minimized/restored or cloaked, and Explorer showing its own taskbar again.
+ *    minimized/restored or cloaked, Explorer showing its own taskbar again and making its XAML
+ *    islands.
  *  - Broadcasts every top-level window gets: WM_SETTINGCHANGE (theme, accent, taskbar settings,
  *    work area, wallpaper), WM_POWERBROADCAST (battery), WM_DISPLAYCHANGE, "TaskbarCreated".
  *  - Change notifications on the registry keys and folders the taskbar reads its settings and
@@ -80,6 +81,11 @@ export type ShellEvent =
   | { type: "explorerRestarted" }
   /** Explorer showed its own taskbar window. */
   | { type: "trayShown" }
+  /**
+   * Explorer created a XAML island window (DesktopWindowContentBridge): its taskbar's buttons live
+   * in one, which a restarted Explorer makes after announcing TaskbarCreated.
+   */
+  | { type: "xamlIslandCreated" }
   /** The system time or time zone was set (WM_TIMECHANGE). */
   | { type: "time" }
   /** The PC woke from sleep or hibernation (PBT_APMRESUMEAUTOMATIC / PBT_APMRESUMESUSPEND; both may arrive). */
@@ -179,6 +185,7 @@ const openNative = () => ({
     GetAncestor: { args: ["ptr", "u32"], returns: "ptr" },
     GetCursorPos: { args: ["ptr"], returns: "i32" },
     WindowFromPoint: { args: ["u64"], returns: "ptr" },
+    GetGUIThreadInfo: { args: ["u32", "ptr"], returns: "i32" },
     RegisterPowerSettingNotification: { args: ["ptr", "ptr", "u32"], returns: "ptr" },
     UnregisterPowerSettingNotification: { args: ["ptr"], returns: "i32" },
   }),
@@ -377,14 +384,19 @@ export function watchDestroyed(hwnds: Iterable<number>) {
   syncDestroyHook();
 }
 
-const pointerOwners = new Map<number, number>();
+/** Each owner's watches: a report ends them all, and a cancel then touches none made after it. */
+const pointerOwners = new Map<number, Set<object>>();
+const pointerMoveListeners = new Set<() => void>();
+const capturedMoveListeners = new Set<() => void>();
+/** Windows holding the mouse capture (EVENT_SYSTEM_CAPTURESTART/END), while someone listens. */
+const capturing = new Set<number>();
 let awaitingInput = false;
 let pointerHook: MessageWindow | null = null;
 const cursor = new Int32Array(2);
 /** EVENT_OBJECT_LOCATIONCHANGE everywhere (the dock's own process included), while someone waits. */
 function syncPointerHook() {
   if (!core) return;
-  const want = awaitingInput || pointerOwners.size > 0;
+  const want = awaitingInput || pointerOwners.size > 0 || pointerMoveListeners.size > 0 || (capturedMoveListeners.size > 0 && capturing.size > 0);
   if (want && !pointerHook) pointerHook = hookWindow([{ min: 0x800b }], onPointer);
   else if (!want && pointerHook) {
     pointerHook.dispose();
@@ -409,6 +421,15 @@ function onPointer(event: { idObject: number }) {
       emit({ type: "pointerLeft", owner });
     }
   }
+  if (event.idObject === OBJID_CURSOR) {
+    for (const listener of [...pointerMoveListeners, ...(capturing.size ? capturedMoveListeners : [])]) {
+      try {
+        listener();
+      } catch (error) {
+        console.error("[shell-events]", error);
+      }
+    }
+  }
   queueMicrotask(syncPointerHook);
 }
 
@@ -418,16 +439,68 @@ function onPointer(event: { idObject: number }) {
  * waits. Returns the cancel function.
  */
 export function watchPointerLeave(owner: number): () => void {
-  pointerOwners.set(owner, (pointerOwners.get(owner) ?? 0) + 1);
+  const watch = {};
+  let watches = pointerOwners.get(owner);
+  if (!watches) pointerOwners.set(owner, (watches = new Set()));
+  watches.add(watch);
   syncPointerHook();
-  let done = false;
   return () => {
-    if (done) return;
-    done = true;
-    const n = (pointerOwners.get(owner) ?? 0) - 1;
-    if (n > 0) return void pointerOwners.set(owner, n);
-    pointerOwners.delete(owner);
+    const current = pointerOwners.get(owner);
+    if (!current?.delete(watch)) return;
+    if (!current.size) pointerOwners.delete(owner);
     syncPointerHook();
+  };
+}
+
+/**
+ * Calls `listener` at every pointer movement anywhere: the same OBJID_CURSOR hook, installed only
+ * while someone listens. Returns the cancel function.
+ */
+export function watchPointerMoves(listener: () => void): () => void {
+  pointerMoveListeners.add(listener);
+  syncPointerHook();
+  return () => {
+    if (pointerMoveListeners.delete(listener)) queueMicrotask(syncPointerHook);
+  };
+}
+
+let captureHook: MessageWindow | null = null;
+const threadInfo = new DataView(new ArrayBuffer(72));
+function syncCaptureHook() {
+  if (!core) return;
+  const want = capturedMoveListeners.size > 0;
+  if (want && !captureHook) {
+    // EVENT_SYSTEM_CAPTURESTART..END
+    captureHook = hookWindow([{ min: 0x0008, max: 0x0009 }], (event) => {
+      if (event.event === 0x0008) capturing.add(Number(event.hwnd));
+      else capturing.delete(Number(event.hwnd));
+      syncPointerHook();
+    });
+    // A press held from before the hook (a drag begun earlier): the foreground thread's capture.
+    threadInfo.setUint32(0, 72, true);
+    if (N().user.symbols.GetGUIThreadInfo(0, new Uint8Array(threadInfo.buffer))) {
+      const hwnd = Number(threadInfo.getBigUint64(24, true));
+      if (hwnd) capturing.add(hwnd);
+    }
+  } else if (!want && captureHook) {
+    captureHook.dispose();
+    captureHook = null;
+    capturing.clear();
+  }
+  syncPointerHook();
+}
+
+/**
+ * Calls `listener` at every pointer movement made while a window holds the mouse capture (a press
+ * held, a drag such as an OLE file drag): Windows sends those moves to that window, not to the one
+ * under the pointer. Hooks EVENT_SYSTEM_CAPTURESTART/END while someone listens, and the cursor only
+ * while a capture is held. Returns the cancel function.
+ */
+export function watchCapturedMoves(listener: () => void): () => void {
+  capturedMoveListeners.add(listener);
+  syncCaptureHook();
+  return () => {
+    if (capturedMoveListeners.delete(listener)) queueMicrotask(syncCaptureHook);
   };
 }
 
@@ -533,7 +606,10 @@ function followMoves(hwnd: number) {
   }) : null;
 }
 
-/** EVENT_OBJECT_SHOW from Explorer's process only: its taskbar coming back. */
+/**
+ * EVENT_OBJECT_SHOW and EVENT_OBJECT_CREATE from Explorer's process only: its taskbar coming back,
+ * and the XAML islands it makes (a child of a hidden window raises no SHOW).
+ */
 let showHook: MessageWindow | null = null;
 let explorer = 0;
 function hookExplorer() {
@@ -542,10 +618,12 @@ function hookExplorer() {
   if (!pid || pid === explorer) return false;
   explorer = pid;
   showHook?.dispose();
-  showHook = hookWindow([{ min: 0x8002, process: pid }], (event) => {
+  showHook = hookWindow([{ min: 0x8002, process: pid }, { min: 0x8000, process: pid }], (event) => {
     if (event.idObject !== 0 || !event.hwnd) return;
     const cls = className(Number(event.hwnd));
-    if (cls === "Shell_TrayWnd" || cls === "Shell_SecondaryTrayWnd") emit({ type: "trayShown" });
+    if (event.event === 0x8000) {
+      if (cls === "Windows.UI.Composition.DesktopWindowContentBridge") emit({ type: "xamlIslandCreated" });
+    } else if (cls === "Shell_TrayWnd" || cls === "Shell_SecondaryTrayWnd") emit({ type: "trayShown" });
   });
   return true;
 }
@@ -730,15 +808,17 @@ export function startShellEvents(onEvent: (event: ShellEvent) => void) {
   for (const id of watchUsers.keys()) openLazy(id);
   syncDestroyHook();
   syncPointerHook();
+  syncCaptureHook();
   syncMenuHook();
   syncScrollHook();
   onExit(stopShellEvents);
 }
 
 function stopShellEvents() {
-  for (const window of [moveHook, showHook, destroyHook, pointerHook, menuHook, scrollHook, ...lazyWindows.values()]) window?.dispose();
-  moveHook = showHook = destroyHook = pointerHook = menuHook = scrollHook = null;
+  for (const window of [moveHook, showHook, destroyHook, pointerHook, captureHook, menuHook, scrollHook, ...lazyWindows.values()]) window?.dispose();
+  moveHook = showHook = destroyHook = pointerHook = captureHook = menuHook = scrollHook = null;
   lazyWindows.clear();
+  capturing.clear();
   for (const close of closers.splice(0).reverse()) {
     try {
       close();

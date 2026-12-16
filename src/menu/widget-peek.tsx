@@ -2,6 +2,7 @@ import { View, Window, darkTheme, store, type AppHandle, type ScreenInfo } from 
 import { config } from "../config";
 import { WIDGET_DRAG, dockUi, widgetDrag } from "../dock/state";
 import { DockWindow } from "../native/dock-window";
+import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { mountWidget } from "../widgets/host";
 import { setFullForm } from "../widgets/form";
 import { onShellEvent, watchPointerLeave } from "../native/shell-events";
@@ -117,6 +118,7 @@ async function open(id: string) {
   setTimeout(() => {
     if (hovered !== id || peek.id !== id || blocked()) return;
     shown = true;
+    surfaceChanged();
     place();
     handle?.show();
   }, switching ? 40 : 0);
@@ -170,6 +172,7 @@ export function hidePeek() {
   if (!shown) return;
   shown = false;
   handle?.hide();
+  surfaceChanged();
 }
 
 export function peekOpen() {
@@ -194,7 +197,7 @@ export function peekWidget(id: string, over: boolean) {
 }
 
 export async function initWidgetPeek(app: AppHandle) {
-  handle = app.openWindow(PeekView, { id: "peek", closeBehavior: "hide" });
+  handle = app.openWindow(PeekView, { id: "peek", renderer: POPUP_RENDERER, closeBehavior: "hide" });
   await handle.ready;
   // The peek belongs to a side-edge dock: the bar moving to the top or bottom puts it away.
   onTaskbarPrefsChange(() => {

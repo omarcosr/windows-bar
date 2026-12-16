@@ -8,6 +8,7 @@ import { hidePeek, peekWidget } from "../menu/widget-peek";
 import { dockAlign, dockEdge, dockVertical } from "../services/taskbar-prefs";
 import { appColor } from "../services/app-color";
 import { dockUi, dropSide, removeWidget, widgetDrag, widgetDragProps, sideDropProps } from "./state";
+import { dockHovered } from "./auto-hide";
 import { openWidgetMenu, openWidgetSettings } from "./widget-menu";
 import { FluentGlyph } from "../menu/dock-menu";
 import { toggleDesktop } from "../native/desktop";
@@ -422,6 +423,8 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
           dock and any empty space, not only the dock itself. */}
       <Pressable
         onContextMenu={props.onContextMenu}
+        // Only while auto-hide is on: every element handler renders the whole dock again.
+        onHover={config.autoHide ? dockHovered : undefined}
         style={{
           // Invisible while the dock starts (sizes, place and icons still settling), then one
           // native fade and rise, run by the renderer: no intermediate frame is seen.

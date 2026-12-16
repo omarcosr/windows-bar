@@ -1,5 +1,6 @@
 import { Text, View, Window, darkTheme, store, type AppHandle, type Child, type ScreenInfo } from "@tarve/core";
 import { dockUi, widgetDrag } from "../dock/state";
+import { POPUP_RENDERER } from "../dock/surfaces";
 import { DockWindow } from "../native/dock-window";
 import { menuOpen } from "./dock-menu";
 import { previewOpen } from "./window-preview";
@@ -192,7 +193,7 @@ export function hoverTipAt(id: string, get: () => string[], hovered: boolean, re
 }
 
 export async function initHoverTip(app: AppHandle) {
-  handle = app.openWindow(TipView, { id: "tip", closeBehavior: "hide" });
+  handle = app.openWindow(TipView, { id: "tip", renderer: POPUP_RENDERER, closeBehavior: "hide" });
   await handle.ready;
   // The tips follow the dock's pointer events here, not with element handlers: Tarve re-renders the
   // whole dock after every handler call (~11 ms under txiki), and pointerMove fires on every mouse

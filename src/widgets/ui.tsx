@@ -532,6 +532,10 @@ const alpha = (a: number) =>
  * the bar's padding: this transparent child reaches from the bar's top to its bottom edge and takes
  * the same press, right-click and hover. Place it as the button's first child (`position:
  * "relative"` button); `height` is the button's own height.
+ *
+ * Never shrink it, nor the button around it: Tarve hit-tests a release against the pressed node as
+ * it is drawn, so a shrunken HitReach drops the clicks released on the screen's last pixel row and
+ * at the slot's edges. A press effect shrinks the icon drawn over it instead (apps.tsx pressLook).
  */
 export function HitReach(props: {
   height: number;
@@ -556,7 +560,9 @@ export function HitReach(props: {
       onContextMenu={props.onContextMenu}
       onHover={props.onHover}
       {...props.drag}
-      style={{ position: "absolute", ...box, cursor: "pointer" }}
+      // Square: a Pressable's default radius also rounds the area it takes presses in, and its
+      // corners are where the bar's edges meet the slot's sides.
+      style={{ position: "absolute", ...box, radius: 0, cursor: "pointer" }}
     />
   );
 }

@@ -424,8 +424,9 @@ export function listTaskbarWindows(allDesktops = false): TopWindow[] {
       const title = windowTitle(hwnd, own);
       if (!title) return 1;
       // Virtual desktops, as the taskbar filters them (VirtualDesktopTaskbarFilter): only the
-      // current desktop's windows, or every desktop's (those are cloaked by the shell while away).
-      if (cloaked ? !onOtherDesktop(hwnd) : !listAllDesktops && onOtherDesktop(hwnd)) return 1;
+      // current desktop's windows, or every desktop's. The shell cloaks every window of the other
+      // desktops, so only a cloaked one needs the desktop service's answer (~50 µs a window).
+      if (cloaked && !onOtherDesktop(hwnd)) return 1;
       // Of this app's own windows only the ones registered (the settings/widgets window) belong on
       // the taskbar: the menu and preview windows look like app windows to Windows too.
       if (own && !ownTaskbarTitles.has(title)) return 1;
@@ -519,7 +520,7 @@ export function onOtherDesktop(hwnd: HWND): boolean {
  * taskbar lists them anyway, while windows cloaked for any other reason stay off.
  */
 export function cloakedOff(hwnd: HWND, allDesktops: boolean): boolean {
-  if (!isCloaked(hwnd)) return !allDesktops && onOtherDesktop(hwnd);
+  if (!isCloaked(hwnd)) return false;
   return !(allDesktops && onOtherDesktop(hwnd));
 }
 
