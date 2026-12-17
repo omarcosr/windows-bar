@@ -5,8 +5,8 @@ import { iconPixels } from "./shell-worker";
 /**
  * App icons, read once per pixel size (macOS magnification: the size at rest and the peak) and
  * drawn 1:1. Not <Image src="x.exe">: Tarve takes the shell's frame for the nearest size step (32 px
- * for a 30 px icon at 125 %) and the shell's own scaling, both of which leave stair-stepped edges;
- * shell-core's shellIconPixels area-filters a larger frame down instead. They are read off the
+ * for a 30 px icon at 125 %) and the GPU rescales it, which leaves stair-stepped edges; shell-core's
+ * shellIconPixels has the shell render the icon at the exact size instead. They are read off the
  * dock's thread (shell-worker.ts) and a render never waits for one: until a size arrives, another
  * size of the same icon stands in, else nothing (the caller draws its placeholder), and the render
  * that asked renders again when it lands.

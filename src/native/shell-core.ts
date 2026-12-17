@@ -78,10 +78,9 @@ export function comHelpers(f: ShellFfi) {
 export type Com = ReturnType<typeof comHelpers>;
 
 /**
- * Shell icons (.exe/.dll/.lnk/shell:) rendered at an exact pixel size. Tarve's `<Image src="x.exe">`
- * loads the 256 px jumbo icon and the GPU shrinks it to ~32 px without mipmaps, which leaves the
- * edges jagged. Here the system image list closest in size is read through GDI and reduced with an
- * area (box) filter in premultiplied alpha, so the GPU draws the pixels 1:1.
+ * Shell icons (.exe/.dll/.lnk/shell:) at an exact pixel size, as the shell renders them for that
+ * size, so the GPU draws the pixels 1:1. Tarve's `<Image src="x.exe">` loads the 256 px jumbo icon
+ * and the GPU shrinks it to ~32 px without mipmaps, which leaves the edges jagged.
  */
 export function shellIcons(f: ShellFfi, com: Com) {
   const { read, encodeWide } = f;
@@ -124,8 +123,6 @@ export function shellIcons(f: ShellFfi, com: Com) {
   const IID_IImageList = com.guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
   const IID_IShellItemImageFactory = com.guid("BCC18B79-BA16-442F-80C4-8A59C30C463B");
   const SIIGBF_ICONONLY = 0x4;
-  /** Shell icon frame sizes (what .ico files carry and the shell renders without scaling). */
-  const SOURCE_FRAMES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
 
   /** A bitmap's pixels as 32 bpp top-down BGRA through GetDIBits, or null. */
   function dibPixels(dc: Pointer, hbm: Pointer, width: number, height: number) {
@@ -140,7 +137,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
     return gdi32.GetDIBits(dc, hbm, 0, height, px, bmi, 0) ? px : null;
   }
 
-  /** Reads a 32 bpp premultiplied DIB (what the shell hands out) as straight-alpha RGBA. */
+  /** Reads a 32 bpp DIB as RGBA. The image factory hands icons out with straight (not premultiplied) alpha. */
   function bitmapRgba(hbm: Pointer): Pixels | null {
     const bm = new Uint8Array(32);
     if (!gdi32.GetObjectW(hbm, 32, bm)) return null;
@@ -160,13 +157,10 @@ export function shellIcons(f: ShellFfi, com: Com) {
     for (let i = 3; i < px.length; i += 4) if (px[i]) { anyAlpha = true; break; }
     const rgba = new Uint8Array(px.length);
     for (let o = 0; o < px.length; o += 4) {
-      const a = anyAlpha ? px[o + 3]! : 255;
-      if (!a) continue;
-      const k = anyAlpha ? 255 / a : 1;
-      rgba[o] = Math.min(255, Math.round(px[o + 2]! * k));
-      rgba[o + 1] = Math.min(255, Math.round(px[o + 1]! * k));
-      rgba[o + 2] = Math.min(255, Math.round(px[o]! * k));
-      rgba[o + 3] = a;
+      rgba[o] = px[o + 2]!;
+      rgba[o + 1] = px[o + 1]!;
+      rgba[o + 2] = px[o]!;
+      rgba[o + 3] = anyAlpha ? px[o + 3]! : 255;
     }
     return { width, height, rgba };
   }
@@ -214,19 +208,13 @@ export function shellIcons(f: ShellFfi, com: Com) {
   }
 
   /**
-   * The icon the shell itself draws for `path` (exe, lnk, shell:AppsFolder\\<AUMID>), through
-   * IShellItemImageFactory: the path Explorer, Start and the taskbar use. It picks the icon frame (or
-   * the Store app's targetsize asset) for the size and scales it with the shell's own filter.
+   * The icon the shell itself draws for `path` (exe, lnk, shell:AppsFolder\\<AUMID>) at `size` px,
+   * through IShellItemImageFactory: the path Explorer, Start and the taskbar use. It picks the icon
+   * frame (or the Store app's targetsize asset) for the size and scales it with the shell's own filter.
    */
   function factoryIcon(path: string, size: number): Pixels | null {
-    // The shell scales its nearest frame to the size asked for with a coarse filter: a 32 px frame
-    // drawn at 30 px (24 px icons at 125 %) keeps stair-stepped edges. Asked at a standard frame
-    // at least 1.5x as large (48 for 30) and area-filtered down here, edges come out smooth and the
-    // small-size designs (cmd's prompt) are kept, which the 256 px frame would lose.
-    const source = SOURCE_FRAMES.find((frame) => frame === size || frame >= size * 1.5) ?? 256;
     const group = iconGroupIndex(path);
-    const px = group > 0 ? extractedIcon(path, group, source) : factoryImage(path, source);
-    return px && px.width > size ? downscale(px, size) : px;
+    return group > 0 ? extractedIcon(path, group, size) : factoryImage(path, size);
   }
 
   const RT_ICON = 3;
@@ -800,7 +788,7 @@ export function serve(lookups: ShellLookups, fs: Fs, cacheDir: string) {
     }
   };
   /** Written into each file: one written under other rules is not read. */
-  const FORMAT = 2;
+  const FORMAT = 3;
   /** A cache file's header and pixels, while the files its icon came from are as they were. */
   function current(file: string): { head: { path: string; px: number; width: number; height: number }; rgba: Uint8Array } | null {
     let data: Uint8Array;
