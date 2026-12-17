@@ -193,6 +193,109 @@ function AppProgress(props: { appKey: string; windows: readonly number[] }) {
   );
 }
 
+/** A "#rgb" or "#rrggbb" colour (the # optional) as "#rrggbb", or undefined when it is not one. */
+export function parseHexColor(text: unknown): string | undefined {
+  if (typeof text !== "string") return undefined;
+  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text.trim())?.[1]?.toLowerCase();
+  if (!hex) return undefined;
+  return "#" + (hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex);
+}
+
+/** The custom attention colour (config.attentionColor) as "#rrggbb". */
+export function attentionColor(): string {
+  if (config.attentionColor === "accent") return parseHexColor(taskbarPrefs.accent) ?? taskbarPrefs.accent;
+  return parseHexColor(config.attentionColor) ?? "#ff99a4";
+}
+
+function withAlpha(hex: string, alpha: number) {
+  const a = Math.round(Math.max(0, Math.min(1, alpha)) * 255);
+  return hex + a.toString(16).padStart(2, "0");
+}
+
+/** The attention look built from the custom options (config.attention*). */
+function customAttentionLook(): AttentionLook {
+  const color = attentionColor();
+  const effect = config.attentionEffect;
+  const border = config.attentionBorder === "thick" ? 2 : config.attentionBorder === "thin" ? 1 : 0;
+  const lit: Style = {
+    background: withAlpha(color, (Number(config.attentionPlateIntensity) || 0) / 100),
+    ...(border ? { borderWidth: border, borderColor: withAlpha(color, 0.55) } : {}),
+  };
+  const duration = Math.max(100, Number(config.attentionSpeed) || 840);
+  const plate: Style | null =
+    effect === "none"
+      ? null
+      : effect === "steady"
+        ? lit
+        : {
+            ...lit,
+            animation:
+              effect === "pulseThenLit"
+                ? { from: { opacity: 0.35 }, duration, iterations: 6, direction: "alternate", easing: "easeInOut" }
+                : { from: { opacity: 0 }, duration, iterations: "infinite", direction: "alternate", easing: "easeInOut" },
+          };
+  return {
+    plate,
+    rowPlate: plate,
+    pill: color,
+    pillLength: config.attentionPillLength === "standard" ? devicePx(16, true) : devicePx((ui.app.plate * 31) / 40, true),
+    glyph: color,
+  };
+}
+
+interface AttentionLook {
+  /** The plate behind the icon; null leaves the pill alone to mark the app. */
+  plate: Style | null;
+  /** The plate of a window's own button. */
+  rowPlate: Style | null;
+  pill: string;
+  pillLength: number;
+  /** The overflow button's glyph while one of the apps behind it asks. */
+  glyph: string;
+}
+
+/**
+ * How an app asking for attention is marked (config.attentionStyle). "windows" as measured on the
+ * Windows 11 taskbar (dark theme): a #7F434A plate that pulses every 1.68 s for as long as the app
+ * asks, no border, and a #FF99A4 pill 31 px long under its 40 px plate.
+ */
+export function attentionLook(): AttentionLook {
+  if (config.attentionStyle === "custom") return customAttentionLook();
+  if (config.attentionStyle === "orange") {
+    const rowPlate: Style = { background: "rgba(247,99,12,0.32)", borderWidth: 1, borderColor: "rgba(247,99,12,0.55)" };
+    return {
+      // Pulses a few times, then stays lit, like the taskbar's flashing button.
+      plate: { ...rowPlate, animation: { from: { opacity: 0.35 }, duration: 600, iterations: 6, direction: "alternate", easing: "easeInOut" } },
+      rowPlate,
+      pill: "#f7630c",
+      pillLength: devicePx(16, true),
+      glyph: "#ff9f0a",
+    };
+  }
+  const plate: Style = {
+    background: "#7f434a",
+    animation: { from: { opacity: 0 }, duration: 840, iterations: "infinite", direction: "alternate", easing: "easeInOut" },
+  };
+  return { plate, rowPlate: plate, pill: "#ff99a4", pillLength: devicePx((ui.app.plate * 31) / 40, true), glyph: "#ff99a4" };
+}
+
+/** How the icon of an app asking for attention moves (custom attention only): a style for a box around the icon. */
+export function attentionMotion(attention: boolean): Style {
+  if (!attention || config.attentionStyle !== "custom") return {};
+  if (config.attentionMotion === "bounce") {
+    return { animation: { from: { transform: { y: -devicePx(4) } }, to: { transform: { y: 0 } }, duration: 420, iterations: "infinite", direction: "alternate", easing: "easeInOut" } };
+  }
+  if (config.attentionMotion === "shake") {
+    return { animation: { from: { transform: { rotate: -8 } }, to: { transform: { rotate: 8 } }, duration: 110, iterations: "infinite", direction: "alternate", easing: "easeInOut" } };
+  }
+  return {};
+}
+
+/** Length of the running indicator: short while running, longer in front, the attention one while asking. */
+function pillLength(active: boolean, attention: boolean) {
+  return attention ? attentionLook().pillLength : devicePx(active ? 16 : 6, true);
+}
+
 /** Unread count (or the app's own overlay picture) on the icon's top-right corner. */
 function AppBadge(props: { item: Item }) {
   const badge = badgeFor(props.item.exe, props.item.key, props.item.hwnds);
@@ -286,6 +389,7 @@ function AppIcon(props: {
     props.onContextMenu();
   };
   const id = "app:" + item.key;
+  const attentionPlate = item.attention ? attentionLook().plate : null;
   return (
     <Pressable
       // The window preview anchors above the icon by this id.
@@ -316,22 +420,13 @@ function AppIcon(props: {
       <View style={shiftStyle(props.shift)}>
       <View style={lookBox(iconLook({ magnified: true, plate: true }))}>
       {/* The app in front sits on a plate tinted with the Windows accent colour, as on the taskbar;
-          an app asking for attention gets an orange plate until its window is activated. */}
+          an app asking for attention gets the attention plate (attentionLook) until its window is activated. */}
       {/* The macOS effect draws no plate, as on the Dock: the grown icon would spill over it. The
-          indicator below still marks the app in front (accent) and one asking for attention (orange). */}
+          indicator below still marks the app in front (accent) and one asking for attention. */}
       {/* "Realce do Windows": the taskbar's hover plate, under the front/attention plate's tint. */}
       {windowsHighlight() ? <View style={{ ...plateBox(), ...windowsHoverPlate() }} /> : null}
-      {magnifying() ? null : item.attention ? (
-        <View
-          style={{
-            ...plateBox(),
-            background: "rgba(247,99,12,0.32)",
-            borderWidth: 1,
-            borderColor: "rgba(247,99,12,0.55)",
-            // Pulses a few times, then stays lit, like the taskbar's flashing button.
-            animation: { from: { opacity: 0.35 }, duration: 600, iterations: 6, direction: "alternate", easing: "easeInOut" },
-          }}
-        />
+      {magnifying() ? null : item.attention && attentionPlate ? (
+        <View style={{ ...plateBox(), ...attentionPlate }} />
       ) : item.active && item.running ? (
         <View
           style={{
@@ -345,6 +440,7 @@ function AppIcon(props: {
       {/* The icon grows up from its bottom edge (macOS magnification), with its stacked copy, and
           the badge follows its corner; the plate and the indicators keep the slot's size. */}
       <View style={magnify.box}>
+        <View style={attentionMotion(item.attention)}>
         <View style={{ position: "relative", ...magnify.icon, ...pressLook(id) }}>
           {/* Two or more windows: a faded copy of the icon sits just behind it, as Windows does. */}
           {item.windows > 1 && icon && config.stackedIcons ? (
@@ -367,6 +463,7 @@ function AppIcon(props: {
             </View>
           )}
         </View>
+        </View>
       </View>
       <View style={magnify.corner}>
         <AppBadge item={item} />
@@ -378,13 +475,13 @@ function AppIcon(props: {
         <View
           style={{
             ...(dockVertical()
-              ? { height: devicePx(item.active || item.attention ? 16 : 6, true), width: devicePx(3) }
-              : { width: devicePx(item.active || item.attention ? 16 : 6, true), height: devicePx(3) }),
+              ? { height: pillLength(item.active, item.attention), width: devicePx(3) }
+              : { width: pillLength(item.active, item.attention), height: devicePx(3) }),
             radius: devicePx(3) / 2,
             background: !item.running
               ? "transparent"
               : item.attention
-                ? "#f7630c"
+                ? attentionLook().pill
                 : item.active
                   ? taskbarPrefs.accent
                   : "rgba(255,255,255,0.55)",
@@ -459,7 +556,7 @@ function OverflowButton(props: { instanceId: string; items: Item[]; dockIndex: n
       <HitReach height={ui.tile.height} onClick={open} />
       <View style={{ ...lookBox(iconLook({ magnified: true })), align: "center", justify: "center" }}>
         <View style={pressLook(id)}>
-          <Text size={16} color={attention ? "#ff9f0a" : ui.text} style={{ fontFamily: "Segoe Fluent Icons, Segoe MDL2 Assets", lineHeight: 1 }}>
+          <Text size={16} color={attention ? attentionLook().glyph : ui.text} style={{ fontFamily: "Segoe Fluent Icons, Segoe MDL2 Assets", lineHeight: 1 }}>
             {String.fromCharCode(0xe712)}
           </Text>
         </View>
@@ -537,6 +634,7 @@ function WindowButton(props: {
   const hwnd = Number(win.hwnd);
   const active = desktop.activeHwnd === hwnd && !win.minimized;
   const attention = desktop.flashing.includes(hwnd);
+  const attentionPlate = attention ? attentionLook().rowPlate : null;
   const width = props.slots * ui.app.slot;
   const inset = (ui.app.slot - ui.app.plate) / 2;
   const onClick = () => {
@@ -567,7 +665,7 @@ function WindowButton(props: {
       <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={onContextMenu} drag={props.drag} />
       <View style={shiftStyle(props.shift)}>
       <View style={lookBox(iconLook({ magnified: true }))}>
-      {attention || active ? (
+      {attentionPlate || active ? (
         <View
           style={{
             position: "absolute",
@@ -576,18 +674,18 @@ function WindowButton(props: {
             width: width - inset * 2,
             height: ui.tile.height,
             radius: devicePx(8),
-            background: attention ? "rgba(247,99,12,0.32)" : `${taskbarPrefs.accent}2e`,
-            borderWidth: 1,
-            borderColor: attention ? "rgba(247,99,12,0.55)" : "rgba(255,255,255,0.06)",
+            ...(attentionPlate ?? { background: `${taskbarPrefs.accent}2e`, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)" }),
           }}
         />
       ) : null}
       <Row style={{ position: "absolute", top: 0, bottom: 0, left: (ui.app.slot - ui.app.icon) / 2, right: inset + devicePx(6), align: "center", gap: devicePx(8) }}>
-        {icon ? (
-          <Image src={icon} width={ui.app.icon} height={ui.app.icon} fit="contain" style={{ radius: 0, shrink: 0, ...look }} />
-        ) : (
-          <View style={{ width: ui.app.icon, height: ui.app.icon, radius: 8, background: "#3a3a40", shrink: 0, ...look }} />
-        )}
+        <View style={{ shrink: 0, ...attentionMotion(attention) }}>
+          {icon ? (
+            <Image src={icon} width={ui.app.icon} height={ui.app.icon} fit="contain" style={{ radius: 0, shrink: 0, ...look }} />
+          ) : (
+            <View style={{ width: ui.app.icon, height: ui.app.icon, radius: 8, background: "#3a3a40", shrink: 0, ...look }} />
+          )}
+        </View>
         <Text size={12} color={ui.text} style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
           {win.title || item.name}
         </Text>
@@ -596,10 +694,10 @@ function WindowButton(props: {
       <View style={{ ...indicatorBox(), opacity: config.runningIndicator && !appProgress(item.key, [hwnd]) ? 1 : 0 }}>
         <View
           style={{
-            width: devicePx(active || attention ? 16 : 6, true),
+            width: pillLength(active, attention),
             height: devicePx(3),
             radius: devicePx(3) / 2,
-            background: attention ? "#f7630c" : active ? taskbarPrefs.accent : "rgba(255,255,255,0.55)",
+            background: attention ? attentionLook().pill : active ? taskbarPrefs.accent : "rgba(255,255,255,0.55)",
             transition: { width: { duration: 180, easing: "easeOut" } },
           }}
         />

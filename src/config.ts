@@ -19,6 +19,52 @@ export type DockAlign = "system" | "center" | "left";
 
 export type AutoHideAnimation = "slide" | "spring" | "fade" | "none";
 
+export type AttentionStyle = "windows" | "orange" | "custom";
+
+export type AttentionBorder = "none" | "thin" | "thick";
+
+/** The custom attention plate: always pulsing, a few pulses then lit, lit without pulsing, or no plate (the pill alone). */
+export type AttentionEffect = "pulse" | "pulseThenLit" | "steady" | "none";
+
+export type AttentionMotion = "none" | "bounce" | "shake";
+
+type AttentionCustom = Pick<
+  DockConfig,
+  | "attentionColor"
+  | "attentionPlateIntensity"
+  | "attentionBorder"
+  | "attentionEffect"
+  | "attentionSpeed"
+  | "attentionPillLength"
+  | "attentionMotion"
+>;
+
+/**
+ * The custom options closest to each preset, where "Personalizado" starts from. One colour cannot
+ * hold every shade of a preset: the Windows plate (#7f434a) becomes its pink at the opacity that
+ * gives about that shade on the dock's background, and orange's glyph takes the orange of its pill.
+ */
+export const attentionPresets: Record<Exclude<AttentionStyle, "custom">, AttentionCustom> = {
+  windows: {
+    attentionColor: "#ff99a4",
+    attentionPlateIntensity: 40,
+    attentionBorder: "none",
+    attentionEffect: "pulse",
+    attentionSpeed: 840,
+    attentionPillLength: "long",
+    attentionMotion: "none",
+  },
+  orange: {
+    attentionColor: "#f7630c",
+    attentionPlateIntensity: 32,
+    attentionBorder: "thin",
+    attentionEffect: "pulseThenLit",
+    attentionSpeed: 600,
+    attentionPillLength: "standard",
+    attentionMotion: "none",
+  },
+};
+
 export interface DockConfig {
   version: 1;
   widgets: WidgetInstance[];
@@ -78,6 +124,21 @@ export interface DockConfig {
   colorTransition: boolean;
   /** The small pill under the icon of a running app. */
   runningIndicator: boolean;
+  /** How an app asking for attention (FlashWindowEx) is marked: the Windows 11 taskbar's pink, orange, or the attention* options below. */
+  attentionStyle: AttentionStyle;
+  /** Custom attention: its colour, "#rrggbb" or "accent" (Windows' accent colour), for the plate, border, pill and overflow glyph. */
+  attentionColor: string;
+  /** Custom attention: opacity of the plate's colour, 0–100 %. */
+  attentionPlateIntensity: number;
+  /** Custom attention: the plate's border, in its colour. */
+  attentionBorder: AttentionBorder;
+  attentionEffect: AttentionEffect;
+  /** Custom attention: one pulse of the plate, in ms. */
+  attentionSpeed: number;
+  /** Custom attention: the pill as long as the app in front's ("standard") or as the Windows taskbar's attention one ("long"). */
+  attentionPillLength: "standard" | "long";
+  /** Custom attention: the icon moves while its app asks. */
+  attentionMotion: AttentionMotion;
   /** A faded copy behind the icon of an app with several windows. */
   stackedIcons: boolean;
   /** A click on an app with several windows: its window list, or straight to the last one used. */
@@ -125,6 +186,8 @@ export const defaultConfig = (): DockConfig => ({
   joinWidgets: false,
   colorTransition: true,
   runningIndicator: true,
+  attentionStyle: "windows",
+  ...attentionPresets.windows,
   stackedIcons: true,
   multiWindowClick: "list",
   previewDelay: 400,

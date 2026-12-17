@@ -3,6 +3,7 @@ import { programs } from "./shell-worker";
 import { readExplorerButtons, taskbarContent, watchExplorerButtons, type ExplorerButton } from "../native/taskbar-buttons";
 import { onShellEvent } from "../native/shell-events";
 import { dockCovered, onDockCoveredChange } from "./poller";
+import { indirect } from "../native/jump-list";
 
 /**
  * Badges and progress as Explorer shows them on its own taskbar buttons (native/taskbar-buttons.ts).
@@ -148,8 +149,27 @@ export function acquireExplorerButtons(): () => void {
 // "Operação 29.999695 porcentagem concluída", "Operation 30 percent complete", "30%".
 const PROGRESS = /[^\d,;.]*?(\d+(?:[.,]\d+)?)\s*(?:%|porcent\w*|percent\w*|pour\s*cent\w*|prozent\w*)[^,;]*/i;
 
-function parse(help: string): ButtonState {
+let attentionText: string | undefined;
+
+/**
+ * The HelpText Explorer puts on a flashing button ("Atenção solicitada"), in the display language,
+ * from the taskbar's own resources: the attention state the dock already marks (desktop.flashing),
+ * not a badge. "" when the resource cannot be read.
+ */
+function requestingAttention() {
+  if (attentionText === undefined) {
+    const text = indirect(
+      `@{${process.env.SystemRoot ?? "C:\\Windows"}\\SystemApps\\MicrosoftWindows.Client.Core_cw5n1h2txyewy\\resources.pri?ms-resource://MicrosoftWindows.Client.Core/Taskbar/Resources/RequestingAttentionText}`,
+    );
+    attentionText = text.startsWith("@") ? "" : text;
+  }
+  return attentionText;
+}
+
+export function parse(help: string): ButtonState {
   const state: ButtonState = {};
+  const attention = requestingAttention();
+  if (attention) help = help.replace(attention, "");
   const progress = PROGRESS.exec(help);
   if (progress) state.progress = Math.min(1, Math.max(0, Number(progress[1]!.replace(",", ".")) / 100));
   const rest = (progress ? help.replace(progress[0], "") : help).replace(/^[\s,;.]+|[\s,;.]+$/g, "");

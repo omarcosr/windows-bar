@@ -129,42 +129,20 @@ function openSettings() {
   openGallery("settings");
 }
 
-/** Right-click on the bar itself, outside any widget. */
+/**
+ * Right-click on the bar itself, outside any widget: Task Manager and the bar's settings, as on the
+ * Windows 11 taskbar. Options live in the settings app; quitting is on the tray icon's menu.
+ */
 function openBarMenu() {
   hidePreview(true);
   hidePeek();
-  const full = config.mode === "full";
   showDockMenu({
     title: "WindowsBar",
-    subtitle: full ? t("app.fullBar") : t("app.floatingDock"),
     sections: [
       [
-        { label: t("app.barSettings"), icon: "settings", onSelect: openSettings },
-        { label: "Widgets…", icon: glyph.grid, onSelect: () => openGallery() },
-      ],
-      [
-        {
-          label: full ? t("app.useFloatingDock") : t("app.useFullBar"),
-          icon: glyph.bar,
-          onSelect: () => {
-            config.mode = full ? "floating" : "full";
-            saveConfig();
-          },
-        },
-        {
-          label: config.hoverPreview ? t("app.turnOffWindowPreviews") : t("app.turnOnWindowPreviews"),
-          icon: glyph.eye,
-          onSelect: () => {
-            config.hoverPreview = !config.hoverPreview;
-            saveConfig();
-          },
-        },
-      ],
-      [
-        { label: t("app.windowsTaskbarSettings"), icon: "settings", onSelect: () => launch("ms-settings:taskbar") },
         { label: t("app.taskManager"), icon: glyph.activity, onSelect: () => launch("taskmgr.exe") },
+        { label: t("app.barSettings"), icon: "settings", onSelect: openSettings },
       ],
-      [{ label: t("app.quitWindowsbar"), icon: "x", danger: true, onSelect: quit }],
     ],
   });
 }

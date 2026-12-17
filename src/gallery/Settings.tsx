@@ -1,5 +1,6 @@
-import { Column, Image, Pressable, Row, Slider, Switch, Text, View, type Child } from "@tarve/core";
-import { config, defaultConfig, followsAppColor, reservesSpace, saveConfig, type DockConfig } from "../config";
+import { Column, Image, Input, Pressable, Row, Slider, Switch, Text, View, store, type Child } from "@tarve/core";
+import { attentionPresets, config, defaultConfig, followsAppColor, reservesSpace, saveConfig, type DockConfig } from "../config";
+import { attentionColor, attentionLook, attentionMotion, parseHexColor } from "../widgets/builtin/apps";
 import { setAutostart } from "../services/autostart";
 import { APP_VERSION, checkNow, download, restartToUpdate, updater } from "../services/updater";
 import { launch } from "../services/windows";
@@ -200,6 +201,98 @@ function HoverPreview() {
   );
 }
 
+/** An app icon on the dock asking for attention, in the current attention look. */
+function AttentionPreview() {
+  const exe = desktop.apps.map((a) => a.exe).find(Boolean);
+  const icon = exe ? iconFor(exe, ui.app.icon) : undefined;
+  const look = attentionLook();
+  const height = ui.tile.height;
+  const inset = (ui.app.slot - ui.app.plate) / 2;
+  return (
+    <View style={{ padding: { left: 6, right: 6 }, radius: 12, background: dockBackground(config.opacity) }}>
+      <View style={{ position: "relative", width: ui.app.slot, height, align: "center", justify: "center" }}>
+        {look.plate ? (
+          <View style={{ position: "absolute", top: 0, left: inset, width: ui.app.plate, height, radius: 8, ...look.plate }} />
+        ) : null}
+        <View style={attentionMotion(true)}>
+          {icon ? (
+            <Image src={icon} width={ui.app.icon} height={ui.app.icon} fit="contain" style={{ radius: 0 }} />
+          ) : (
+            <View style={{ width: ui.app.icon, height: ui.app.icon, radius: 8, background: "#3a3a40" }} />
+          )}
+        </View>
+        <View style={{ position: "absolute", bottom: 3, left: 0, right: 0, align: "center" }}>
+          <View style={{ width: look.pillLength, height: 3, radius: 1.5, background: look.pill }} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** The custom attention colours offered besides any hex; "accent" is Windows' accent colour. */
+const ATTENTION_COLORS = [
+  ["#ff99a4", "settings.attentionColorPink"],
+  ["#f7630c", "settings.attentionColorOrange"],
+  ["#e81123", "settings.attentionColorRed"],
+  ["#fce100", "settings.attentionColorYellow"],
+  ["accent", "settings.attentionColorAccent"],
+] as const;
+
+/** What is typed in the hex field while it is not a colour yet (the saved colour stays the last valid one). */
+const attentionHex = store({ draft: undefined as string | undefined });
+
+function setAttentionColor(value: string) {
+  attentionHex.draft = undefined;
+  set("attentionColor", value);
+}
+
+function AttentionColorPicker() {
+  return (
+    <Row style={{ gap: 6, align: "center" }}>
+      {ATTENTION_COLORS.map(([value, label]) => {
+        const on = config.attentionColor === value;
+        return (
+          <Pressable
+            key={value}
+            aria-label={t(label)}
+            onClick={() => setAttentionColor(value)}
+            style={{
+              width: 26,
+              height: 26,
+              radius: 13,
+              cursor: "pointer",
+              background: value === "accent" ? taskbarPrefs.accent : value,
+              borderWidth: 2,
+              borderColor: on ? "#fff" : "rgba(255,255,255,0.12)",
+              align: "center",
+              justify: "center",
+              hover: { transform: "scale(1.1)" },
+            }}
+          >
+            {value === "accent" ? (
+              <Text size={9} weight={800} color="#fff">
+                W
+              </Text>
+            ) : null}
+          </Pressable>
+        );
+      })}
+      <Input
+        aria-label={t("settings.attentionColorHex")}
+        value={attentionHex.draft ?? attentionColor()}
+        placeholder="#rrggbb"
+        maxLength={7}
+        onChange={(v) => {
+          attentionHex.draft = v;
+          const hex = parseHexColor(v);
+          if (hex) set("attentionColor", hex);
+        }}
+        style={{ width: 84 }}
+      />
+    </Row>
+  );
+}
+
 /** Version, update state and the one action that fits it. */
 function UpdateSetting() {
   const s = updater.status;
@@ -239,6 +332,8 @@ export function SettingsPage() {
   const floating = config.mode === "floating";
   const full = config.mode === "full";
   const strip = floating && reservesSpace();
+  const custom = config.attentionStyle === "custom";
+  const attentionPlate = config.attentionEffect !== "none";
   return (
     <Column style={{ padding: 24, gap: 24, maxWidth: 760 }}>
       <Column style={{ gap: 4 }}>
@@ -543,6 +638,97 @@ export function SettingsPage() {
         </Setting>
         <Setting label={t("settings.openAppIndicator")} description={t("settings.lineUnderIcon")}>
           <Toggle label={t("settings.indicator")} checked={config.runningIndicator} onChange={(v) => set("runningIndicator", v)} />
+        </Setting>
+        <Setting label={t("settings.attentionAlert")} description={t("settings.attentionAlertDescription")}>
+          <Choice
+            value={config.attentionStyle}
+            options={[
+              { value: "windows", label: t("settings.attentionWindows") },
+              { value: "orange", label: t("settings.attentionOrange") },
+              { value: "custom", label: t("settings.attentionCustom") },
+            ]}
+            onChange={(v) => {
+              // Personalizado starts from the look in use, so the user tweaks what they already see.
+              if (v === "custom" && config.attentionStyle !== "custom") Object.assign(config, attentionPresets[config.attentionStyle]);
+              set("attentionStyle", v);
+            }}
+          />
+        </Setting>
+        <Setting label={t("settings.attentionPreview")} description={t("settings.attentionPreviewDescription")}>
+          <AttentionPreview />
+        </Setting>
+        <Setting label={t("settings.attentionColor")} when={custom}>
+          <AttentionColorPicker />
+        </Setting>
+        <Setting label={t("settings.attentionEffect")} when={custom}>
+          <Choice
+            value={config.attentionEffect}
+            options={[
+              { value: "pulse", label: t("settings.attentionEffectPulse") },
+              { value: "pulseThenLit", label: t("settings.attentionEffectPulseThenLit") },
+              { value: "steady", label: t("settings.attentionEffectSteady") },
+              { value: "none", label: t("settings.attentionEffectNone") },
+            ]}
+            onChange={(v) => set("attentionEffect", v)}
+          />
+        </Setting>
+        <Setting label={t("settings.attentionIntensity")} description={t("settings.attentionIntensityDescription")} when={custom && attentionPlate}>
+          <Range
+            label={t("settings.attentionIntensity")}
+            value={config.attentionPlateIntensity}
+            min={0}
+            max={100}
+            step={1}
+            unit="%"
+            onChange={(v) => set("attentionPlateIntensity", Math.round(v))}
+          />
+        </Setting>
+        <Setting label={t("settings.attentionBorder")} when={custom && attentionPlate}>
+          <Choice
+            value={config.attentionBorder}
+            options={[
+              { value: "none", label: t("settings.attentionBorderNone") },
+              { value: "thin", label: t("settings.attentionBorderThin") },
+              { value: "thick", label: t("settings.attentionBorderThick") },
+            ]}
+            onChange={(v) => set("attentionBorder", v)}
+          />
+        </Setting>
+        <Setting
+          label={t("settings.attentionSpeed")}
+          description={t("settings.attentionSpeedDescription")}
+          when={custom && (config.attentionEffect === "pulse" || config.attentionEffect === "pulseThenLit")}
+        >
+          <Range
+            label={t("settings.attentionSpeed")}
+            value={config.attentionSpeed}
+            min={200}
+            max={2000}
+            step={20}
+            unit=" ms"
+            onChange={(v) => set("attentionSpeed", Math.round(v))}
+          />
+        </Setting>
+        <Setting label={t("settings.attentionPillLength")} when={custom}>
+          <Choice
+            value={config.attentionPillLength}
+            options={[
+              { value: "standard", label: t("settings.attentionPillStandard") },
+              { value: "long", label: t("settings.attentionPillLong") },
+            ]}
+            onChange={(v) => set("attentionPillLength", v)}
+          />
+        </Setting>
+        <Setting label={t("settings.attentionMotion")} when={custom}>
+          <Choice
+            value={config.attentionMotion}
+            options={[
+              { value: "none", label: t("settings.attentionMotionNone") },
+              { value: "bounce", label: t("settings.attentionMotionBounce") },
+              { value: "shake", label: t("settings.attentionMotionShake") },
+            ]}
+            onChange={(v) => set("attentionMotion", v)}
+          />
         </Setting>
         <Setting label={t("settings.stackedIcons")} description={t("settings.copyBehindIconWhen")}>
           <Toggle label={t("settings.stacked")} checked={config.stackedIcons} onChange={(v) => set("stackedIcons", v)} />

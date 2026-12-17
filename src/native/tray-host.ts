@@ -510,6 +510,19 @@ const WM_RBUTTONUP = 0x0205;
 type IconOwner = { hwnd: number; uid: number; callback: number; version: number };
 
 /**
+ * Shell_NotifyIconGetRect (WM_COPYDATA with dwData 3) asks the tray where an icon is, to place its
+ * menu or popup by it. Forwarded, Explorer answers with its own hidden taskbar's place for the icon
+ * (the top of the screen), so the menu opened there. The tray answers it instead, with the point
+ * where the user last clicked or rested on an icon. shell32 reads dwMessage 1 as the left/top and
+ * dwMessage 2 as the width/height, but a fixed reply cannot tell them apart (Tarve keys replies by
+ * dwData only, and waiting on JavaScript would hold every NIM_* call): left/top come out exact, the
+ * size as large as the point.
+ */
+function anchorIcons(at: { x: number; y: number }) {
+  host?.setReply(WM_COPYDATA, (((at.y & 0xffff) << 16) | (at.x & 0xffff)) >>> 0, { dwData: 3 });
+}
+
+/**
  * One callback message to an icon's owner, as Explorer sends it: a version-4 icon takes the
  * anchor point in wParam and the uid over the event in lParam; older ones the uid in wParam and
  * the event in lParam.
@@ -545,6 +558,7 @@ export function clickIcon(icon: IconOwner, button: "left" | "right" | "double", 
   // of the owner process). This only works while the dock is the foreground app.
   U.AllowSetForegroundWindow(windowPidOf(icon.hwnd));
   U.AllowSetForegroundWindow(-1);
+  anchorIcons(at);
   const select = icon.version >= 3;
   const send = (event: number) => notifyIcon(icon, event, at);
   send(WM_MOUSEMOVE);
@@ -561,7 +575,9 @@ export function clickIcon(icon: IconOwner, button: "left" | "right" | "double", 
 
 /** The pointer came onto an icon: WM_MOUSEMOVE to its owner, as Explorer relays the pointer's moves over it (apps refresh their tip on it). */
 export function pointIcon(icon: IconOwner, at: { x: number; y: number }) {
-  if (icon.callback) notifyIcon(icon, WM_MOUSEMOVE, at);
+  if (!icon.callback) return;
+  anchorIcons(at);
+  notifyIcon(icon, WM_MOUSEMOVE, at);
 }
 
 /** NOTIFYICON_VERSION_4: the pointer rests on the icon (the app draws its own popup) / left it. */
@@ -582,6 +598,7 @@ export function popupIcon(icon: IconOwner, open: boolean, at: { x: number; y: nu
   if (open) {
     U.AllowSetForegroundWindow(windowPidOf(icon.hwnd));
     U.AllowSetForegroundWindow(-1);
+    anchorIcons(at);
   }
   notifyIcon(icon, open ? NIN_POPUPOPEN : NIN_POPUPCLOSE, at);
 }

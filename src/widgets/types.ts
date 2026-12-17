@@ -74,15 +74,15 @@ export interface WidgetDefinition<C extends object = Record<string, unknown>, S 
   setup(ctx: WidgetContext<C>): S;
   View(props: WidgetViewProps<C, S>): VNode;
   /**
-   * The widget's own entries for its right-click menu, in sections. The dock appends the
-   * common ones (move, widgets, remove).
+   * The widget's own actions for its right-click menu, in sections. The dock appends the
+   * link to its settings.
    */
   menu?(props: { state: S; ctx: WidgetContext<C> }): DockMenuItem[][];
   /** True while the widget has nothing to show: the dock leaves it out (except in edit mode). */
   hidden?(props: { state: S; ctx: WidgetContext<C> }): boolean;
   /**
-   * The widget's own options, drawn for it: toggles and choices in its right-click menu, all of
-   * them in the gallery under "Seu dock". Each edits `config[key]` and saves.
+   * The widget's own options, drawn for it in the gallery under "Seu dock" (its right-click menu
+   * links there). Each edits `config[key]` and saves.
    */
   settings?: WidgetSetting<C>[];
   /**

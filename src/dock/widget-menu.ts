@@ -4,8 +4,8 @@ import { withIcons } from "../services/icons";
 import { mountWidget, type MountedWidget } from "../widgets/host";
 import { DockWindow } from "../native/dock-window";
 import { hidePeek } from "../menu/widget-peek";
-import { WIDGET_DRAG, moveWidget, removeWidget } from "./state";
-import { editWidgetSettings, settingsMenu } from "../widgets/settings";
+import { WIDGET_DRAG } from "./state";
+import { editWidgetSettings } from "../widgets/settings";
 
 import { t } from "../i18n";
 let openGallery: () => void = () => {};
@@ -21,7 +21,11 @@ export function openWidgetSettings(id: string) {
   openGallery();
 }
 
-/** Right-click on a widget: its own actions first, then moving and removing it. */
+/**
+ * Right-click on a widget: its own actions and a link to its options when it has any. Options,
+ * ordering and removing stay in the settings app and in dragging, as Windows keeps a context menu
+ * to actions; a widget with neither opens no menu.
+ */
 export function openWidgetMenu(widget: MountedWidget) {
   const { definition, instance } = widget;
   const id = `widget:${instance.id}`;
@@ -29,33 +33,14 @@ export function openWidgetMenu(widget: MountedWidget) {
   const spec = (): DockMenuSpec =>
     withIcons(() => {
       const own = definition.menu?.({ state: widget.state, ctx: widget.ctx }) ?? [];
-      const options = settingsMenu(widget);
-      const index = config.widgets.findIndex((w) => w.id === instance.id);
-      const placement: DockMenuItem[] = [];
-      if (index > 0) placement.push({ label: t("dock.widgetMenu.moveLeft"), icon: "chevron-left", onSelect: () => moveWidget(instance.id, -1) });
-      if (index >= 0 && index < config.widgets.length - 1)
-        placement.push({ label: t("dock.widgetMenu.moveRight"), icon: "chevron-right", onSelect: () => moveWidget(instance.id, 1) });
-      const configure: DockMenuItem = definition.settings?.length
-        ? {
-            label: options.more ? t("dock.widgetMenu.widgetSettings") : t("dock.widgetMenu.allWidgetSettings"),
-            icon: glyph.settings,
-            onSelect: () => openWidgetSettings(instance.id),
-          }
-        : { label: t("dock.widgetMenu.widgetsAndPersonalization"), icon: glyph.grid, onSelect: openGallery };
-      return {
-        id,
-        title: definition.name,
-        subtitle: definition.description,
-        sections: [
-          ...own,
-          ...options.sections,
-          placement,
-          [configure],
-          [{ label: t("dock.widgetMenu.removeFromDock"), icon: "x", danger: true, onSelect: () => removeWidget(instance.id) }],
-        ],
-      };
+      const configure: DockMenuItem[][] = definition.settings?.length
+        ? [[{ label: t("dock.widgetMenu.widgetSettings"), icon: glyph.settings, onSelect: () => openWidgetSettings(instance.id) }]]
+        : [];
+      return { id, title: definition.name, sections: [...own, ...configure] };
     }, () => updateDockMenu(id, spec));
-  showDockMenu(spec());
+  const first = spec();
+  if (!first.sections.some((section) => section.length)) return;
+  showDockMenu(first);
 }
 
 /**

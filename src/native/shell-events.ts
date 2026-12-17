@@ -70,8 +70,8 @@ export type ShellEvent =
   | { type: "freeSpace" }
   /** A window passed to watchDestroyed() was destroyed (EVENT_OBJECT_DESTROY). */
   | { type: "destroyed"; hwnd: number }
-  /** A standard popup menu opened or closed, while watchMenuPopups() holds it (EVENT_SYSTEM_MENUPOPUPSTART/END). */
-  | { type: "menuPopup"; start: boolean }
+  /** A popup menu (`hwnd`, of any class that raises the events) opened or closed, while watchMenuPopups() holds it (EVENT_SYSTEM_MENUPOPUPSTART/END). */
+  | { type: "menuPopup"; start: boolean; hwnd: number }
   /** The pointer moved off the top-level window given to watchPointerLeave(). */
   | { type: "pointerLeft"; owner: number }
   /** The first pointer or caret movement after awaitInput(). */
@@ -558,7 +558,7 @@ let menuHook: MessageWindow | null = null;
 function syncMenuHook() {
   if (!core) return;
   // EVENT_SYSTEM_MENUPOPUPSTART..END
-  if (menuUsers && !menuHook) menuHook = hookWindow([{ min: 0x0006, max: 0x0007, skipOwnProcess: true }], (event) => emit({ type: "menuPopup", start: event.event === 0x0006 }));
+  if (menuUsers && !menuHook) menuHook = hookWindow([{ min: 0x0006, max: 0x0007, skipOwnProcess: true }], (event) => emit({ type: "menuPopup", start: event.event === 0x0006, hwnd: Number(event.hwnd) }));
   else if (!menuUsers && menuHook) {
     menuHook.dispose();
     menuHook = null;

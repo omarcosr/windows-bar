@@ -473,7 +473,7 @@ export async function initDockMenu(app: AppHandle) {
 }
 
 /** Opens the dock's popup menu above the pointer. */
-let hold: { owner: number; seen: boolean; until: number; stop: () => void } | null = null;
+let hold: { owner: number; seen: boolean; menus: Set<number>; until: number; stop: () => void } | null = null;
 
 function stopHold() {
   if (!hold) return;
@@ -504,7 +504,17 @@ export function holdDockMenu(ownerPid: number) {
     if (pid === process.pid) {
       stopHold();
       handle?.activate();
-    } else if (fg && pid === state.owner && (!state.seen || !isWindowVisible(fg))) {
+      return;
+    }
+    // Another class that announced itself as a menu popup and has not announced its end: a WinForms
+    // ContextMenuStrip is one, and its app's own visible window in front must not read as a choice
+    // made. Checked after the dock's own foreground, so a popup whose end never came cannot hold the
+    // menu once the user is back on it.
+    if ([...state.menus].some((popup) => isWindowVisible(popup as HWND))) {
+      state.seen = true;
+      return;
+    }
+    if (fg && pid === state.owner && (!state.seen || !isWindowVisible(fg))) {
       // Menu dismissed without a choice (or a custom menu still up): stay open.
     } else {
       closeDockMenu();
@@ -520,7 +530,10 @@ export function holdDockMenu(ownerPid: number) {
   const releaseMenus = watchMenuPopups();
   const off = onShellEvent((event) => {
     if (event.type === "menuPopup") {
-      if (event.start) state.seen = true;
+      if (event.start) {
+        state.seen = true;
+        state.menus.add(event.hwnd);
+      } else state.menus.delete(event.hwnd);
       soon();
     } else if (event.type === "foreground") soon();
   });
@@ -528,6 +541,8 @@ export function holdDockMenu(ownerPid: number) {
   const state = {
     owner: ownerPid,
     seen: false,
+    /** The popups that announced their opening and not their closing yet. */
+    menus: new Set<number>(),
     until: Date.now() + 1500,
     stop: () => {
       clearTimeout(settle);
