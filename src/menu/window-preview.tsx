@@ -21,7 +21,7 @@ import { iconFor } from "../services/icons";
 import { desktop, focusWindow, scheduleRefresh } from "../services/windows";
 import { ui } from "../theme";
 import { thumbBars, thumbButtonImage, type ThumbBar, type ThumbButton } from "../services/taskbar-host";
-import { clickThumbButton } from "../native/tray-host";
+import { clickThumbButton, windowAlive } from "../native/tray-host";
 
 const TITLE = "WindowsBar Preview";
 // Fixed geometry: DWM paints each live thumbnail into a rectangle we compute from these.
@@ -209,11 +209,27 @@ function stopPeek() {
   } catch {}
 }
 
-/** The windows a preview of app `key` shows: all of them, or window `only` (an uncombined button's). */
+/**
+ * The windows a preview of app `key` shows: all of them, or window `only` (an uncombined button's).
+ * Not one already gone that the window scan still lists: DWM has no thumbnail of it.
+ */
 function windowsOf(key: string, only: number) {
   const all = desktop.apps.find((a) => a.key === key)?.windows ?? [];
   const windows = only ? all.filter((w) => Number(w.hwnd) === only) : all;
-  return preview.closed.length ? windows.filter((w) => !preview.closed.includes(Number(w.hwnd))) : windows;
+  return windows.filter((w) => !preview.closed.includes(Number(w.hwnd)) && windowAlive(Number(w.hwnd)));
+}
+
+/**
+ * `call` on a DWM thumbnail of window `source`, or null when that window closed meanwhile: DWM
+ * fails every call on a thumbnail of a destroyed window (E_INVALIDARG). Other failures are thrown.
+ */
+function ifAlive<T>(source: HWND, call: () => T): T | null {
+  try {
+    return call();
+  } catch (error) {
+    if (windowAlive(Number(source))) throw error;
+    return null;
+  }
 }
 
 /** Closes one window and keeps the preview up for the others, as the taskbar does. */
@@ -456,17 +472,15 @@ function clearThumbs() {
  * `only`) shows, while another app's preview is up: taking over from it then registers nothing.
  */
 function stage(key: string, only: number) {
-  if (!hwnd) return;
+  const dest = hwnd;
+  if (!dest) return;
   const sources = windowsOf(key, only).map((w) => w.hwnd);
   for (const t of staged) if (!sources.includes(t.source)) t.thumb.dispose();
   staged = staged.filter((t) => sources.includes(t.source));
   for (const source of sources) {
     if (staged.some((t) => t.source === source) || thumbs.some((t) => t.source === source)) continue;
-    try {
-      staged.push({ source, thumb: windowThumbnail(hwnd, source, { visible: false }) });
-    } catch {
-      // Gone already: layout() finds it missing too.
-    }
+    const thumb = ifAlive(source, () => windowThumbnail(dest, source, { visible: false }));
+    if (thumb) staged.push({ source, thumb });
   }
 }
 
@@ -481,7 +495,8 @@ function sourceOf(source: HWND, thumb: WindowThumbnail) {
 
 /** Sizes and places the window above its icon, then lays the live thumbnails into their cards. */
 function layout() {
-  if (!hwnd || !preview.key) return;
+  const dest = hwnd;
+  if (!dest || !preview.key) return;
   const windows = windowsOf(preview.key, preview.only);
   if (!windows.length) return hidePreview(true);
   const gap = Math.round(8 * scale);
@@ -501,17 +516,21 @@ function layout() {
         thumbs.push(ready);
         continue;
       }
-      try {
-          thumbs.push({ source, thumb: windowThumbnail(hwnd, source) });
-        } catch {
-          // The window went away between the scan and now: its card shows no picture.
-        }
+      const thumb = ifAlive(source, () => windowThumbnail(dest, source));
+      if (thumb) thumbs.push({ source, thumb });
     }
     for (const t of old) t.thumb.dispose();
   }
-  const shapes = thumbs.map((t) => sourceOf(t.source, t.thumb));
+  // A window that closed since windowsOf loses its thumbnail here, and its card with the next layout.
+  const shapes = new Map<HWND, ReturnType<typeof sourceOf>>();
+  thumbs = thumbs.filter((t) => {
+    const shape = ifAlive(t.source, () => sourceOf(t.source, t.thumb));
+    if (shape) shapes.set(t.source, shape);
+    else t.thumb.dispose();
+    return shape !== null;
+  });
   const widths = sources.map((source) => {
-    const shape = shapes[thumbs.findIndex((t) => t.source === source)];
+    const shape = shapes.get(source);
     const natural = shape && shape.width && shape.height ? (THUMB_H * shape.width) / shape.height : THUMB_W;
     return Math.round(Math.max(THUMB_MIN_W, Math.min(THUMB_MAX_W, natural)));
   });
@@ -537,11 +556,10 @@ function layout() {
 
   let left = (BORDER + PAD + CARD_PAD) * scale;
   sources.forEach((source, i) => {
-    const index = thumbs.findIndex((t) => t.source === source);
-    const t = thumbs[index];
+    const t = thumbs.find((t) => t.source === source);
+    const shape = shapes.get(source);
     const boxW = widths[i]! * scale;
-    if (t) {
-      const shape = shapes[index]!;
+    if (t && shape) {
       const boxH = THUMB_H * scale;
       const fit = shape.width && shape.height ? Math.min(boxW / shape.width, boxH / shape.height, 1) : 1;
       const w = (shape.width || boxW) * fit;
@@ -549,11 +567,13 @@ function layout() {
       const x0 = left + (boxW - w) / 2;
       const y0 = (BORDER + PAD + CARD_PAD + HEADER + CARD_PAD) * scale + (boxH - h) / 2;
       const c = shape.crop;
+      ifAlive(source, () =>
         t.thumb.update({
           rect: { x: Math.round(x0), y: Math.round(y0), width: Math.round(x0 + w) - Math.round(x0), height: Math.round(y0 + h) - Math.round(y0) },
           source: c ? { x: c.left, y: c.top, width: c.right - c.left, height: c.bottom - c.top } : null,
           visible: !list,
-        });
+        }),
+      );
     }
     left += boxW + (CARD_PAD * 2 + GAP) * scale;
   });

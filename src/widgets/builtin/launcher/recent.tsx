@@ -1,6 +1,7 @@
 import { Column, Row, Text } from "@tarve/core";
-import { showDockMenu, type DockMenuItem } from "../../../menu/dock-menu";
-import { recentItems } from "../../../services/launcher-shortcuts";
+import { showDockMenu, updateDockMenu, type DockMenuItem, type DockMenuSpec } from "../../../menu/dock-menu";
+import { withIcons } from "../../../services/icons";
+import { recentItems, type Shortcut } from "../../../services/launcher-shortcuts";
 import { launch, openFileLocation } from "../../../services/windows";
 import { ui } from "../../../theme";
 import { HoverTip } from "../../../menu/hover-tip";
@@ -11,8 +12,10 @@ import { Glyph, fluentGlyph, shellMenuIcon } from "./shared";
 import { t } from "../../../i18n";
 const LIMIT = 12;
 
-function items(): DockMenuItem[] {
-  return recentItems(LIMIT).map((item) => ({
+const RECENT_MENU = "launcher-recent";
+
+function items(recent: Shortcut[]): DockMenuItem[] {
+  return recent.map((item) => ({
     label: item.name,
     // The item's own shell icon (the target's), as Explorer lists Recent.
     icon: shellMenuIcon(item.target || item.path, fluentGlyph.history),
@@ -23,12 +26,18 @@ function items(): DockMenuItem[] {
 }
 
 function openList() {
-  const list = items();
-  showDockMenu({
-    title: t("widgets.launcher.recent.recentlyOpened"),
-    subtitle: list.length ? t("widgets.launcher.recent.clickToOpenRight") : t("widgets.launcher.recent.nothingOpenedRecently"),
-    sections: [list, [{ label: t("widgets.launcher.recent.openRecentFolder"), icon: { fluent: fluentGlyph.openFolder }, onSelect: () => launch("shell:recent") }]],
-  });
+  const recent = recentItems(LIMIT);
+  const spec = (): DockMenuSpec =>
+    withIcons(
+      () => ({
+        id: RECENT_MENU,
+        title: t("widgets.launcher.recent.recentlyOpened"),
+        subtitle: recent.length ? t("widgets.launcher.recent.clickToOpenRight") : t("widgets.launcher.recent.nothingOpenedRecently"),
+        sections: [items(recent), [{ label: t("widgets.launcher.recent.openRecentFolder"), icon: { fluent: fluentGlyph.openFolder }, onSelect: () => launch("shell:recent") }]],
+      }),
+      () => updateDockMenu(RECENT_MENU, spec),
+    );
+  showDockMenu(spec());
 }
 
 export default defineWidget({
@@ -42,7 +51,7 @@ export default defineWidget({
     return {};
   },
   menu() {
-    return [items().slice(0, 6), [{ label: t("widgets.launcher.recent.openRecentFolder"), icon: { fluent: fluentGlyph.openFolder }, onSelect: () => launch("shell:recent") }]];
+    return [items(recentItems(LIMIT).slice(0, 6)), [{ label: t("widgets.launcher.recent.openRecentFolder"), icon: { fluent: fluentGlyph.openFolder }, onSelect: () => launch("shell:recent") }]];
   },
   View({ ctx, preview }) {
     const lines = ui.tile.lines;

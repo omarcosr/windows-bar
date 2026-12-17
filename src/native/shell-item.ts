@@ -1,4 +1,5 @@
 import { CFunction, dlopen, ptr as ptrOf, read, toArrayBuffer, type Pointer } from "./ffi";
+import { identityHere } from "./shell-here";
 import { decodeWide, encodeWide } from "./wide";
 
 /**
@@ -8,13 +9,10 @@ import { decodeWide, encodeWide } from "./wide";
  */
 
 const shell32 = dlopen("shell32.dll", {
-  SHGetKnownFolderPath: { args: ["ptr", "u32", "ptr", "ptr"], returns: "i32" },
-  SHGetPropertyStoreFromParsingName: { args: ["ptr", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
   SHCreateItemFromParsingName: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "i32" },
 });
 const ole32 = dlopen("ole32.dll", {
   CoInitializeEx: { args: ["ptr", "u32"], returns: "i32" },
-  PropVariantClear: { args: ["ptr"], returns: "i32" },
   CoTaskMemFree: { args: ["ptr"], returns: "void" },
 });
 const user32 = dlopen("user32.dll", {
@@ -50,7 +48,6 @@ export const PKEY = {
   winxHash: pkey("FB8D2D7B-90D1-4E34-BF60-6EAC09922BBF", 2),
 };
 
-const IID_IPropertyStore = guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
 const IID_IShellItem = guid("43826D1E-E718-42EE-BC55-A1E261C37BFE");
 const IID_IContextMenu = guid("000214E4-0000-0000-C000-000000000046");
 const BHID_SFUIObject = guid("3981E225-F559-11D3-8E3A-00C04F6837D5");
@@ -82,39 +79,16 @@ function wideAt(address: number): string {
 
 /** The path of a known folder ("{6D809377-…}" is Program Files), or "" when Windows has none. */
 export function knownFolderPath(id: string): string {
-  const out = new BigUint64Array(1);
-  if (shell32.symbols.SHGetKnownFolderPath(guid(id), 0, null, new Uint8Array(out.buffer)) !== 0 || !out[0]) return "";
-  try {
-    return wideAt(Number(out[0]));
-  } finally {
-    ole32.symbols.CoTaskMemFree(Number(out[0]));
-  }
+  return identityHere().knownFolderPath(id);
 }
 
 /**
- * The program behind an AppUserModelID as the shell resolves it: the default ID of an unnamed app
- * is its path with a known-folder prefix ("{6D809377-…}\\Google\\Chrome\\…\\chrome.exe"); a named
- * ID ("Chrome", "Microsoft.VisualStudioCode") resolves through its Start entry's link target.
- * Lower-cased; "" when the shell knows no program for it.
+ * The program behind an AppUserModelID as the shell resolves it (shell-core.ts), read on the
+ * calling thread; lower-cased, "" when the shell knows no program for it. The dock's grouping and
+ * badges read it off the dock's thread (services/shell-worker.ts `programs`).
  */
-const programCache = new Map<string, string>();
 export function programOfAppId(id: string): string {
-  const cached = programCache.get(id);
-  if (cached !== undefined) return cached;
-  let program = "";
-  const folder = /^(\{[0-9a-f-]{36}\})\\(.+)$/i.exec(id);
-  if (folder) {
-    const base = knownFolderPath(folder[1]!);
-    if (base) program = `${base}\\${folder[2]}`;
-  } else if (/^[a-z]:\\/i.test(id)) {
-    program = id;
-  } else {
-    program = itemStrings(`shell:AppsFolder\\${id}`, [PKEY.linkTarget])[0] ?? "";
-  }
-  program = (program ?? "").toLowerCase();
-  if (programCache.size > 256) programCache.clear();
-  programCache.set(id, program);
-  return program;
+  return identityHere().programOfAppId(id);
 }
 
 /** String properties of a shell item (a path or a shell: name), "" for the ones it lacks. */
@@ -124,31 +98,7 @@ export function itemStrings(path: string, keys: Uint8Array[]): string[] {
 
 /** String (VT_LPWSTR) and unsigned (VT_UI4) properties of a shell item, null for the ones it lacks. */
 export function itemValues(path: string, keys: Uint8Array[]): (string | number | null)[] {
-  ensureCom();
-  const out = new BigUint64Array(1);
-  if (shell32.symbols.SHGetPropertyStoreFromParsingName(encodeWide(path), null, 0 /* GPS_DEFAULT */, IID_IPropertyStore, new Uint8Array(out.buffer)) !== 0 || !out[0]) {
-    return keys.map(() => null);
-  }
-  const store = Number(out[0]);
-  try {
-    return keys.map((key) => {
-      const value = new Uint8Array(24);
-      // IPropertyStore::GetValue: slot 5.
-      if (vcall(store, 5, ["ptr", "ptr"], key, value) !== 0) return null;
-      try {
-        const view = new DataView(value.buffer);
-        const type = view.getUint16(0, true);
-        if (type === 19 /* VT_UI4 */) return view.getUint32(8, true);
-        if (type !== 31 /* VT_LPWSTR */) return null;
-        const text = Number(view.getBigUint64(8, true));
-        return text ? wideAt(text) : "";
-      } finally {
-        ole32.symbols.PropVariantClear(value);
-      }
-    });
-  } finally {
-    vcall(store, 2, []);
-  }
+  return identityHere().itemValues(path, keys);
 }
 
 /** The name Explorer shows for a shell item (IShellItem::GetDisplayName, SIGDN_NORMALDISPLAY), "" when it has none. */

@@ -1,6 +1,6 @@
 import { Image, Pressable, Row, Text, View, store } from "@tarve/core";
 import { acquireBadges, badgeFor } from "../../services/badges";
-import { iconFor } from "../../services/icons";
+import { iconFor, withIcons } from "../../services/icons";
 import { glyph, showDockMenu, type DockMenuItem, updateDockMenu, type DockMenuSpec } from "../../menu/dock-menu";
 import { clickApp, hidePreview, hoverApp, dragOverApp } from "../../menu/window-preview";
 import { activateApp, closeApp, desktop, endTask, focusWindow, launch, openFileLocation, prettyName, windowsPoller, cycleApp, launchAsAdmin, minimizeApp, restoreApp, showWindowSystemMenu, activateWindowButton, type AppWindow, type RunningApp } from "../../services/windows";
@@ -10,7 +10,8 @@ import { dockVertical, taskbarPrefs } from "../../services/taskbar-prefs";
 import { taskbarPins, unpinFromTaskbar, watchTaskbarPins, type TaskbarPin } from "../../services/taskbar-pins";
 import { progress, type ButtonProgress } from "../../services/taskbar-host";
 import { explorerStateFor } from "../../services/explorer-buttons";
-import { HitReach, axisBox, iconHover, windowsHighlight, windowsHoverPlate } from "../ui";
+import { widgetDragProps } from "../../dock/state";
+import { HitReach, axisBox, endPress, iconLook, pressLook, trackPresses, windowsHighlight, windowsHoverPlate } from "../ui";
 import { appRoom, dockIndex, dockMetrics, magnifyBitmap, magnifying, magnifyStyles, setAppCount } from "../magnify";
 import { defineWidget } from "../types";
 import { dropFilesOn } from "../../native/drop-target";
@@ -33,37 +34,6 @@ let stopPresses: (() => void) | null = null;
 function pressWith(button: number) {
   const p = lastPress;
   return p && p.button === button && Date.now() - p.at < 5000 ? p : null;
-}
-
-/**
- * The button ("app:<key>", "win:<hwnd>", "overflow:<instance>") the left mouse button is held down
- * on, by key, so only that button renders again. Tarve's `active` would scale the pressed node (the
- * HitReach), and it drops a release outside that node as drawn.
- */
-const pressed = store({} as Record<string, true>);
-let pressedId = "";
-
-function setPressed(id: string) {
-  if (id === pressedId) return;
-  if (pressedId) delete pressed[pressedId];
-  pressedId = id;
-  if (id) pressed[id] = true;
-}
-
-/** The button a pointer event's node is in: that node or one of its descendants, whose ids extend the button's with generated segments. */
-function buttonOf(node: string | null): string {
-  return (node && /^((?:app|win|overflow):.+?)(?:\/(?:\d+|c|k:[^/]*))*$/.exec(node)?.[1]) || "";
-}
-
-/** On the icon of button `id`: shrunk while it is pressed, as on the taskbar, where the icon shrinks and the button keeps its size. */
-function pressLook(id: string): Style {
-  return pressed[id] && config.pressEffect !== false ? { transform: "scale(0.9)" } : {};
-}
-
-/** The buttons' hover effect without its `active`: the press shrinks the icon (pressLook), never the button holding the HitReach. */
-function buttonHover(options: Parameters<typeof iconHover>[0]): Style {
-  const { active: _press, ...hover } = iconHover(options);
-  return hover;
 }
 
 /**
@@ -92,10 +62,8 @@ function watchPresses(app: AppHandle): () => void {
       if (event.type !== "pointer" || event.phase === "wheel") return;
       if (event.phase === "down") {
         lastPress = { button: event.button ?? 0, shift: event.shiftKey, ctrl: event.ctrlKey, at: Date.now() };
-        if ((event.button ?? 0) === 0) setPressed(buttonOf(event.id));
         return;
       }
-      if ((event.button ?? 0) === 0) setPressed("");
       // Middle button released over an app's button: a new instance, as on the taskbar.
       if (event.button !== 1 || !pressWith(1)) return;
       for (const items of middleTargets.values()) {
@@ -336,16 +304,17 @@ function AppIcon(props: {
         align: "center",
         justify: "center",
         cursor: "pointer",
-        radius: 10,
+        // Square: a Pressable's radius also rounds the area it takes the pointer in.
+        radius: 0,
         group: true,
-        ...buttonHover({ magnified: true, plate: true }),
         ...magnify.slot,
         opacity: appDrag.source === item.orderKey ? 0.4 : 1,
       }}
     >
       <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={onContextMenu} drag={props.drag} />
-      {/* The look slides while a button is dragged; the slot (and its hit area) stays put. */}
+      {/* The look slides while a button is dragged and takes the hover effect; the slot (and its hit area) stays put. */}
       <View style={shiftStyle(props.shift)}>
+      <View style={lookBox(iconLook({ magnified: true, plate: true }))}>
       {/* The app in front sits on a plate tinted with the Windows accent colour, as on the taskbar;
           an app asking for attention gets an orange plate until its window is activated. */}
       {/* The macOS effect draws no plate, as on the Dock: the grown icon would spill over it. The
@@ -424,6 +393,7 @@ function AppIcon(props: {
         />
         </View>
       </View>
+      </View>
       </Pressable>
   );
 }
@@ -447,21 +417,28 @@ function OverflowButton(props: { instanceId: string; items: Item[]; dockIndex: n
   const magnify = magnifyStyles("dock", props.dockIndex, dockMetrics());
   const open = () => {
     hidePreview(true);
-    showDockMenu({
-      title: tr("widgets.apps.moreApps"),
-      grid: true,
-      sections: [
-        props.items.map((item): DockMenuItem => {
-          const icon = iconFor(item.pin?.path ?? item.exe, 32);
-          return {
-            label: item.name,
-            icon: icon ? { image: icon } : glyph.window,
-            onSelect: () => activateApp(item.key, item.launch),
-            onContextMenu: () => props.onContextMenu(item),
-          };
+    const menuId = `apps-overflow:${props.instanceId}`;
+    const spec = (): DockMenuSpec =>
+      withIcons(
+        () => ({
+          id: menuId,
+          title: tr("widgets.apps.moreApps"),
+          grid: true,
+          sections: [
+            props.items.map((item): DockMenuItem => {
+              const icon = iconFor(item.pin?.path ?? item.exe, 32);
+              return {
+                label: item.name,
+                icon: icon ? { image: icon } : glyph.window,
+                onSelect: () => activateApp(item.key, item.launch),
+                onContextMenu: () => props.onContextMenu(item),
+              };
+            }),
+          ],
         }),
-      ],
-    });
+        () => updateDockMenu(menuId, spec),
+      );
+    showDockMenu(spec());
   };
   const attention = props.items.some((i) => i.attention);
   const id = "overflow:" + props.instanceId;
@@ -473,19 +450,19 @@ function OverflowButton(props: { instanceId: string; items: Item[]; dockIndex: n
       style={{
         position: "relative",
         ...axisBox(ui.app.slot, ui.tile.height),
-        align: "center",
-        justify: "center",
         cursor: "pointer",
-        radius: 10,
-        ...buttonHover({ magnified: true }),
+        radius: 0,
+        group: true,
         ...magnify.slot,
       }}
     >
       <HitReach height={ui.tile.height} onClick={open} />
-      <View style={pressLook(id)}>
-        <Text size={16} color={attention ? "#ff9f0a" : ui.text} style={{ fontFamily: "Segoe Fluent Icons, Segoe MDL2 Assets", lineHeight: 1 }}>
-          {String.fromCharCode(0xe712)}
-        </Text>
+      <View style={{ ...lookBox(iconLook({ magnified: true })), align: "center", justify: "center" }}>
+        <View style={pressLook(id)}>
+          <Text size={16} color={attention ? "#ff9f0a" : ui.text} style={{ fontFamily: "Segoe Fluent Icons, Segoe MDL2 Assets", lineHeight: 1 }}>
+            {String.fromCharCode(0xe712)}
+          </Text>
+        </View>
       </View>
     </Pressable>
   );
@@ -585,10 +562,11 @@ function WindowButton(props: {
       onClick={onClick}
       onContextMenu={onContextMenu}
       {...props.drag}
-        style={{ position: "relative", width, height: ui.tile.height, cursor: "pointer", radius: 10, ...buttonHover({ magnified: true }), opacity: appDrag.source === item.orderKey ? 0.4 : 1 }}
+        style={{ position: "relative", width, height: ui.tile.height, cursor: "pointer", radius: 0, group: true, opacity: appDrag.source === item.orderKey ? 0.4 : 1 }}
       >
       <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={onContextMenu} drag={props.drag} />
       <View style={shiftStyle(props.shift)}>
+      <View style={lookBox(iconLook({ magnified: true }))}>
       {attention || active ? (
         <View
           style={{
@@ -627,6 +605,7 @@ function WindowButton(props: {
         />
         </View>
       </View>
+      </View>
       </Pressable>
   );
 }
@@ -645,8 +624,7 @@ function jumpAppId(item: Item, windows: readonly AppWindow[]): string {
 const JUMP_TITLES: Record<JumpCategory["kind"], string> = { pinned: tr("widgets.apps.pinned"), recent: tr("widgets.apps.recent"), frequent: tr("widgets.apps.frequent"), tasks: tr("widgets.apps.tasks"), custom: "" };
 
 /** The app's jump list as menu sections, each under the heading the taskbar gives it. */
-function jumpSections(appId: string, refresh: () => void): { sections: DockMenuItem[][]; titles: string[] } {
-  const categories = readJumpList(appId);
+function jumpSections(categories: JumpCategory[], refresh: () => void): { sections: DockMenuItem[][]; titles: string[] } {
   return {
     sections: categories.map((category) =>
       category.items.map((entry): DockMenuItem => {
@@ -698,28 +676,35 @@ const appDrag = store({ instance: "", source: "", over: "" });
 
 function appDragProps(instance: string, item: Item, onMove: (source: string, target: string) => void) {
   const key = item.orderKey;
+  // The buttons cover this widget's slot and the innermost drop target takes a drop, so a widget
+  // dragged along the dock lands here as on the slot (dock/state.ts).
+  const widget = widgetDragProps(instance);
   return {
     draggable: true,
     dropTarget: true,
     onDragStart: () => {
       hidePreview(true);
       clearTimeout(dragTimer);
-      setPressed("");
+      endPress();
       appDrag.instance = instance;
       appDrag.source = key;
     },
-    onDragEnter: () => {
+    onDragEnter: (source: string) => {
       if (appDrag.source && appDrag.instance === instance) appDrag.over = key;
+      else widget.onDragEnter(source);
     },
     // Leaving a button keeps it as the target: past the last (or first) one the dragged button
-    // stays at that end, as on the taskbar; entering another button retargets it.
-    onDrop: () => {
+    // stays at that end, as on the taskbar; entering another button retargets it. A dragged
+    // widget is let go, and the button entered next (Tarve sends the leave first) takes it again.
+    onDragLeave: widget.onDragLeave,
+    onDrop: (event: { source: string }) => {
       const source = appDrag.instance === instance ? appDrag.source : "";
       // Cleared first: the new order renders with no slide left to ease back.
       appDrag.instance = "";
       appDrag.source = "";
       appDrag.over = "";
       if (source) onMove(source, key);
+      else widget.onDrop(event);
     },
     onDragEnd: () => {
       // Not dropped on a button (released past the end of the group): it lands where it was
@@ -765,7 +750,10 @@ function appShifts(instance: string, keys: readonly string[], slots: readonly nu
   return shifts;
 }
 
-/** A button's look, slid by `shift` px along the bar; it eases only while a drag is going on, so the drop lands without a jump. */
+/**
+ * A button's look, slid by `shift` px along the bar; it eases only while a drag is going on, so the
+ * drop lands without a jump. The pointer passes through it to the button's HitReach.
+ */
 function shiftStyle(shift: number) {
   return {
     position: "absolute" as const,
@@ -773,9 +761,15 @@ function shiftStyle(shift: number) {
     top: 0,
     right: 0,
     bottom: 0,
+    pointerEvents: "none" as const,
     transform: dockVertical() ? `translateY(${shift}px)` : `translateX(${shift}px)`,
     ...(appDrag.source ? { transition: { transform: { duration: 200, easing: "easeOut" as const } } } : {}),
   };
+}
+
+/** The box over a button's whole slot that draws its hover effect (`look`, from iconLook). */
+function lookBox(look: Style): Style {
+  return { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, radius: 10, ...look };
 }
 
 /** `items` in the saved order: known buttons take the saved sequence, unknown ones keep their place. */
@@ -802,6 +796,7 @@ export default defineWidget({
     watchTaskbarPins();
     ctx.onDispose(windowsPoller.acquire());
     ctx.onDispose(acquireBadges());
+    trackPresses(ctx);
     // The app handle is set right after the first render; until then the presses are not needed.
     let unwatch: (() => void) | null = null;
     let disposed = false;
@@ -931,25 +926,31 @@ export default defineWidget({
     // The entries the Windows taskbar offers, in the dock's own menu above the icon.
     const showMenu = (item: Item) => {
       const windows = desktop.apps.find((a) => a.key === item.key)?.windows ?? [];
-      const icon = iconFor(item.exe, 28);
       // Shift+right-click, as on the taskbar: one window shows its own system menu; a group gets
       // the taskbar's group menu (restore, minimize or close all its windows).
       if (pressWith(2)?.shift && windows.length) {
         const at = cursorPos();
         if (showWindowSystemMenu(item.key, at.x, at.y)) return;
         if (windows.length > 1) {
-          showDockMenu({
-            title: item.name,
-            subtitle: tr("widgets.apps.openWindows", { count: windows.length }),
-            image: icon,
-            sections: [
-              [
-                { label: tr("widgets.apps.restoreAllWindows"), icon: glyph.window, onSelect: () => restoreApp(item.key) },
-                { label: tr("widgets.apps.minimizeAllWindows"), icon: glyph.window, onSelect: () => minimizeApp(item.key) },
-              ],
-              [{ label: tr("widgets.apps.closeAllWindows"), icon: "x", danger: true, onSelect: () => closeApp(item.key) }],
-            ],
-          });
+          const groupId = `windows:${item.key}`;
+          const group = (): DockMenuSpec =>
+            withIcons(
+              () => ({
+                id: groupId,
+                title: item.name,
+                subtitle: tr("widgets.apps.openWindows", { count: windows.length }),
+                image: iconFor(item.exe, 28),
+                sections: [
+                  [
+                    { label: tr("widgets.apps.restoreAllWindows"), icon: glyph.window, onSelect: () => restoreApp(item.key) },
+                    { label: tr("widgets.apps.minimizeAllWindows"), icon: glyph.window, onSelect: () => minimizeApp(item.key) },
+                  ],
+                  [{ label: tr("widgets.apps.closeAllWindows"), icon: "x", danger: true, onSelect: () => closeApp(item.key) }],
+                ],
+              }),
+              () => updateDockMenu(groupId, group),
+            );
+          showDockMenu(group());
           return;
         }
       }
@@ -988,17 +989,22 @@ export default defineWidget({
       // entries, as on the taskbar; pinning an item redraws the open menu in place.
       const appId = jumpAppId(item, windows);
       const menuId = `jump:${item.key}`;
-      const spec = (): DockMenuSpec => {
-        const jump = jumpSections(appId, () => updateDockMenu(menuId, spec()));
-        return {
-          id: menuId,
-          title: item.name,
-          subtitle: windows.length ? tr("widgets.apps.openWindows", { count: windows.length }) : tr("widgets.apps.notOpen"),
-          image: icon,
-          sections: [...jump.sections, windowItems, actions, close],
-          sectionTitles: jump.titles,
-        };
-      };
+      let categories = readJumpList(appId);
+      const spec = (): DockMenuSpec =>
+        withIcons(() => {
+          const jump = jumpSections(categories, () => {
+            categories = readJumpList(appId);
+            updateDockMenu(menuId, spec);
+          });
+          return {
+            id: menuId,
+            title: item.name,
+            subtitle: windows.length ? tr("widgets.apps.openWindows", { count: windows.length }) : tr("widgets.apps.notOpen"),
+            image: iconFor(item.exe, 28),
+            sections: [...jump.sections, windowItems, actions, close],
+            sectionTitles: jump.titles,
+          };
+        }, () => updateDockMenu(menuId, spec));
       showDockMenu(spec());
     };
     return (

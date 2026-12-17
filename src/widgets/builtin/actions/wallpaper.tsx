@@ -1,5 +1,6 @@
 import { Image, Pressable } from "@tarve/core";
 import { showDockMenu, type DockMenuItem } from "../../../menu/dock-menu";
+import { openWidgetMenuAtPointer } from "../../../dock/widget-menu";
 import { actions, advanceWallpaper, applyWallpaper, wallpaperChoices, wallpaperPoller } from "../../../services/actions-state";
 import { launch } from "../../../services/windows";
 import { devicePx, ui } from "../../../theme";
@@ -53,6 +54,7 @@ export default defineWidget({
         <HoverTip id={`tip:${ctx.instanceId}:wallpaper`} tip={() => [t("widgets.actions.wallpaper.wallpaper"), fileName(actions.wallpaper) || t("widgets.actions.wallpaper.solidColor")]} disabled={preview}>
           <Pressable
             onClick={preview ? undefined : openGallery}
+            onContextMenu={openWidgetMenuAtPointer}
             style={{ width: w, height: h, radius: 8, overflow: "hidden", background: "#2a2a2e", cursor: preview ? "default" : "pointer" }}
           >
             {actions.wallpaper ? <Image src={actions.wallpaper} width={w} height={h} fit="cover" /> : null}

@@ -339,34 +339,72 @@ export function acquireWatch(id: WatchId): () => void {
 /** The windows watchDestroyed() follows, with the thread each belongs to. */
 const destroyWatched = new Map<number, number>();
 let destroyHook: MessageWindow | null = null;
+/** The threads destroyHook hooks, and those a pending rebuild was asked for. */
 let destroyThreads = "";
+let destroyWanted = "";
+let destroyTimer: ReturnType<typeof setTimeout> | undefined;
+/** Quiet time before the hook follows new threads: apps answering TaskbarCreated add their icons one message each. */
+const DESTROY_SETTLE = 250;
+
+const watchedThreads = () => [...new Set(destroyWatched.values())].sort((a, b) => a - b);
+
 /**
- * EVENT_OBJECT_DESTROY hooked on the threads that own the watched windows only (one hook each),
- * so only their windows' destruction wakes the JS thread.
+ * A window can die without its EVENT_OBJECT_DESTROY reaching us (its process killed, Explorer
+ * restarting, its thread not hooked yet): report the watched windows whose thread is gone, also
+ * because SetWinEventHook fails for a thread that no longer exists and one dead thread fails the
+ * whole hook.
  */
-function syncDestroyHook() {
-  if (!core) return;
-  // A window can die without its EVENT_OBJECT_DESTROY reaching us (its process killed, Explorer
-  // restarting): drop it here and report it, since SetWinEventHook fails for a thread that no
-  // longer exists, and one dead thread made the whole hook fail.
+function dropDeadWatched() {
   for (const [hwnd, thread] of [...destroyWatched]) {
     if (ownerOf(hwnd).thread === thread) continue;
     destroyWatched.delete(hwnd);
     queueMicrotask(() => emit({ type: "destroyed", hwnd }));
   }
-  const threads = [...new Set(destroyWatched.values())].sort((a, b) => a - b);
+}
+
+/**
+ * Rebuilds the hook once the watched threads stop changing: each rebuild takes a few ms, and a
+ * burst of tray messages would ask for one per message.
+ */
+function scheduleDestroyHook() {
+  const key = watchedThreads().join(",");
+  if (key === destroyWanted) return;
+  destroyWanted = key;
+  clearTimeout(destroyTimer);
+  destroyTimer = setTimeout(syncDestroyHook, DESTROY_SETTLE);
+}
+
+/**
+ * EVENT_OBJECT_DESTROY hooked on the threads that own the watched windows only (one hook each),
+ * so only their windows' destruction wakes the JS thread. The old hook reports until the new one is
+ * in place; windows that died in between, on a thread it did not hook, are found right after.
+ */
+function syncDestroyHook() {
+  clearTimeout(destroyTimer);
+  destroyTimer = undefined;
+  if (!core) return;
+  dropDeadWatched();
+  const threads = watchedThreads();
   const key = threads.join(",");
+  destroyWanted = key;
   if (key === destroyThreads) return;
-  destroyThreads = key;
-  destroyHook?.dispose();
-  destroyHook = threads.length ? hookWindow(threads.map((thread) => ({ min: 0x8001, thread })), (event) => {
+  const next = threads.length ? hookWindow(threads.map((thread) => ({ min: 0x8001, thread })), (event) => {
     const hwnd = Number(event.hwnd);
     if (event.idObject !== 0 || !destroyWatched.delete(hwnd)) return;
     emit({ type: "destroyed", hwnd });
-    queueMicrotask(syncDestroyHook);
+    scheduleDestroyHook();
   }) : null;
-  // A thread can still end between the check and the hook: try again on the next change.
-  if (!destroyHook && threads.length) destroyThreads = "";
+  // A thread can still end between the check and the hook: try again without its windows.
+  if (!next && threads.length) {
+    destroyWanted = "";
+    dropDeadWatched();
+    if (watchedThreads().join(",") !== key) scheduleDestroyHook();
+    return;
+  }
+  destroyHook?.dispose();
+  destroyHook = next;
+  destroyThreads = key;
+  dropDeadWatched();
 }
 
 /**
@@ -380,8 +418,12 @@ export function watchDestroyed(hwnds: Iterable<number>) {
     if (destroyWatched.has(h)) continue;
     const owner = ownerOf(h);
     if (owner.thread && owner.pid !== process.pid) destroyWatched.set(h, owner.thread);
+    // Gone before it was asked for (an icon added just before its window died): reported too.
+    else if (!owner.thread) queueMicrotask(() => emit({ type: "destroyed", hwnd: h }));
   }
-  syncDestroyHook();
+  if (!core) return;
+  dropDeadWatched();
+  scheduleDestroyHook();
 }
 
 /** Each owner's watches: a report ends them all, and a cancel then touches none made after it. */
@@ -828,7 +870,8 @@ function stopShellEvents() {
   }
   core = undefined;
   moveThread = explorer = 0;
-  destroyThreads = "";
+  destroyThreads = destroyWanted = "";
+  clearTimeout(destroyTimer);
   clearTimeout(scrollTimer);
   for (const timer of restTimers.values()) clearTimeout(timer);
   restTimers.clear();

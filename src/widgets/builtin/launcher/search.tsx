@@ -1,8 +1,9 @@
 import { Pressable, Text, View } from "@tarve/core";
 import { openRunDialog, openStartMenu } from "../../../native/desktop";
 import { launch } from "../../../services/windows";
+import { openWidgetMenuAtPointer } from "../../../dock/widget-menu";
 import { ui } from "../../../theme";
-import { Tile, axisBox, iconHover } from "../../ui";
+import { HitReach, Tile, axisBox, iconLook, pressLook, trackPresses } from "../../ui";
 import { defineWidget } from "../../types";
 import { SEARCH_TYPE, dockIndex, dockMetrics, inDockGroup, magnifyStyles, searchLook, searchSlots } from "../../magnify";
 import { Glyph, fluentGlyph } from "./shared";
@@ -39,7 +40,8 @@ export default defineWidget({
       ],
     },
   ],
-  setup() {
+  setup(ctx) {
+    trackPresses(ctx);
     return {};
   },
   hidden({ ctx }) {
@@ -64,24 +66,28 @@ export default defineWidget({
     if (grouped && shown === "icon") {
       // One app slot, magnified with the icons like the Start button.
       const magnify = magnifyStyles("dock", dockIndex(ctx.instanceId, 0), dockMetrics());
+      const id = `search:${ctx.instanceId}`;
       return (
         <Pressable
+          id={id}
           onClick={onClick}
           style={{
             position: "relative",
             ...axisBox(ui.app.slot, ui.tile.height),
-            radius: 10,
-            align: "center",
-            justify: "center",
+            // Square: a Pressable's radius also rounds the area it takes the pointer in.
+            radius: 0,
             cursor: "pointer",
             shrink: 0,
-            ...iconHover({ magnified: true }),
+            group: true,
             ...magnify.slot,
           }}
         >
-          <View style={magnify.box}>
-            <View style={{ align: "center", justify: "center", ...magnify.icon }}>
-              <Glyph code={fluentGlyph.search} size={Math.round((magnify.size * 18) / 32)} />
+          <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={openWidgetMenuAtPointer} />
+          <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, radius: 10, ...iconLook({ magnified: true }) }}>
+            <View style={magnify.box}>
+              <View style={{ align: "center", justify: "center", ...magnify.icon, ...pressLook(id) }}>
+                <Glyph code={fluentGlyph.search} size={Math.round((magnify.size * 18) / 32)} />
+              </View>
             </View>
           </View>
         </Pressable>

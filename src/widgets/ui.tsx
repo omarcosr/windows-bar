@@ -1,4 +1,4 @@
-import { Circle, Image, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, type Child, type DraggableProps, type DropTargetProps, type Style } from "@tarve/core";
+import { Circle, Image, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, store, type AppHandle, type Child, type DraggableProps, type DropTargetProps, type Style } from "@tarve/core";
 import { Fragment } from "@tarve/core/jsx-runtime";
 import { COMPACT_PAD, devicePx, hoverShade, numeric, ui } from "../theme";
 import { config, type GlowColor, type HoverEffect } from "../config";
@@ -8,6 +8,7 @@ import { hidePeek } from "../menu/widget-peek";
 import { fullForm } from "./form";
 import { formatDatePicture } from "../native/locale-format";
 import { tileDragProps } from "../dock/state";
+import { openWidgetMenuAtPointer } from "../dock/widget-menu";
 
 import { t } from "../i18n";
 /**
@@ -15,7 +16,7 @@ import { t } from "../i18n";
  * 10 px on both sides (8 px on the left when it starts with a round icon or ring: `lead="round"`).
  *
  * With `onClick` it answers the pointer like a Windows 11 taskbar button: a lighter fill on hover
- * (a lighter or darker shade of a tile's own colour), a small press, the hand cursor. Without one it
+ * (a lighter or darker shade of a tile's own colour), dimmed while pressed, the hand cursor. Without one it
  * draws no hover at all (no affordance where a click does nothing). `tip` shows the dock's hover tip
  * (the taskbar's info popup) after a moment: the lines that explain what the numbers are.
  */
@@ -105,30 +106,67 @@ export function Tile(props: {
       </View>
     );
   const clickable = !!props.onClick;
+  const inDock = !props.preview && !fullForm();
+  // In the dock the tile carries its widget when dragged, as the widget's slot does elsewhere.
+  const drag = inDock ? tileDragProps() : {};
+  const onClick = props.onClick
+    ? () => {
+        hideTip();
+        hidePeek();
+        props.onClick!();
+      }
+    : undefined;
+  const hover = { background: props.background ? hoverShade(props.background) : joined ? ui.tile.hoverJoined : ui.tile.hover };
+  if (clickable && inDock) {
+    // Without a menu of its own, its widget's (see openWidgetMenuAtPointer).
+    const onContextMenu = props.onContextMenu ?? openWidgetMenuAtPointer;
+    // As the taskbar's clock: the bar's whole height (HitReach) and the tile's square corners take the
+    // pointer. The rounded, clipping card is a child, so its corners and clip do not cut them away.
+    return (
+      <Pressable
+        {...tipProps}
+        {...drag}
+        focusable={false}
+        onClick={onClick}
+        onContextMenu={onContextMenu}
+        style={{
+          position: "relative",
+          shrink: 0,
+          radius: 0,
+          group: true,
+          cursor: "pointer",
+          // Not a shrink: Tarve styles `active` on the pressed node only and drops a release outside
+          // that node as drawn, so a shrunken tile would lose the clicks released on its edges.
+          active: { opacity: 0.8 },
+          transition: { opacity: { duration: 90, easing: "easeOut" } },
+        }}
+      >
+        <HitReach
+          height={compact ? compactTileWidth() : ui.tile.height}
+          onClick={onClick}
+          onContextMenu={onContextMenu}
+          onHover={tip ? (hovered) => hoverTip(tip.id, tip.lines, hovered) : undefined}
+          drag={drag}
+        />
+        <View style={{ ...style, groupHover: hover, transition: { background: { duration: 140, easing: "easeOut" } }, ...own }}>{children}</View>
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       {...tipProps}
-      // In the dock the tile carries its widget when dragged, as the widget's slot does elsewhere.
-      {...(!props.preview && !fullForm() ? tileDragProps() : {})}
+      {...drag}
       // Dock tiles never keep the keyboard, like taskbar buttons (Enter after a click must not re-press).
       focusable={false}
-      onClick={
-        props.onClick
-          ? () => {
-              hideTip();
-              hidePeek();
-              props.onClick!();
-            }
-          : undefined
-      }
+      onClick={onClick}
       onContextMenu={props.onContextMenu}
       style={{
         ...style,
         // The hand and the press feedback only where a left click does something.
         cursor: clickable ? "pointer" : "default",
-        hover: clickable ? { background: props.background ? hoverShade(props.background) : joined ? ui.tile.hoverJoined : ui.tile.hover } : undefined,
-        active: clickable ? { transform: "scale(0.97)" } : undefined,
-        transition: { background: { duration: 140, easing: "easeOut" }, transform: { duration: 90, easing: "easeOut" } },
+        hover: clickable ? hover : undefined,
+        active: clickable ? { opacity: 0.8 } : undefined,
+        transition: { background: { duration: 140, easing: "easeOut" }, opacity: { duration: 90, easing: "easeOut" } },
         // A widget's own hover/active (style) wins over the defaults above.
         ...own,
       }}
@@ -399,6 +437,8 @@ export function RoundButton(props: { size?: number; background?: string; onClick
   return (
     <Pressable
       onClick={props.onClick}
+      // A right-click on it is its widget's (see openWidgetMenuAtPointer).
+      onContextMenu={openWidgetMenuAtPointer}
       style={{
         width: size,
         height: size,
@@ -409,7 +449,8 @@ export function RoundButton(props: { size?: number; background?: string; onClick
         cursor: "pointer",
         shrink: 0,
         hover: { transform: "scale(1.06)" },
-        active: { transform: "scale(0.92)" },
+        // Not a shrink: the release is taken inside the pressed node as drawn (see Tile).
+        active: { opacity: 0.8 },
       }}
     >
       {props.children}
@@ -533,9 +574,9 @@ const alpha = (a: number) =>
  * the same press, right-click and hover. Place it as the button's first child (`position:
  * "relative"` button); `height` is the button's own height.
  *
- * Never shrink it, nor the button around it: Tarve hit-tests a release against the pressed node as
- * it is drawn, so a shrunken HitReach drops the clicks released on the screen's last pixel row and
- * at the slot's edges. A press effect shrinks the icon drawn over it instead (apps.tsx pressLook).
+ * Never move or shrink it, nor the button around it: Tarve hit-tests against a node as it is drawn,
+ * so a lifted or shrunken HitReach loses the hover and the clicks on the screen's last pixel rows
+ * and at the slot's edges. The effects go on the button's look instead (iconLook, pressLook).
  */
 export function HitReach(props: {
   height: number;
@@ -637,4 +678,69 @@ export function iconHover(options?: { magnified?: boolean; plate?: boolean }): S
     default:
       return { active };
   }
+}
+
+/**
+ * iconHover for a dock button's look: a box over the button's content that the pointer passes
+ * through, showing the effect while the button (`group: true`) is hovered. Tarve hit-tests a node
+ * as drawn, so on the button itself a lift would move its hit area off the screen's last rows and
+ * a zoom over its neighbours' edges. The press is pressLook's.
+ */
+export function iconLook(options?: { magnified?: boolean; plate?: boolean }): Style {
+  const { hover, active: _press, ...look } = iconHover(options);
+  return { ...look, pointerEvents: "none", ...(hover ? { groupHover: hover } : {}) };
+}
+
+/**
+ * The dock button the left mouse button is held down on, by id: Tarve's `active` styles only the
+ * pressed node, and a release outside that node as drawn is dropped, so the press is drawn on a
+ * part inside the button (pressLook) from the dock's pointer events.
+ */
+const pressed = store({} as Record<string, true>);
+let pressedId = "";
+let pressWatchers = 0;
+let stopPresses: (() => void) | null = null;
+
+function setPressed(id: string) {
+  if (id === pressedId) return;
+  if (pressedId) delete pressed[pressedId];
+  pressedId = id;
+  if (id) pressed[id] = true;
+}
+
+/** The button a pointer event's node is in: that node or a descendant, whose id extends the button's with generated segments. */
+const buttonOf = (node: string | null) => node?.replace(/(?:\/(?:\d+|c|k:[^/]*))+$/, "") ?? "";
+
+/** Follows the dock's presses while the widget is shown, for pressedOn and pressLook (one listener for all). */
+export function trackPresses(ctx: { readonly app: AppHandle; onDispose(fn: () => void): void }) {
+  let watching = false;
+  let disposed = false;
+  // The app handle is set right after the first render; there is no press before it.
+  queueMicrotask(() => {
+    if (disposed) return;
+    watching = true;
+    if (pressWatchers++ > 0) return;
+    stopPresses = ctx.app.onEvent((event) => {
+      if (event.type !== "pointer" || event.phase === "wheel" || (event.button ?? 0) !== 0) return;
+      setPressed(event.phase === "down" ? buttonOf(event.id) : "");
+    });
+  });
+  ctx.onDispose(() => {
+    disposed = true;
+    if (!watching || --pressWatchers > 0) return;
+    stopPresses?.();
+    stopPresses = null;
+    setPressed("");
+  });
+}
+
+/** Ends the press drawn on a button that started a drag. */
+export const endPress = () => setPressed("");
+
+/** Whether the left button is held down on the dock button with this id (needs trackPresses). */
+export const pressedOn = (id: string) => !!pressed[id];
+
+/** iconHover's press, for the icon inside button `id`: it shrinks, as on the taskbar, while the button keeps its size. */
+export function pressLook(id: string): Style {
+  return (pressedOn(id) && iconHover().active) || {};
 }

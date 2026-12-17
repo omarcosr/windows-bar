@@ -584,11 +584,13 @@ export function showDockMenu(spec: DockMenuSpec, options: { activate?: boolean }
 /**
  * Replaces the open menu's content when it is still menu `id` (its items changed while open, e.g.
  * a tray icon whose app quit); null closes it. Does nothing when another menu, or none, is open.
+ * A function is only built when menu `id` is still open.
  */
-export function updateDockMenu(id: string, spec: DockMenuSpec | null) {
+export function updateDockMenu(id: string, spec: DockMenuSpec | null | (() => DockMenuSpec | null)) {
   if (!menu.spec || menu.spec.id !== id) return;
-  if (!spec) closeDockMenu();
-  else menu.spec = { ...spec, id };
+  const next = typeof spec === "function" ? spec() : spec;
+  if (!next) closeDockMenu();
+  else menu.spec = { ...next, id };
 }
 
 /** Gives an open menu the focus it did not take when opened under a drag, for its light dismiss. */

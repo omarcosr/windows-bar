@@ -75,6 +75,20 @@ export function Setting(props: { label: string; description?: string; when?: boo
   );
 }
 
+/** The preview delays offered, in ms; 400 is the Windows taskbar's own hover time. */
+const PREVIEW_DELAYS = [
+  [0, "settings.previewInstant"],
+  [200, "settings.previewFast"],
+  [400, "settings.previewNormal"],
+  [800, "settings.previewSlow"],
+] as const;
+
+/** The offered delay closest to `ms`, so a value saved by the old slider still selects one. */
+function nearestPreviewDelay(ms: number): string {
+  const value = Number(ms) || 0;
+  return String(PREVIEW_DELAYS.reduce((best, [d]) => (Math.abs(d - value) < Math.abs(best - value) ? d : best), PREVIEW_DELAYS[0][0] as number));
+}
+
 export function Choice<T extends string>(props: { value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void }) {
   return (
     <Row style={{ gap: 3, padding: 3, radius: 9, background: "rgba(255,255,255,0.06)" }}>
@@ -547,14 +561,10 @@ export function SettingsPage() {
           <Toggle label={t("settings.preview")} checked={config.hoverPreview} onChange={(v) => set("hoverPreview", v)} />
         </Setting>
         <Setting label={t("settings.delayBeforePreviewOpens")} when={config.hoverPreview}>
-          <Range
-            label={t("settings.delay")}
-            value={config.previewDelay}
-            min={0}
-            max={1500}
-            step={50}
-            unit=" ms"
-            onChange={(v) => config.hoverPreview && set("previewDelay", Math.round(v))}
+          <Choice
+            value={nearestPreviewDelay(config.previewDelay)}
+            options={PREVIEW_DELAYS.map(([ms, key]) => ({ value: String(ms), label: t(key) }))}
+            onChange={(v) => config.hoverPreview && set("previewDelay", Number(v))}
           />
         </Setting>
       </Section>

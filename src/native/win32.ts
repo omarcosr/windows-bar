@@ -1,7 +1,11 @@
+import { openPluginLibrary } from "@tarve/core";
 import { dlopen, JSCallback, type Pointer, CFunction, read } from "./ffi";
 import { encodeWide, decodeWide } from "./wide";
 
-/** Win32 bindings used by the dock. Everything here is synchronous and cheap enough to poll. */
+/**
+ * Win32 bindings used by the dock. The synchronous ones are cheap enough to poll; calls that wait
+ * on another thread (Explorer's, DWM's screen copy) run on Tarve's async FFI workers instead.
+ */
 
 const user32 = dlopen("user32.dll", {
   FindWindowExW: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "ptr" },
@@ -68,6 +72,37 @@ const gdi32 = dlopen("gdi32.dll", {
 const shell32 = dlopen("shell32.dll", {
   SHAppBarMessage: { args: ["u32", "ptr"], returns: "u64" },
 });
+
+/**
+ * Tarve's async FFI: each library gets a native worker that runs its calls one at a time, in
+ * order, while the JS thread goes on. Opened on first use.
+ */
+function worker<T>(open: () => T): () => T {
+  let symbols: T | undefined;
+  return () => (symbols ??= open());
+}
+const shellWorker = worker(
+  () => openPluginLibrary("shell32.dll", { SHAppBarMessage: { args: ["u32", "buffer"], returns: "u64", async: true } }, "windows-bar").symbols,
+);
+const userWorker = worker(
+  () =>
+    openPluginLibrary(
+      "user32.dll",
+      {
+        ShowWindow: { args: ["ptr", "i32"], returns: "i32", async: true },
+        SetWindowPos: { args: ["ptr", "i64", "i32", "i32", "i32", "i32", "u32"], returns: "i32", async: true },
+      },
+      "windows-bar",
+    ).symbols,
+);
+const gdiWorker = worker(
+  () =>
+    openPluginLibrary(
+      "gdi32.dll",
+      { BitBlt: { args: ["ptr", "i32", "i32", "i32", "i32", "ptr", "i32", "i32", "u32"], returns: "i32", async: true } },
+      "windows-bar",
+    ).symbols,
+);
 
 const U = user32.symbols;
 const K = kernel32.symbols;
@@ -159,8 +194,9 @@ const pixelInfo = new Uint8Array(40);
  * Colours on screen at the given physical points, as [r, g, b]; null where unreadable (off every
  * monitor). GetPixel on the screen asks DWM for one pixel per call (~4 ms each, measured: 16 points
  * 66.7 ms); each row of points is copied once instead (BitBlt + GetDIBits, 16 points ~4 ms), same colours.
+ * The copy from the screen waits for DWM (2-11 ms a row): it runs on the gdi32 worker.
  */
-export function screenPixels(points: { x: number; y: number }[]): ([number, number, number] | null)[] {
+export async function screenPixels(points: { x: number; y: number }[]): Promise<([number, number, number] | null)[]> {
   const out: ([number, number, number] | null)[] = points.map(() => null);
   // The virtual screen (every monitor): GetPixel answered CLR_INVALID outside it.
   const vx = U.GetSystemMetrics(76 /* SM_XVIRTUALSCREEN */);
@@ -190,7 +226,7 @@ export function screenPixels(points: { x: number; y: number }[]): ([number, numb
       if (!bitmap) continue;
       const previous = G.SelectObject(mem, bitmap);
       try {
-        if (!G.BitBlt(mem, 0, 0, width, 1, screen, left, y, 0x00cc0020 /* SRCCOPY */)) continue;
+        if (!(await gdiWorker().BitBlt(mem, 0, 0, width, 1, screen, left, y, 0x00cc0020 /* SRCCOPY */))) continue;
         G.SelectObject(mem, previous);
         new DataView(pixelInfo.buffer).setInt32(4, width, true);
         const bgra = new Uint8Array(width * 4);
@@ -220,17 +256,29 @@ export function isWindowVisible(hwnd: HWND) {
 /**
  * Who SHAppBarMessage reaches: it finds the tray with FindWindow("Shell_TrayWnd"), which is the
  * dock's own tray host while that runs (tray-host.ts). The host installs a route that hands the
- * call to Explorer directly.
+ * call to Explorer directly: around a call on this thread (`run`), or one on the shell32 worker
+ * (`runAsync`).
  */
-let appBarRoute: (<T>(call: () => T) => T) | null = null;
+export interface AppBarRoute {
+  run<T>(call: () => T): T;
+  runAsync<T>(call: () => Promise<T>): Promise<T>;
+}
 
-export function setAppBarRoute(route: (<T>(call: () => T) => T) | null) {
+let appBarRoute: AppBarRoute | null = null;
+
+export function setAppBarRoute(route: AppBarRoute | null) {
   appBarRoute = route;
 }
 
 function appBarMessage(message: number, data: Uint8Array) {
   const call = () => shell32.symbols.SHAppBarMessage(message, data);
-  return appBarRoute ? appBarRoute(call) : call();
+  return appBarRoute ? appBarRoute.run(call) : call();
+}
+
+/** SHAppBarMessage waits for Explorer's thread (90-500 ms while it is busy): this one runs on the shell32 worker. */
+function appBarMessageAsync(message: number, data: Uint8Array): Promise<bigint> {
+  const call = () => shellWorker().SHAppBarMessage(message, data);
+  return appBarRoute ? appBarRoute.runAsync(call) : call();
 }
 
 const ABM_GETSTATE = 4;
@@ -253,6 +301,14 @@ export function taskbarState(): number {
 
 export function setTaskbarState(state: number) {
   appBarMessage(ABM_SETSTATE, appBarData(state));
+}
+
+export async function taskbarStateAsync(): Promise<number> {
+  return Number(await appBarMessageAsync(ABM_GETSTATE, appBarData()));
+}
+
+export async function setTaskbarStateAsync(state: number) {
+  await appBarMessageAsync(ABM_SETSTATE, appBarData(state));
 }
 
 const frameBuf = new Int32Array(4);
@@ -306,6 +362,16 @@ export function raiseTopmost(hwnd: HWND) {
 /** ShowWindow for another process's window without waiting for its thread (it may be busy). */
 export function showWindowAsync(hwnd: HWND, cmd: number) {
   U.ShowWindowAsync(hwnd, cmd);
+}
+
+/** ShowWindow on the user32 worker: it still waits for the window's thread, without holding this one. */
+export async function showWindowOffThread(hwnd: HWND, cmd: number) {
+  await userWorker().ShowWindow(hwnd, cmd);
+}
+
+/** SetWindowPos on the user32 worker: for another thread's window it waits for that thread. */
+export function setWindowPosOffThread(hwnd: HWND, after: number, x: number, y: number, cx: number, cy: number, flags: number): Promise<number> {
+  return userWorker().SetWindowPos(hwnd, after, x, y, cx, cy, flags);
 }
 
 // ---------- Top-level windows ----------

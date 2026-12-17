@@ -1,3 +1,4 @@
+import { identityHere } from "./shell-here";
 import { readUserValue } from "./shell-item";
 import { iconPixels } from "./tray-host";
 import { decodeWide, encodeWide } from "./wide";
@@ -22,9 +23,6 @@ const ole32 = dlopen("ole32.dll", {
   CoTaskMemFree: { args: ["ptr"], returns: "void" },
   PropVariantClear: { args: ["ptr"], returns: "i32" },
 });
-const shell32 = dlopen("shell32.dll", {
-  SHCreateItemFromParsingName: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "i32" },
-});
 const shlwapi = dlopen("shlwapi.dll", {
   SHLoadIndirectString: { args: ["ptr", "ptr", "u32", "ptr"], returns: "i32" },
 });
@@ -48,8 +46,6 @@ function guid(s: string) {
 }
 const pkey = (fmtid: string, pid: number) => new Uint8Array([...guid(fmtid), pid & 0xff, (pid >> 8) & 0xff, 0, 0]);
 
-const CLSID_ApplicationResolver = guid("660B90C8-73A9-4B58-8CAE-355B7F55341B");
-const IID_IApplicationResolver8 = guid("DE25675A-72DE-44B4-9373-05170450C140");
 const CLSID_AutomaticDestinationList = guid("F0AE1542-F497-484B-A175-A20DB09144BA");
 const IID_IAutomaticDestinationList = guid("E9C5EF8D-FD41-4F72-BA87-EB03BAD5817C");
 const CLSID_DestinationList = guid("77F10CF0-3DB5-4966-B520-B7C54FD35ED6");
@@ -115,40 +111,14 @@ function query(obj: number, iid: Uint8Array): number {
   const out = new BigUint64Array(1);
   return vcall(obj, 0, ["ptr", "ptr"], iid, new Uint8Array(out.buffer)) === 0 ? Number(out[0]) : 0;
 }
-function shellItem(path: string): number {
-  ensureCom();
-  const out = new BigUint64Array(1);
-  return shell32.symbols.SHCreateItemFromParsingName(encodeWide(path), null, IID_IShellItem, new Uint8Array(out.buffer)) === 0 ? Number(out[0]) : 0;
-}
-
-let resolver = 0;
-function appResolver(): number {
-  return (resolver ||= create(CLSID_ApplicationResolver, IID_IApplicationResolver8));
-}
-
-/** The AppUserModelID Explorer files a window's jump list under (explicit or the default one). */
+/** The AppUserModelID Explorer files a window's jump list under (explicit or the default one), through IApplicationResolver (shell-core.ts). */
 export function appIdForWindow(hwnd: number): string {
-  const r = appResolver();
-  if (!r) return "";
-  const out = new BigUint64Array(1);
-  const flags = new Int32Array(3);
-  // IApplicationResolver::GetAppIDForWindow: slot 5.
-  const hr = vcall(r, 5, ["ptr", "ptr", "ptr", "ptr", "ptr"], hwnd, new Uint8Array(out.buffer), new Uint8Array(flags.buffer, 0, 4), new Uint8Array(flags.buffer, 4, 4), new Uint8Array(flags.buffer, 8, 4));
-  return hr === 0 && out[0] ? takeWide(Number(out[0])) : "";
+  return identityHere().appIdForWindow(hwnd);
 }
 
 /** The AppUserModelID of a shortcut (a pinned .lnk), as the taskbar resolves it. */
 export function appIdForShortcut(path: string): string {
-  const r = appResolver();
-  const item = r ? shellItem(path) : 0;
-  if (!item) return "";
-  try {
-    const out = new BigUint64Array(1);
-    // IApplicationResolver::GetAppIDForShortcut: slot 3.
-    return vcall(r, 3, ["ptr", "ptr"], item, new Uint8Array(out.buffer)) === 0 && out[0] ? takeWide(Number(out[0])) : "";
-  } finally {
-    release(item);
-  }
+  return identityHere().appIdForShortcut(path);
 }
 
 /** Known folders the shell writes as their GUID at the head of a program's default AppUserModelID. */

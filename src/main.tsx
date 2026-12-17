@@ -16,7 +16,7 @@ import { initMediaFlyout, mediaFlyoutOpen } from "./menu/media-flyout";
 import { hidePeek, initWidgetPeek, peekOpen } from "./menu/widget-peek";
 import { hidePreview, initWindowPreview, previewOpen } from "./menu/window-preview";
 import { DockWindow } from "./native/dock-window";
-import { waitForProcessExit } from "./native/process-wait";
+import { holdProcessMutex, waitForProcessExit, windowProcess } from "./native/process-wait";
 import { HSHELL, onShellEvent, startShellEvents } from "./native/shell-events";
 import { setDockScale } from "./native/shell-icon";
 import { explorerTray, showOwnWindowOnTaskbar, windowExists } from "./native/win32";
@@ -55,18 +55,28 @@ const claimInstance = () =>
     console.error("[instance]", error);
     return null;
   });
+/**
+ * Held by every dock process until it ends. Tarve lets the instance go as the app closes, while the
+ * process still gives the strip, Explorer's taskbar and the tray back for a few seconds: a dock
+ * started then waits for it (two tray hosts at once forward each tray message to each other, each
+ * until its 2 s timeout, and both hang), and so does `--quit`, which installers follow with file
+ * writes.
+ */
+const DOCK_MUTEX = "Local\\WindowsBar.Dock";
+function holdDock() {
+  if (!holdProcessMutex(DOCK_MUTEX, 15_000)) console.error("[instance] the previous dock did not end in 15 s");
+}
 // Started again by a dock that was closing when this launch reached it: wait until it is gone.
 const after = argv.indexOf("--after");
 if (after >= 0) waitForProcessExit(Number(argv[after + 1]), 15_000);
+// Its process is let go a few ms after its mutex, and only then are its files free to replace.
+const quitting = argv.includes("--quit") ? windowProcess(DOCK_TITLE) : 0;
 let instance = await claimInstance();
 if (argv.includes("--quit")) {
-  if (instance?.primary) {
-    instance.release();
-    exitApp(0);
-  }
-  // The running dock got "--quit" and closes; give it time to restore the taskbar and exit.
-  for (let i = 0; i < 30 && windowExists(DOCK_TITLE); i++) await sleep(200);
-  await sleep(500);
+  // The running dock got "--quit" and closes: return once its process has ended.
+  instance?.release();
+  holdDock();
+  waitForProcessExit(quitting, 15_000);
   exitApp(0);
 }
 // A dock that is quitting can still answer on its pipe (its window already gone): then it is not
@@ -77,6 +87,7 @@ for (let i = 0; instance && !instance.primary && !windowExists(DOCK_TITLE) && i 
 }
 if (!instance?.primary) exitApp(instance ? 0 : 1);
 const primary = instance;
+holdDock();
 
 let dockWindow: DockWindow | undefined;
 let pendingSize: [number, number] | undefined;
@@ -185,6 +196,15 @@ const app = createApp(
   },
 );
 setWidgetApp(app);
+// The app can close at any point of the start below (`--quit` as its window appears): what is left
+// of the start then fails on the closed app, so the taskbar is given back and the dock exits here.
+const shutdown = app.closed.then(() => {
+  const dock = dockWindow;
+  if (!dock) exitApp(0);
+  dock.dispose();
+  // Explorer hides its taskbar again a moment after the restore (see settleTaskbar).
+  return dock.settleTaskbar().finally(() => exitApp(0));
+});
 /**
  * Closing: a launch that reaches this dock now (`WindowsBar.exe --quit` and a new start right after,
  * as an update or a rebuild does) is answered, so the new process exits as handed over, yet this
@@ -380,7 +400,4 @@ if (process.argv.includes("--settings")) openSettings();
 
 startUpdater();
 
-await app.closed;
-dockWindow.dispose();
-await dockWindow.settleTaskbar();
-exitApp(0);
+await shutdown;

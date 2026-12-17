@@ -1,5 +1,5 @@
 import { store } from "@tarve/core";
-import { programOfAppId } from "../native/shell-item";
+import { programs } from "./shell-worker";
 import { readExplorerButtons, taskbarContent, watchExplorerButtons, type ExplorerButton } from "../native/taskbar-buttons";
 import { onShellEvent } from "../native/shell-events";
 import { dockCovered, onDockCoveredChange } from "./poller";
@@ -164,12 +164,13 @@ function parse(help: string): ButtonState {
 
 /**
  * Does Explorer's button `b` belong to the app at `exe` (a path, or shell:AppsFolder\<AUMID>)?
- * The button carries the app's AppUserModelID; the shell resolves it to its program.
+ * The button carries the app's AppUserModelID; the shell resolves it to its program, off the dock's
+ * thread: no match until it is read, and a render that asked renders again then.
  */
 function matches(exe: string, b: ExplorerButton) {
   const path = exe.toLowerCase();
   if (path.startsWith("shell:appsfolder\\")) return b.appId.toLowerCase() === path.slice("shell:appsfolder\\".length);
-  const program = programOfAppId(b.appId);
+  const program = programs.get(b.appId) ?? "";
   if (program === path) return true;
   // File Explorer's ID resolves to its shell folder, not to explorer.exe.
   if (b.appId.toLowerCase() === "microsoft.windows.explorer") return /\\windows\\explorer\.exe$/.test(path);
@@ -200,6 +201,7 @@ export async function explorerButtonRank(): Promise<((exe: string) => number) | 
   }
   if (!buttons?.length) return null;
   const found = buttons;
+  await Promise.all(found.map((b) => programs.wait(b.appId)));
   return (exe) => {
     const index = found.findIndex((b) => matches(exe, b));
     return index < 0 ? Infinity : index;

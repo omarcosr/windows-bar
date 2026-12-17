@@ -4,6 +4,7 @@ import { onShellEvent } from "../../../native/shell-events";
 import { numeric, ui } from "../../../theme";
 import { Tile, compactView } from "../../ui";
 import { hideTip, hoverTip } from "../../../menu/hover-tip";
+import { openWidgetMenuAtPointer } from "../../../dock/widget-menu";
 import { defineWidget, type WidgetContext } from "../../types";
 import {
   Bolt,
@@ -189,6 +190,7 @@ export const batteryLiquid = defineWidget({
     return (
       <Pressable
         onClick={openBatteryFlyout}
+        onContextMenu={openWidgetMenuAtPointer}
         style={{
           width: size,
           height: size,
@@ -200,7 +202,8 @@ export const batteryLiquid = defineWidget({
           // Its own colours fill the whole tile: the hover only dims it a little.
           opacity: 1,
           hover: { opacity: 0.9 },
-          active: { transform: "scale(0.96)" },
+          // Not a shrink: Tarve drops a release outside the pressed node as drawn.
+          active: { opacity: 0.8 },
           transition: { opacity: { duration: 140, easing: "easeOut" } },
         }}
       >

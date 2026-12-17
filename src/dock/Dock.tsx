@@ -161,9 +161,11 @@ function WidgetSlot(props: { instance: WidgetInstance; editing: boolean }) {
   const { View: WidgetView } = widget.definition;
   // Drag a widget onto another to move it there; a blue bar marks where it will land. Widgets
   // with buttons of their own take the press, so while the widgets window is open (edit mode) a
-  // cover over each widget makes the whole of it draggable.
+  // cover over each widget makes the whole of it draggable. Not over Start and the app buttons:
+  // they stay the taskbar's, so switching to another app still works with the window open.
   const side = dropSide(instance.id);
   const drag = widgetDragProps(instance.id);
+  const covered = props.editing && !inDockGroup(instance.id);
   // On a side edge a minimal widget shows in full beside the dock while the pointer rests on it.
   // Not where the widget opens its own flyout on hover (now playing).
   const peeks =
@@ -173,7 +175,7 @@ function WidgetSlot(props: { instance: WidgetInstance; editing: boolean }) {
     : {};
   return (
     <Pressable
-      {...(props.editing ? {} : drag)}
+      {...(covered ? {} : drag)}
       {...peekProps}
       onContextMenu={() => {
         hidePeek();
@@ -190,7 +192,7 @@ function WidgetSlot(props: { instance: WidgetInstance; editing: boolean }) {
       }}
     >
       <WidgetView state={widget.state} ctx={widget.ctx} preview={false} />
-      {props.editing ? (
+      {covered ? (
         <Pressable
           {...drag}
           onContextMenu={() => openWidgetMenu(widget)}
@@ -390,7 +392,9 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
       aria-label={t("dock.showDesktop")}
       onClick={() => { toggleDesktop(); }}
       onContextMenu={props.onContextMenu}
-      style={{ ...place, justify: "center", align: "center", cursor: "default", hover: { background: ui.tile.hover } }}
+      // Square, as on the taskbar: a Pressable's default radius also rounds the area it takes the
+      // pointer in, and its corner is the screen's, where a pushed pointer rests.
+      style={{ ...place, radius: 0, justify: "center", align: "center", cursor: "default", hover: { background: ui.tile.hover } }}
     >
       <View style={{ width: vertical ? 16 : 1, height: vertical ? 1 : 16, background: ui.text, opacity: 0.2 }} />
     </Pressable>

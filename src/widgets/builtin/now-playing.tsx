@@ -7,6 +7,7 @@ import { RoundButton, Tile, glyphs } from "../ui";
 import { defineWidget } from "../types";
 import { MediaHover, hideMediaFlyout } from "../../menu/media-flyout";
 import type { DockMenuItem } from "../../menu/dock-menu";
+import { openWidgetMenuAtPointer } from "../../dock/widget-menu";
 
 import { t } from "../../i18n";
 type Size = "compact" | "normal" | "wide";
@@ -237,7 +238,7 @@ export default defineWidget({
       <MediaHover id={`media:${ctx.instanceId}`} disabled={preview || !c.hoverFlyout} showVolume={c.flyoutVolume}>
         <Tile width={Math.round(width)} padding={{ left: inset(), right: inset() }}>
           {click && active && !preview ? (
-            <Pressable onClick={click} style={{ direction: "row", align: "center", gap: 8, flex: 1, minWidth: 0, cursor: "pointer" }}>
+            <Pressable onClick={click} onContextMenu={openWidgetMenuAtPointer} style={{ direction: "row", align: "center", gap: 8, flex: 1, minWidth: 0, cursor: "pointer" }}>
               {body}
             </Pressable>
           ) : (

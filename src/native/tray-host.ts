@@ -1,7 +1,7 @@
 import { messageWindow, type MessageWindow, type MessageWindowEvent } from "@tarve/core";
 import { dlopen, type Pointer, toArrayBuffer } from "./ffi";
 import { deflateSync } from "node:zlib";
-import { setAppBarRoute } from "./win32";
+import { setAppBarRoute, setWindowPosOffThread } from "./win32";
 import { encodeWide, decodeWide } from "./wide";
 
 /**
@@ -392,12 +392,15 @@ function openHost(): MessageWindow {
   return window;
 }
 
-/** Puts our tray first among the Shell_TrayWnd windows again (FindWindow returns the topmost one). */
-function keepTrayOnTop() {
+/**
+ * Puts our tray first among the Shell_TrayWnd windows again (FindWindow returns the topmost one),
+ * through `setWindowPos` (this thread's by default); returns what that returned.
+ */
+function keepTrayOnTop(setWindowPos: (...args: Parameters<typeof setWindowPosOffThread>) => unknown = U.SetWindowPos) {
   if (!host) return;
   const tray = Number(host.hwnd) as HWND;
   if (Number(U.FindWindowW(trayClass, null)) !== Number(tray)) {
-    U.SetWindowPos(tray, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    return setWindowPos(tray, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
   }
 }
 const trayClass = wide("Shell_TrayWnd");
@@ -432,23 +435,40 @@ export function startTrayHost(h: TrayHostHandlers) {
   let reannounced = false;
   // The dock's own AppBar calls go straight to Explorer: our tray drops to the bottom of the
   // z-order for the call, so FindWindow("Shell_TrayWnd") inside SHAppBarMessage finds Explorer's.
-  setAppBarRoute((call) => {
-    U.SetWindowPos(tray, 1 /* HWND_BOTTOM */, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
-    try {
-      return call();
-    } finally {
-      keepTrayOnTop();
-      // Icons added while our tray was out of the way (apps answering the startup broadcast)
-      // went to Explorer only: ask again once things settle, so none goes missing here. Once
-      // only: TaskbarCreated makes apps re-add their icons (Steam deletes and re-adds its own),
-      // Explorer then shows its taskbar, the dock hides it again with another AppBar call, and
-      // a broadcast after every call kept that loop going every ~3 s.
-      if (!reannounced) {
-        reannounced = true;
-        clearTimeout(reannounce);
-        reannounce = setTimeout(broadcastTaskbarCreated, 1500);
-      }
+  // SetWindowPos waits for the tray's thread, which may be forwarding a message to Explorer: with
+  // an AppBar call on the shell32 worker, the tray moves on the user32 worker too.
+  const lower = [tray, 1 /* HWND_BOTTOM */, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE] as const;
+  const afterCall = () => {
+    // Icons added while our tray was out of the way (apps answering the startup broadcast)
+    // went to Explorer only: ask again once things settle, so none goes missing here. Once
+    // only: TaskbarCreated makes apps re-add their icons (Steam deletes and re-adds its own),
+    // Explorer then shows its taskbar, the dock hides it again with another AppBar call, and
+    // a broadcast after every call kept that loop going every ~3 s.
+    if (!reannounced) {
+      reannounced = true;
+      clearTimeout(reannounce);
+      reannounce = setTimeout(broadcastTaskbarCreated, 1500);
     }
+  };
+  setAppBarRoute({
+    run(call) {
+      U.SetWindowPos(...lower);
+      try {
+        return call();
+      } finally {
+        keepTrayOnTop();
+        afterCall();
+      }
+    },
+    async runAsync(call) {
+      await setWindowPosOffThread(...lower);
+      try {
+        return await call();
+      } finally {
+        await keepTrayOnTop(setWindowPosOffThread);
+        afterCall();
+      }
+    },
   });
   keepTrayOnTop();
   broadcastTaskbarCreated();

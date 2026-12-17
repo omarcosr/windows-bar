@@ -1,13 +1,13 @@
 import { Image, Pressable, View, store, type Style } from "@tarve/core";
-import { showDockMenu, type DockMenuItem } from "../../menu/dock-menu";
+import { showDockMenu, updateDockMenu, type DockMenuItem, type DockMenuSpec } from "../../menu/dock-menu";
 import { openStartMenu, openUri, signOut, sleep } from "../../native/desktop";
 import { readWinX, type WinXEntry } from "../../native/winx";
-import { iconFor } from "../../services/icons";
+import { iconFor, withIcons } from "../../services/icons";
 import { exePathOf, foregroundWindow, windowPid } from "../../native/win32";
 import { launch } from "../../services/windows";
 import { darken, devicePx, ui } from "../../theme";
 import { dockVertical, taskbarPrefs } from "../../services/taskbar-prefs";
-import { WindowsLogo, axisBox, iconHover, windowsHighlight } from "../ui";
+import { WindowsLogo, axisBox, iconLook, pressLook, pressedOn, trackPresses, windowsHighlight } from "../ui";
 import { defineWidget } from "../types";
 import { dockIndex, dockMetrics, magnifying, magnifyStyles } from "../magnify";
 import { run as runProcess } from "../../runtime/proc";
@@ -74,25 +74,32 @@ function winxIcon(entry: WinXEntry): DockMenuItem["icon"] {
   return image ? { image } : glyphs.apps;
 }
 
+const WINX_MENU = "winx";
+
 /** The Windows "power user" menu (Win+X), as right-clicking the Start button shows it, read from the WinX folders. */
 export function showStartMenu() {
-  const groups = readWinX().map((group) =>
-    group.map((entry): DockMenuItem => ({
-      label: entry.label,
-      icon: winxIcon(entry),
-      onSelect: () => (entry.terminal ? openUri("wt.exe", undefined, entry.terminal) : launch(entry.path)),
-    })),
-  );
-  // "Desligar ou sair" is a submenu on Windows, above the last group; the dock menu lists its entries.
-  const power: DockMenuItem[] = [
-    { label: t("widgets.start.signOut"), icon: glyphs.logout, onSelect: signOut },
-    { label: t("widgets.start.sleep"), icon: glyphs.moon, onSelect: sleep },
-    { label: t("widgets.start.restart"), icon: glyphs.restart, onSelect: () => run("shutdown.exe", "/r", "/t", "0") },
-    // Start's "Desligar" keeps Fast Startup (a hybrid shutdown) when it is on.
-    { label: t("widgets.start.shutDown"), icon: glyphs.power, danger: true, onSelect: () => run("shutdown.exe", "/s", "/hybrid", "/t", "0") },
-  ];
-  const last = groups.length ? [groups[groups.length - 1]!] : [];
-  showDockMenu({ title: t("widgets.start.start"), subtitle: t("widgets.start.quickLinkMenu"), sections: [...groups.slice(0, -1), power, ...last] });
+  const winx = readWinX();
+  const spec = (): DockMenuSpec =>
+    withIcons(() => {
+      const groups = winx.map((group) =>
+        group.map((entry): DockMenuItem => ({
+          label: entry.label,
+          icon: winxIcon(entry),
+          onSelect: () => (entry.terminal ? openUri("wt.exe", undefined, entry.terminal) : launch(entry.path)),
+        })),
+      );
+      // "Desligar ou sair" is a submenu on Windows, above the last group; the dock menu lists its entries.
+      const power: DockMenuItem[] = [
+        { label: t("widgets.start.signOut"), icon: glyphs.logout, onSelect: signOut },
+        { label: t("widgets.start.sleep"), icon: glyphs.moon, onSelect: sleep },
+        { label: t("widgets.start.restart"), icon: glyphs.restart, onSelect: () => run("shutdown.exe", "/r", "/t", "0") },
+        // Start's "Desligar" keeps Fast Startup (a hybrid shutdown) when it is on.
+        { label: t("widgets.start.shutDown"), icon: glyphs.power, danger: true, onSelect: () => run("shutdown.exe", "/s", "/hybrid", "/t", "0") },
+      ];
+      const last = groups.length ? [groups[groups.length - 1]!] : [];
+      return { id: WINX_MENU, title: t("widgets.start.start"), subtitle: t("widgets.start.quickLinkMenu"), sections: [...groups.slice(0, -1), power, ...last] };
+    }, () => updateDockMenu(WINX_MENU, spec));
+  showDockMenu(spec());
 }
 
 export default defineWidget({
@@ -218,7 +225,8 @@ export default defineWidget({
     },
     { kind: "toggle", key: "openHighlight", label: t("widgets.start.highlightWhileStartIs"), description: t("widgets.start.lightBackgroundBehindButton") },
   ],
-  setup() {
+  setup(ctx) {
+    trackPresses(ctx);
     return {};
   },
   View({ ctx }) {
@@ -249,7 +257,8 @@ export default defineWidget({
     // Windows 11's Start button neither grows nor lifts: hovered it shows the plate, pressed the logo
     // shrinks and springs back. "dock" takes the app icons' hover and press effect instead.
     const effect = c.animation === "dock" || c.animation === "none" ? c.animation : "windows";
-    const hover = effect === "dock" ? iconHover({ magnified: true, plate: true }) : {};
+    const id = `start:${ctx.instanceId}`;
+    const hover: Style = effect === "dock" ? iconLook({ magnified: true, plate: true }) : { pointerEvents: "none" };
     // The plate answers the hover with Windows 11's own animation, or with the apps' "Realce do Windows".
     const plateHover = effect === "windows" || (effect === "dock" && windowsHighlight());
     // The plate behind the logo, where the taskbar draws an app's plate: on hover and while Start is open.
@@ -266,9 +275,15 @@ export default defineWidget({
     ) : (
       <WindowsLogo size={px} color={color} gradient={c.logoColor === "gradient" ? WIN11_GRADIENT : undefined} />
     );
-    // The plate sits outside the pressed box, so a press shrinks the logo and leaves the plate in place.
+    // Inside the box that takes the pointer and outside the plate: a press shrinks the logo, never
+    // that box (a release outside it as drawn is dropped), and leaves the plate in place.
     const press: Style =
-      effect === "windows" ? { transition: { transform: { duration: 280, easing: "spring" } }, active: { transform: "scale(0.85)" } } : hover;
+      effect === "windows"
+        ? { transition: { transform: { duration: 280, easing: "spring" } }, ...(pressedOn(id) ? { transform: "scale(0.85)" } : {}) }
+        : effect === "dock"
+          ? pressLook(id)
+          : {};
+    const fill = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
     return (
       <View style={{ position: "relative", ...axisBox(ui.app.slot, ui.tile.height), shrink: 0, group: true, ...magnify.slot }}>
         {magnifying() ? null : (
@@ -286,26 +301,29 @@ export default defineWidget({
           />
         )}
         <Pressable
+          id={id}
           focusable={false}
           onClick={toggleStart}
           onContextMenu={showStartMenu}
-          // Over the bar's whole height (Fitts's law, as HitReach does for the apps), so every press lands on
-          // this box itself and its `active` style runs; centred on the slot, it shrinks the logo in place.
+          // Over the bar's whole height (Fitts's law, as HitReach does for the apps). Square: a
+          // Pressable's radius also rounds the area it takes the pointer in.
           style={{
             position: "absolute",
             ...(dockVertical() ? { left: -reach, right: -reach, top: 0, bottom: 0 } : { top: -reach, bottom: -reach, left: 0, right: 0 }),
-            radius: 10,
-            align: "center",
-            justify: "center",
+            radius: 0,
             cursor: "pointer",
-            ...press,
           }}
         >
-          {/* The slot's own box inside the taller press box; the logo grows up from its bottom edge with the macOS effect. */}
-          <View style={{ position: "absolute", ...(dockVertical() ? { top: 0, bottom: 0, left: reach, width: ui.tile.height } : { left: 0, right: 0, top: reach, height: ui.tile.height }) }}>
-            <View style={magnify.box}>
-              <View style={{ radius, align: "center", justify: "center", background: card, ...magnify.icon }}>
-                {glyph}
+          {/* The hover effect's box, which the pointer passes through, and the press's, centred on the slot. */}
+          <View style={{ ...fill, radius: 10, ...hover }}>
+            <View style={{ ...fill, ...press }}>
+              {/* The slot's own box inside the taller press box; the logo grows up from its bottom edge with the macOS effect. */}
+              <View style={{ position: "absolute", ...(dockVertical() ? { top: 0, bottom: 0, left: reach, width: ui.tile.height } : { left: 0, right: 0, top: reach, height: ui.tile.height }) }}>
+                <View style={magnify.box}>
+                  <View style={{ radius, align: "center", justify: "center", background: card, ...magnify.icon }}>
+                    {glyph}
+                  </View>
+                </View>
               </View>
             </View>
           </View>

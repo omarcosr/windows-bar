@@ -55,12 +55,12 @@ function predominant(colors: RGB[], share: number): RGB | null {
   return [0, 1, 2].map((i) => Math.round(pick.reduce((s, c) => s + c[i]!, 0) / pick.length)) as RGB;
 }
 
-function row(left: number, right: number, y: number, count: number) {
+async function row(left: number, right: number, y: number, count: number) {
   const xs = Array.from({ length: count }, (_, i) => left + ((right - left) * (i + 0.5)) / count);
-  return screenPixels(xs.map((x) => ({ x, y }))).filter((c): c is RGB => !!c);
+  return (await screenPixels(xs.map((x) => ({ x, y })))).filter((c): c is RGB => !!c);
 }
 
-function appEdge(work: Rect): RGB | null {
+async function appEdge(work: Rect): Promise<RGB | null> {
   const fg = foregroundApp();
   if (!fg || !isWindowVisible(fg) || DESKTOP_CLASSES.has(windowClass(fg))) return null;
   // A flyout that just closed is still the last window in front; it is not an app to continue.
@@ -72,10 +72,10 @@ function appEdge(work: Rect): RGB | null {
   const right = Math.min(r.right, work.right);
   if (right - left < 40) return null;
   // A few px up: windows often end in a 1–2 px frame line of another colour.
-  return predominant(row(left, right, Math.min(r.bottom, work.bottom) - 6, 5), 0);
+  return predominant(await row(left, right, Math.min(r.bottom, work.bottom) - 6, 5), 0);
 }
 
-function screenEdge(work: Rect): RGB | null {
+async function screenEdge(work: Rect): Promise<RGB | null> {
   // What sits right above the strip, across the whole width. Where that is mostly the
   // wallpaper (a small window in front of the desktop), the strip stays clear like the
   // desktop itself; otherwise it takes the colour of the windows there.
@@ -86,7 +86,7 @@ function screenEdge(work: Rect): RGB | null {
     return !top || DESKTOP_CLASSES.has(windowClass(top));
   });
   if (onDesktop.filter(Boolean).length >= xs.length / 2) return null;
-  const colors = screenPixels(xs.filter((_, i) => !onDesktop[i]).map((x) => ({ x, y }))).filter((c): c is RGB => !!c);
+  const colors = (await screenPixels(xs.filter((_, i) => !onDesktop[i]).map((x) => ({ x, y })))).filter((c): c is RGB => !!c);
   return predominant(colors, 0.35);
 }
 
@@ -101,7 +101,7 @@ export function watchAppColor(dock: () => HWND | null, enabled: () => boolean, p
     current = null;
     if (appColor.color !== null) Object.assign(appColor, { color: null, touching: false });
   };
-  const sample = () => {
+  const sample = async () => {
     const hwnd = dock();
     if (!enabled() || !hwnd) return clear();
     if (paused() || shellFlyoutInFront()) return;
@@ -116,8 +116,10 @@ export function watchAppColor(dock: () => HWND | null, enabled: () => boolean, p
       if (appColor.color !== null) Object.assign(appColor, { color: null, touching: false });
       return;
     }
-    const edge = appEdge(work);
-    const next = edge ?? screenEdge(work);
+    const edge = await appEdge(work);
+    const next = edge ?? (await screenEdge(work));
+    // Read on a worker: the option turned off or a popup over the strip meanwhile wins.
+    if (!enabled() || !dock() || paused()) return;
     const touching = !!edge;
     // Ignore tiny changes (video, animations near the edge) so the strip does not flicker.
     if (next && current && distance(next, current) < 18 && touching === appColor.touching) return;
@@ -136,16 +138,33 @@ export function watchAppColor(dock: () => HWND | null, enabled: () => boolean, p
   // makes DWM copy the screen back, ~4 ms a pixel) and the colour is kept for when the dock returns.
   const active = () => enabled() && !dockCovered();
   let last = 0;
+  // One read at a time, so colours apply in the order they were read; one asked for meanwhile
+  // runs after it.
+  let reading = false;
+  let again = false;
   const run = () => {
     clearTimeout(trailing);
     clearTimeout(safety);
     trailing = undefined;
     if (!active()) return;
+    if (reading) {
+      again = true;
+      return;
+    }
     last = Date.now();
     const held = !!dock() && enabled() && (paused() || shellFlyoutInFront());
-    sample();
-    // A popup of the dock or a shell flyout holds the colour: look again soon after it closes.
-    safety = setTimeout(run, held ? HELD : SAFETY);
+    reading = true;
+    void sample()
+      .catch((error) => console.error("[app-color]", error))
+      .finally(() => {
+        reading = false;
+        if (again) {
+          again = false;
+          return poke();
+        }
+        // A popup of the dock or a shell flyout holds the colour: look again soon after it closes.
+        if (active()) safety = setTimeout(run, held ? HELD : SAFETY);
+      });
   };
   const poke = () => {
     if (!active()) return;

@@ -22,15 +22,12 @@ import {
   type TopWindow, monitorOf } from "../native/win32";
 import { readFileSync, writeFileSync } from "node:fs";
 import { configDir } from "../config";
-import { windowAppId } from "../native/app-id";
-import { appIdForWindow } from "../native/jump-list";
 import { openUri, showInFolder } from "../native/desktop";
-import { fileDescription } from "../native/version-info";
 import { explorerButtonRank } from "./explorer-buttons";
 import { onShellEvent } from "../native/shell-events";
 import { buttonsOnOwnDisplayOnly, onTaskbarPrefsChange, taskbarPrefs } from "./taskbar-prefs";
 import { popupSystemMenu, sysCommand, SC_RESTORE } from "../native/system-menu";
-import { programOfAppId } from "../native/shell-item";
+import { Answers, descriptions, programs } from "./shell-worker";
 
 export interface AppWindow {
   hwnd: HWND;
@@ -107,12 +104,50 @@ function saveOrder(windows: readonly TopWindow[]) {
 /** After every saved place, so a new window always comes after them. */
 let seenCounter = Math.max(-1, ...savedOrder.values()) + 1;
 
+interface Identity {
+  key: string;
+  exe: string;
+  explicitId: boolean;
+}
+
 /** Store apps run inside ApplicationFrameHost.exe; each is told apart by its AppUserModelID. */
 const appIdCache = new Map<HWND, string>();
 /** Packaged desktop apps (their AppUserModelID, or "" for plain Win32), by process id and program (an id is reused by a later process). */
 const packageCache = new Map<string, string>();
-/** AppUserModelIDs set on the windows themselves ("" when none), by window. */
-const windowIdCache = new Map<HWND, string>();
+/**
+ * The windows' AppUserModelIDs ("" when none), by window, read off the dock's thread
+ * (shell-worker.ts): a Store app frame's own one, and for any other window what Explorer's
+ * resolver gives it, else the one set on the window.
+ */
+const frameIds = new Answers<string>((hwnd) => ({ op: "windowId", hwnd: Number(hwnd), resolver: false }));
+const windowIds = new Answers<string>((hwnd) => ({ op: "windowId", hwnd: Number(hwnd), resolver: true }));
+/**
+ * Each program's app as its windows last resolved it, where the button shows the program itself:
+ * a new window whose ID is still being read is grouped by its exe into that app, so a new Chrome
+ * window goes straight to Chrome's button, and moves only if its ID says otherwise.
+ */
+const programApps = new Map<string, Identity>();
+/** Lookups a refresh waits on. */
+const awaited = new Set<Promise<unknown>>();
+
+/**
+ * A lookup's answer if it is in; else undefined, and once it lands the list is refreshed again if
+ * `changes` says the answer changes what was shown meanwhile.
+ */
+function known<T>(answers: Answers<T>, key: string, changes: (value: T) => boolean = () => true): T | undefined {
+  const value = answers.get(key);
+  if (value === undefined) {
+    const pending = answers.wait(key);
+    if (!awaited.has(pending)) {
+      awaited.add(pending);
+      void pending.then((answer) => {
+        awaited.delete(pending);
+        if (changes(answer)) scheduleRefresh();
+      });
+    }
+  }
+  return value;
+}
 
 /** The taskbar's key for an AppUserModelID. */
 export const appIdKey = (id: string) => `shell:appsfolder\\${id}`.toLowerCase();
@@ -120,16 +155,23 @@ export const appIdKey = (id: string) => `shell:appsfolder\\${id}`.toLowerCase();
 /**
  * The app a window belongs to, resolved as the taskbar does: the AppUserModelID Explorer's resolver
  * gives the window (its own, its process's or its shortcut's: Chrome profiles and web apps, the
- * Store frame), then its process's package, then the exe path.
+ * Store frame), then its process's package, then the exe path. Undefined while the window's ID (or
+ * the program behind it) is still being read.
  */
-function identityOf(hwnd: HWND, exe: string, pid: number): { key: string; exe: string; explicitId: boolean } {
+function identityOf(hwnd: HWND, exe: string, pid: number): Identity | undefined {
   if (/\\ApplicationFrameHost\.exe$/i.test(exe)) {
     // The frame's own AppUserModelID first: it is there even while the app is minimized and its
     // CoreWindow (the process asked by storeAppId) is gone.
     let id = appIdCache.get(hwnd);
     if (!id) {
-      id = windowAppId(hwnd) || storeAppId(hwnd);
-      if (id) appIdCache.set(hwnd, id);
+      const key = String(Number(hwnd));
+      const own = known(frameIds, key, (found) => !!found);
+      id = own || storeAppId(hwnd);
+      if (own !== undefined) {
+        if (id) appIdCache.set(hwnd, id);
+        // Read again on the next refresh: the frame may get its ID later.
+        else frameIds.forget(key);
+      }
     }
     return id ? { key: appIdKey(id), exe: `shell:AppsFolder\\${id}`, explicitId: true } : { key: exe.toLowerCase(), exe, explicitId: false };
   }
@@ -139,17 +181,15 @@ function identityOf(hwnd: HWND, exe: string, pid: number): { key: string; exe: s
     packaged = packagedAppId(pid);
     packageCache.set(processKey, packaged);
   }
-  let own = windowIdCache.get(hwnd);
-  if (own === undefined) {
-    // Not for the dock's own windows (the widgets window): the property store asks the window's
-    // thread, which is this one, busy right then, and it stalled the dock ~300 ms on every open.
-    // Explorer's resolver also knows the ID a process sets for itself (VS Code, Electron and Squirrel
-    // apps) or got from the shortcut that started it; the window's property store has neither.
-    own = pid === process.pid ? "" : appIdForWindow(Number(hwnd)) || windowAppId(hwnd);
-    // A default ID is the program's own path (known folder as a GUID): grouped by the program.
-    if (/^(\{[0-9a-f-]{36}\}|[a-z]:)\\/i.test(own)) own = "";
-    windowIdCache.set(hwnd, own);
-  }
+  // Not for the dock's own windows (the widgets window): the property store asks the window's
+  // thread, which is the dock's, and it stalled the dock ~300 ms on every open.
+  // Explorer's resolver also knows the ID a process sets for itself (VS Code, Electron and Squirrel
+  // apps) or got from the shortcut that started it; the window's property store has neither.
+  let own = pid === process.pid ? "" : known(windowIds, String(Number(hwnd)));
+  // A default ID is the program's own path (known folder as a GUID): grouped by the program.
+  if (own && /^(\{[0-9a-f-]{36}\}|[a-z]:)\\/i.test(own)) own = "";
+  // A packaged process's ID is known at once: its windows go to its package meanwhile.
+  if (own === undefined && !packaged) return undefined;
   const id = own || packaged;
   if (!id) return { key: exe.toLowerCase(), exe, explicitId: false };
   // A packaged app shows its package entry (name, logo); a Win32 app keeps its exe for the icon.
@@ -157,14 +197,15 @@ function identityOf(hwnd: HWND, exe: string, pid: number): { key: string; exe: s
   // A window whose AppUserModelID belongs to another app than its process shows that app's Start
   // entry, as the taskbar does: Explorer's Control Panel windows (Network Connections) carry
   // Microsoft.Windows.ControlPanel and get the Control Panel's icon, not explorer.exe's folder.
-  const program = programOfAppId(id);
+  const program = known(programs, id);
+  if (program === undefined) return undefined;
   if (program && program !== exe.toLowerCase()) return { key: appIdKey(id), exe: `shell:AppsFolder\\${id}`, explicitId: true };
   return { key: appIdKey(id), exe, explicitId: true };
 }
 
-/** The program's name as the taskbar shows it (its FileDescription); the file name only without one. */
+/** The program's name as the taskbar shows it (its FileDescription, read off the dock's thread); the file name until then and without one. */
 export const prettyName = (exe: string) => {
-  const described = /\.exe$/i.test(exe) ? fileDescription(exe) : "";
+  const described = /\.exe$/i.test(exe) ? (descriptions.get(exe.toLowerCase()) ?? "") : "";
   if (described) return described;
   const raw = basename(exe).replace(/\.(exe|lnk)$/i, "");
   return raw.charAt(0).toUpperCase() + raw.slice(1);
@@ -209,14 +250,20 @@ export function refreshWindows() {
   let activeKey = "";
   let activeHwnd = 0;
   const front = buttonOf(lastForeground, (h) => windows.some((w) => w.hwnd === h));
+  /** Old key → new one of windows whose app changed since the last refresh (their ID arrived). */
+  const moved = new Map<string, string>();
   for (const w of windows) {
     if (!w.exe) continue;
     const program = w.exe.toLowerCase();
-    const identity = identityOf(w.hwnd, w.exe, w.pid);
+    const resolved = identityOf(w.hwnd, w.exe, w.pid);
+    if (resolved && resolved.exe === w.exe) programApps.set(program, resolved);
+    const identity = resolved ?? programApps.get(program) ?? { key: program, exe: w.exe, explicitId: false };
     const key = identity.key;
     let group = groups.get(key);
     if (!group) {
       const exe = identity.exe;
+      // Its name, read off the dock's thread, renames the button when it lands.
+      if (/\.exe$/i.test(exe)) known(descriptions, exe.toLowerCase());
       group = { key, exe, program, explicitId: identity.explicitId, name: exe.startsWith("shell:") ? w.title : prettyName(exe), windows: [], recent: [] };
       groups.set(key, group);
     }
@@ -224,6 +271,8 @@ export function refreshWindows() {
       const saved = savedOrder.get(`${Number(w.hwnd)}:${w.pid}`);
       firstSeen.set(w.hwnd, saved ?? seenCounter++);
     }
+    const before = keyOf.get(w.hwnd);
+    if (before && before !== key && !moved.has(before)) moved.set(before, key);
     keyOf.set(w.hwnd, key);
     group.windows.push({ hwnd: w.hwnd, title: w.title, minimized: w.minimized });
     group.recent.push(w.hwnd);
@@ -231,6 +280,13 @@ export function refreshWindows() {
       activeKey = key;
       activeHwnd = Number(w.hwnd);
     }
+  }
+  // A window grouped by its exe until its ID arrived moves to its app: when that leaves its old
+  // button empty, the app takes that button's place, not the end.
+  for (const [from, to] of moved) {
+    if (groups.has(from) || appOrder.includes(to)) continue;
+    const at = appOrder.indexOf(from);
+    if (at >= 0) appOrder[at] = to;
   }
   const alive = new Set(windows.map((w) => w.hwnd));
   // A window still on screen but briefly off the list (cloaked while it starts or on another
@@ -243,7 +299,9 @@ export function refreshWindows() {
     keyOf.delete(hwnd);
   }
   for (const hwnd of appIdCache.keys()) if (!alive.has(hwnd)) appIdCache.delete(hwnd);
-  for (const hwnd of windowIdCache.keys()) if (!alive.has(hwnd)) windowIdCache.delete(hwnd);
+  const aliveIds = new Set(windows.map((w) => String(Number(w.hwnd))));
+  frameIds.retain((hwnd) => aliveIds.has(hwnd));
+  windowIds.retain((hwnd) => aliveIds.has(hwnd));
   const processes = new Set(windows.map((w) => `${w.pid}:${w.exe}`));
   for (const id of packageCache.keys()) if (!processes.has(id)) packageCache.delete(id);
   if (desktop.flashing.some((h) => !alive.has(h as unknown as HWND)))
@@ -255,23 +313,14 @@ export function refreshWindows() {
     // At start the apps already open take the places Explorer's own buttons have, not the z-order:
     // listed now, they move there once Explorer's buttons are read (off the JS thread). Apps opened
     // meanwhile keep their places after them.
-    const opened = new Map([...groups.values()].map((g) => [g.key, g.exe]));
-    explorerButtonRank()
-      .then((rank) => {
-        if (!rank) return;
-        const ranks = new Map([...opened].map(([key, exe]) => [key, rank(exe)]));
-        const ranked = appOrder.filter((key) => ranks.has(key)).sort((a, b) => ranks.get(a)! - ranks.get(b)!);
-        appOrder = [...ranked, ...appOrder.filter((key) => !ranks.has(key))];
-        refreshWindows();
-      })
-      .catch((error) => console.error("[windows]", error));
+    placeStartApps(windows.map((w) => w.hwnd)).catch((error) => console.error("[windows]", error));
   }
   for (const key of groups.keys()) if (!appOrder.includes(key)) appOrder.push(key);
   const apps = appOrder.filter((key) => groups.has(key)).map((key) => groups.get(key)!);
   // Only touch the store when something visible changed, so idle polling paints nothing.
   const next =
     apps
-      .map((a) => `${a.key}:${a.windows.map((w) => `${w.hwnd}${w.minimized ? "m" : ""}${w.title}`).join(",")}:${a.recent.join(",")}`)
+      .map((a) => `${a.key}=${a.name}:${a.windows.map((w) => `${w.hwnd}${w.minimized ? "m" : ""}${w.title}`).join(",")}:${a.recent.join(",")}`)
       .join("|") +
     "#" +
     activeKey +
@@ -284,6 +333,32 @@ export function refreshWindows() {
     desktop.activeKey = activeKey;
     desktop.activeHwnd = activeHwnd;
   }
+}
+
+/**
+ * Sorts the apps of the windows open at start (`started`) by Explorer's buttons, once their IDs
+ * are read: a window grouped by its exe until then can turn out to be several apps (Chrome
+ * profiles, web apps), each of which takes its own button's place.
+ */
+async function placeStartApps(started: HWND[]) {
+  const rank = await explorerButtonRank();
+  if (!rank) return;
+  // Each refresh asks for what the last answers lead to: a window's ID, then the program behind it.
+  for (let round = 0; ; round++) {
+    refreshWindows();
+    if (round === 2 || !awaited.size) break;
+    await Promise.all(awaited);
+  }
+  const exes = new Map(desktop.apps.map((a) => [a.key, a.exe]));
+  const ranks = new Map<string, number>();
+  for (const hwnd of started) {
+    const key = keyOf.get(hwnd);
+    const exe = key === undefined ? undefined : exes.get(key);
+    if (exe !== undefined) ranks.set(key!, rank(exe));
+  }
+  const ranked = appOrder.filter((key) => ranks.has(key)).sort((a, b) => ranks.get(a)! - ranks.get(b)!);
+  appOrder = [...ranked, ...appOrder.filter((key) => !ranks.has(key))];
+  refreshWindows();
 }
 
 /**
