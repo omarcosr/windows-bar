@@ -1,8 +1,9 @@
-import { threadsafeCallback, threadsafeComObject, type ThreadsafeCallback, type ThreadsafeComObject } from "@tarve/core";
+import { openPluginLibrary, threadsafeCallback, threadsafeComObject, type ThreadsafeCallback, type ThreadsafeComObject } from "@tarve/core";
 import { CFunction, dlopen, read, toArrayBuffer, type Pointer, FfiUnsupported } from "./ffi";
 import { decodeWide, encodeWide } from "./wide";
+import { worker } from "./win32";
 
-/** Volume (Core Audio over raw COM vtables), network and keyboard layout, through plain FFI. */
+/** Volume (Core Audio over raw COM vtables), network and keyboard layout, through plain FFI; the WLAN service on async FFI workers. */
 
 const ole32 = dlopen("ole32.dll", {
   CoInitializeEx: { args: ["ptr", "u32"], returns: "i32" },
@@ -32,13 +33,22 @@ const user32 = dlopen("user32.dll", {
 const kernel32 = dlopen("kernel32.dll", {
   GetLocaleInfoW: { args: ["u32", "u32", "ptr", "i32"], returns: "i32" },
 });
-const wlanapi = dlopen("wlanapi.dll", {
-  WlanOpenHandle: { args: ["u32", "ptr", "ptr", "ptr"], returns: "u32" },
-  WlanEnumInterfaces: { args: ["ptr", "ptr", "ptr"], returns: "u32" },
-  WlanQueryInterface: { args: ["ptr", "ptr", "u32", "ptr", "ptr", "ptr", "ptr"], returns: "u32" },
-  WlanRegisterNotification: { args: ["ptr", "u32", "i32", "ptr", "ptr", "ptr", "ptr"], returns: "u32" },
-  WlanFreeMemory: { args: ["ptr"], returns: "void" },
-});
+/** The WLAN service answers over RPC and stalls while it scans. */
+const openWlan = () =>
+  openPluginLibrary(
+    "wlanapi.dll",
+    {
+      WlanOpenHandle: { args: ["u32", "ptr", "buffer", "buffer"], returns: "u32", async: true },
+      WlanEnumInterfaces: { args: ["ptr", "ptr", "buffer"], returns: "u32", async: true },
+      WlanQueryInterface: { args: ["ptr", "buffer", "u32", "ptr", "buffer", "buffer", "ptr"], returns: "u32", async: true },
+      WlanRegisterNotification: { args: ["ptr", "u32", "i32", "ptr", "ptr", "ptr", "ptr"], returns: "u32", async: true },
+      WlanFreeMemory: { args: ["ptr"], returns: "void", async: true },
+    },
+    "windows-bar",
+  ).symbols;
+const wlanQueries = worker(openWlan);
+/** Registration on a worker of its own: the first one waits ~400 ms, and Wi-Fi reads must not queue behind it. */
+const wlanNotifications = worker(openWlan);
 
 // ---------- COM ----------
 
@@ -382,14 +392,14 @@ const hint = new Uint8Array(16);
 const ifIndex = new Uint32Array(1);
 const ifRow = new Uint8Array(1352);
 
-let wlan: number | null | undefined;
+let wlan: Promise<number | null> | undefined;
 
-function wlanHandle(): number | null {
-  if (wlan === undefined) {
+function wlanHandle(): Promise<number | null> {
+  wlan ??= (async () => {
     const version = new Uint32Array(1);
     const handle = new BigUint64Array(1);
-    wlan = wlanapi.symbols.WlanOpenHandle(2, null, new Uint8Array(version.buffer), new Uint8Array(handle.buffer)) === 0 ? Number(handle[0]) : null;
-  }
+    return (await wlanQueries().WlanOpenHandle(2, null, version, handle)) === 0 ? Number(handle[0]) : null;
+  })();
   return wlan;
 }
 
@@ -397,12 +407,12 @@ function wlanHandle(): number | null {
  * Signal quality and SSID of the connected Wi-Fi interface, from the WLAN service (the source the
  * taskbar's network icon uses): WlanQueryInterface(wlan_intf_opcode_current_connection).
  */
-function readWifi(): { signal: number; name: string } {
-  const W = wlanapi.symbols;
-  const handle = wlanHandle();
+async function readWifi(): Promise<{ signal: number; name: string }> {
+  const handle = await wlanHandle();
   if (!handle) return { signal: 100, name: "" };
+  const W = wlanQueries();
   const list = new BigUint64Array(1);
-  if (W.WlanEnumInterfaces(handle, null, new Uint8Array(list.buffer)) !== 0 || !list[0]) return { signal: 100, name: "" };
+  if ((await W.WlanEnumInterfaces(handle, null, list)) !== 0 || !list[0]) return { signal: 100, name: "" };
   const interfaces = Number(list[0]);
   try {
     const count = read.u32(interfaces, 0);
@@ -413,7 +423,7 @@ function readWifi(): { signal: number; name: string } {
       const guid = new Uint8Array(toArrayBuffer(item, 0, 16));
       const size = new Uint32Array(1);
       const data = new BigUint64Array(1);
-      if (W.WlanQueryInterface(handle, guid, 7, null, new Uint8Array(size.buffer), new Uint8Array(data.buffer), null) !== 0 || !data[0]) continue;
+      if ((await W.WlanQueryInterface(handle, guid, 7, null, size, data, null)) !== 0 || !data[0]) continue;
       const attributes = Number(data[0]);
       try {
         // WLAN_CONNECTION_ATTRIBUTES: the association attributes start at 520 (SSID length, SSID
@@ -422,16 +432,16 @@ function readWifi(): { signal: number; name: string } {
         const name = new TextDecoder().decode(new Uint8Array(toArrayBuffer(attributes, 524, length)));
         return { signal: read.u32(attributes, 576), name };
       } finally {
-        W.WlanFreeMemory(attributes);
+        await W.WlanFreeMemory(attributes);
       }
     }
   } finally {
-    W.WlanFreeMemory(interfaces);
+    await W.WlanFreeMemory(interfaces);
   }
   return { signal: 100, name: "" };
 }
 
-export function readNetwork(): { kind: NetworkKind; internet: boolean; signal: number; name: string } {
+export async function readNetwork(): Promise<{ kind: NetworkKind; internet: boolean; signal: number; name: string }> {
   let internet = true;
   if (iphlpapi.symbols.GetNetworkConnectivityHint(hint) === 0) {
     const level = new DataView(hint.buffer).getInt32(0, true);
@@ -455,7 +465,7 @@ export function readNetwork(): { kind: NetworkKind; internet: boolean; signal: n
   if (!hardware) type = physicalType() || type;
   if (type === 71) {
     if (network && !network.wlan) watchWlan(network);
-    return { kind: "wifi", internet, ...readWifi() };
+    return { kind: "wifi", internet, ...(await readWifi()) };
   }
   return { kind: type === 6 ? "ethernet" : "other", internet, signal: 100, name: "" };
 }
@@ -506,17 +516,25 @@ function startNetwork() {
  * once the route to the internet goes through Wi-Fi (readNetwork), never on a wired PC.
  */
 function watchWlan(state: NetworkWatch) {
-  const handle = wlanHandle();
   state.wlan = true;
-  if (!handle) return;
-  if (wlanapi.symbols.WlanRegisterNotification(handle, 0x8 | 0x10 /* ACM | MSM */, 1, state.callback(), null, null, null) !== 0) state.callbacks.pop()?.close();
+  wlanHandle()
+    .then(async (handle) => {
+      // Stopped (or restarted) while the handle opened.
+      if (!handle || network !== state) return;
+      if ((await wlanNotifications().WlanRegisterNotification(handle, 0x8 | 0x10 /* ACM | MSM */, 1, state.callback(), null, null, null)) !== 0) state.callbacks.pop()?.close();
+    })
+    .catch((error) => console.error("[network]", error));
 }
 
 function stopNetwork() {
   if (!network) return;
   clearTimeout(network.timer);
   for (const handle of network.handles) if (handle) iphlpapi.symbols.CancelMibChangeNotify2(Number(handle));
-  if (network.wlan && wlan) wlanapi.symbols.WlanRegisterNotification(wlan, 0 /* WLAN_NOTIFICATION_SOURCE_NONE */, 0, null, null, null, null);
+  // Queued after any registration still on its way; a closed callback stays safe to call until then.
+  if (network.wlan)
+    wlanHandle()
+      .then((handle) => handle && wlanNotifications().WlanRegisterNotification(handle, 0 /* WLAN_NOTIFICATION_SOURCE_NONE */, 0, null, null, null, null))
+      .catch((error) => console.error("[network]", error));
   for (const callback of network.callbacks) callback.close();
   network = null;
 }

@@ -1,4 +1,4 @@
-import { actions, brightnessPoller, changeBrightness } from "../../../services/actions-state";
+import { actions, brightnessPoller, changeBrightness, stepBrightness } from "../../../services/actions-state";
 import { launch } from "../../../services/windows";
 import { ui } from "../../../theme";
 import { HoverTip } from "../../../menu/hover-tip";
@@ -31,7 +31,7 @@ export default defineWidget({
     const demo = preview && actions.brightnessSource !== "panel" && actions.brightnessSource !== "ddc";
     const level = demo ? 70 : actions.brightness;
     const size = ui.tile.control;
-    const step = (delta: number) => () => !preview && changeBrightness(actions.brightness + delta);
+    const step = (delta: number) => () => !preview && stepBrightness(delta);
     const tip = () => [t("widgets.actions.brightness.brightness3", { p0: actions.brightness }), actions.brightnessSource === "ddc" ? "Monitor (DDC/CI)" : t("widgets.actions.brightness.builtInDisplay")];
     return (
       <HoverTip id={`tip:${ctx.instanceId}:brightness`} tip={tip} disabled={preview}>

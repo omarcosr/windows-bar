@@ -2,6 +2,7 @@ import { messageWindow, threadsafeCallback, type MessageWindow, type MessageWind
 import { existsSync } from "node:fs";
 import { dlopen } from "./ffi.ts";
 import { encodeWide } from "./wide.ts";
+import { appBarMessageAsync } from "./win32.ts";
 import { onExit } from "../services/exit.ts";
 
 /**
@@ -109,6 +110,13 @@ export const HSHELL = {
   LANGUAGE: 8,
   /** A WM_APPCOMMAND no window handled (media, volume and microphone keys); hwnd carries its lParam. */
   APPCOMMAND: 12,
+  /**
+   * A window entered or left full screen (undocumented values, named by the community). They come
+   * also when the foreground changes before GetForegroundWindow reports it, and when a window leaves
+   * full screen in place.
+   */
+  FULLSCREENENTER: 53,
+  FULLSCREENEXIT: 54,
   RUDEAPPACTIVATED: 0x8004,
   FLASH: 0x8006,
 } as const;
@@ -782,7 +790,7 @@ export function startShellEvents(onEvent: (event: ShellEvent) => void) {
   a.setUint32(0, 48, true);
   a.setBigUint64(8, core.hwnd, true);
   a.setUint32(16, APPBAR_CALLBACK, true);
-  registerAppBar = () => shell.symbols.SHAppBarMessage(0 /* ABM_NEW */, abd);
+  registerAppBar = () => void appBarMessageAsync(0 /* ABM_NEW */, abd).catch((error) => console.error("[shell-events] AppBar", error));
   registerAppBar();
   closers.push(() => shell.symbols.SHAppBarMessage(1 /* ABM_REMOVE */, abd));
   // Every percent of charge and every plug/unplug, as the taskbar's battery icon follows them; the panel

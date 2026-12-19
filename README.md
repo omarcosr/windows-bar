@@ -110,8 +110,7 @@ Instale txiki com `winget install Saghul.TxikiJS` e reabra o terminal. O runner 
 
 **Limitações restantes:**
 - **AppBar:** a reserva do dock usa `app.appBar(edge, { size, overlap })` (Tarve 0.13.3+). Só o estado da barra do Explorer (`ABM_GETSTATE`/`ABM_SETSTATE`) continua via Win32, encaminhado ao Explorer quando o tray host está ativo.
-- **gap do Tarve — shim txiki:** o `Buffer` não implementa UTF-16LE; o adaptador local `encodeWide`/`decodeWide` continua necessário. `spawn` com `windowsHide` sem `detached` derruba o processo (0xC0000005), então `output()` usa `CreateProcessW` próprio. (`process.pid` e o `spawn` detached já vêm do Tarve.)
-- **gap do Tarve — APIs específicas do Windows:** thumbnails DWM, Aero Peek e exclusão do preview do Peek continuam via FFI, não por uma API de alto nível do Tarve.
+- **Gaps do Tarve:** limitações e bugs do Tarve que afetam o dock, com os contornos usados aqui, ficam em [docs/tarve-gaps.md](docs/tarve-gaps.md).
 - **Validação pendente, não gap comprovado do Tarve:** aparência e interações da GUI (incluindo volume, ícones, Peek, bandeja, badges e seleção de thumbnails), shell-events, fullscreen, multimonitor e atualização real/entre runtimes ainda requerem homologação. `DockVisible=false` nos ensaios não permite aprovar a apresentação.
 
 Build/release aprovado não equivale a homologação para uso diário. Evidências e checklist em [STEP7-RUNTIME-TESTS.md](STEP7-RUNTIME-TESTS.md#tarve-0132).

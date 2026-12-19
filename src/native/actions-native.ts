@@ -1,5 +1,7 @@
+import { openPluginLibrary } from "@tarve/core";
 import { CFunction, dlopen, read, toArrayBuffer, FfiUnsupported, type Pointer } from "./ffi";
 import { decodeWide, encodeWide } from "./wide";
+import { worker } from "./win32";
 
 /*
  * Native side of the "actions" widgets, each through the API the Windows shell itself uses:
@@ -16,20 +18,9 @@ const ole32 = dlopen("ole32.dll", {
 });
 const user32 = dlopen("user32.dll", {
   GetDesktopWindow: { args: [], returns: "ptr" },
-  SendMessageTimeoutW: { args: ["ptr", "u32", "u64", "ptr", "u32", "u32", "ptr"], returns: "i64" },
   MonitorFromPoint: { args: ["i64", "u32"], returns: "ptr" },
 });
-const dxva2 = dlopen("dxva2.dll", {
-  GetNumberOfPhysicalMonitorsFromHMONITOR: { args: ["ptr", "ptr"], returns: "i32" },
-  GetPhysicalMonitorsFromHMONITOR: { args: ["ptr", "u32", "ptr"], returns: "i32" },
-  DestroyPhysicalMonitors: { args: ["u32", "ptr"], returns: "i32" },
-  GetMonitorBrightness: { args: ["i64", "ptr", "ptr", "ptr"], returns: "i32" },
-  SetMonitorBrightness: { args: ["i64", "u32"], returns: "i32" },
-});
 const kernel32 = dlopen("kernel32.dll", {
-  CreateFileW: { args: ["ptr", "u32", "u32", "ptr", "u32", "u32", "ptr"], returns: "i64" },
-  DeviceIoControl: { args: ["i64", "u32", "ptr", "u32", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
-  CloseHandle: { args: ["i64"], returns: "i32" },
   GetSystemPowerStatus: { args: ["ptr"], returns: "i32" },
   GetLogicalDrives: { args: [], returns: "u32" },
   GetDriveTypeW: { args: ["ptr"], returns: "u32" },
@@ -43,6 +34,7 @@ const shell32 = dlopen("shell32.dll", {
   SHEmptyRecycleBinW: { args: ["ptr", "ptr", "u32"], returns: "i32" },
   SHGetKnownFolderPath: { args: ["ptr", "u32", "ptr", "ptr"], returns: "i32" },
 });
+
 
 // ---------- COM ----------
 
@@ -106,6 +98,35 @@ function takeString(out: BigUint64Array): string {
 // ---------- Brightness ----------
 
 export type BrightnessSource = "panel" | "ddc";
+export type Brightness = { source: BrightnessSource; level: number };
+
+/** The panel's IOCTLs go through its driver and DDC/CI over I2C (tens of ms a call): both on async FFI workers. */
+const panelWorker = worker(
+  () =>
+    openPluginLibrary(
+      "kernel32.dll",
+      {
+        CreateFileW: { args: ["buffer", "u32", "u32", "ptr", "u32", "u32", "ptr"], returns: "i64", async: true },
+        DeviceIoControl: { args: ["i64", "u32", "buffer", "u32", "buffer", "u32", "buffer", "ptr"], returns: "i32", async: true },
+        CloseHandle: { args: ["i64"], returns: "i32", async: true },
+      },
+      "windows-bar",
+    ).symbols,
+);
+const ddcWorker = worker(
+  () =>
+    openPluginLibrary(
+      "dxva2.dll",
+      {
+        GetNumberOfPhysicalMonitorsFromHMONITOR: { args: ["ptr", "buffer"], returns: "i32", async: true },
+        GetPhysicalMonitorsFromHMONITOR: { args: ["ptr", "u32", "buffer"], returns: "i32", async: true },
+        DestroyPhysicalMonitors: { args: ["u32", "buffer"], returns: "i32", async: true },
+        GetMonitorBrightness: { args: ["i64", "buffer", "buffer", "buffer"], returns: "i32", async: true },
+        SetMonitorBrightness: { args: ["i64", "u32"], returns: "i32", async: true },
+      },
+      "windows-bar",
+    ).symbols,
+);
 
 /** AC power: the panel IOCTL keeps one level for AC and one for battery. */
 function onAc() {
@@ -118,113 +139,140 @@ const IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS = 0x230498;
 const IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS = 0x23049c;
 
 /** The built-in panel's brightness device (\\.\LCD), opened per call. */
-function withPanel<T>(fn: (handle: bigint) => T): T | null {
-  const handle = BigInt(kernel32.symbols.CreateFileW(encodeWide("\\\\.\\LCD"), 0xc0000000, 3, null, 3 /* OPEN_EXISTING */, 0, null));
+async function withPanel<T>(fn: (handle: bigint) => Promise<T>): Promise<T | null> {
+  const K = panelWorker();
+  const handle = await K.CreateFileW(encodeWide("\\\\.\\LCD"), 0xc0000000, 3, null, 3 /* OPEN_EXISTING */, 0, null);
   if (handle === -1n || handle === 0n) return null;
   try {
-    return fn(handle);
+    return await fn(handle);
   } finally {
-    kernel32.symbols.CloseHandle(handle);
+    await K.CloseHandle(handle);
   }
 }
 
-function panelLevels(handle: bigint): number[] {
+async function panelLevels(handle: bigint): Promise<number[]> {
   const levels = new Uint8Array(256);
   const size = new Uint32Array(1);
-  if (!kernel32.symbols.DeviceIoControl(handle, IOCTL_VIDEO_QUERY_SUPPORTED_BRIGHTNESS, null, 0, levels, 256, new Uint8Array(size.buffer), null)) return [];
+  if (!(await panelWorker().DeviceIoControl(handle, IOCTL_VIDEO_QUERY_SUPPORTED_BRIGHTNESS, null, 0, levels, 256, size, null))) return [];
   return [...levels.slice(0, size[0])].sort((a, b) => a - b);
 }
 
-function readPanel(): number | null {
-  return withPanel((handle) => {
+function readPanel(): Promise<number | null> {
+  return withPanel(async (handle) => {
     const value = new Uint8Array(3);
     const size = new Uint32Array(1);
-    if (!kernel32.symbols.DeviceIoControl(handle, IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS, null, 0, value, 3, new Uint8Array(size.buffer), null)) return null;
+    if (!(await panelWorker().DeviceIoControl(handle, IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS, null, 0, value, 3, size, null))) return null;
     return onAc() ? value[1]! : value[2]!;
   });
 }
 
-function setPanel(level: number): boolean {
+async function setPanel(level: number): Promise<boolean> {
   return (
-    withPanel((handle) => {
-      const levels = panelLevels(handle);
+    (await withPanel(async (handle) => {
+      const levels = await panelLevels(handle);
       // Snap to a level the panel supports.
       const target = levels.length ? levels.reduce((best, l) => (Math.abs(l - level) < Math.abs(best - level) ? l : best), levels[0]!) : level;
       const ac = onAc();
       const value = new Uint8Array([ac ? 1 /* DISPLAYPOLICY_AC */ : 2 /* DISPLAYPOLICY_DC */, ac ? target : 0, ac ? 0 : target]);
       const size = new Uint32Array(1);
-      return !!kernel32.symbols.DeviceIoControl(handle, IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS, value, 3, null, 0, new Uint8Array(size.buffer), null);
-    }) ?? false
+      return !!(await panelWorker().DeviceIoControl(handle, IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS, value, 3, null, 0, size, null));
+    })) ?? false
   );
 }
 
 /** DDC/CI monitors of the primary display (PHYSICAL_MONITOR: HANDLE + WCHAR[128], packed). */
-function withDdc<T>(fn: (handles: bigint[]) => T): T | null {
+async function withDdc<T>(fn: (handles: bigint[]) => Promise<T>): Promise<T | null> {
   const monitor = user32.symbols.MonitorFromPoint(0, 1 /* MONITOR_DEFAULTTOPRIMARY */);
   if (!monitor) return null;
+  const D = ddcWorker();
   const count = new Uint32Array(1);
-  if (!dxva2.symbols.GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, new Uint8Array(count.buffer)) || !count[0]) return null;
+  if (!(await D.GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, count)) || !count[0]) return null;
   const list = new Uint8Array(count[0] * 264);
-  if (!dxva2.symbols.GetPhysicalMonitorsFromHMONITOR(monitor, count[0], list)) return null;
+  if (!(await D.GetPhysicalMonitorsFromHMONITOR(monitor, count[0], list))) return null;
   try {
     const view = new DataView(list.buffer);
-    return fn(Array.from({ length: count[0] }, (_, i) => view.getBigUint64(i * 264, true)));
+    return await fn(Array.from({ length: count[0] }, (_, i) => view.getBigUint64(i * 264, true)));
   } finally {
-    dxva2.symbols.DestroyPhysicalMonitors(count[0], list);
+    await D.DestroyPhysicalMonitors(count[0], list);
   }
 }
 
-function ddcRange(handle: bigint) {
+async function ddcRange(handle: bigint) {
   const v = new Uint32Array(3);
   const at = (i: number) => new Uint8Array(v.buffer, i * 4, 4);
-  if (!dxva2.symbols.GetMonitorBrightness(handle, at(0), at(1), at(2)) || v[2]! <= v[0]!) return null;
+  if (!(await ddcWorker().GetMonitorBrightness(handle, at(0), at(1), at(2))) || v[2]! <= v[0]!) return null;
   return { min: v[0]!, current: v[1]!, max: v[2]! };
 }
 
-function readDdc(): number | null {
-  return withDdc((handles) => {
+function readDdc(): Promise<number | null> {
+  return withDdc(async (handles) => {
     for (const handle of handles) {
-      const range = ddcRange(handle);
+      const range = await ddcRange(handle);
       if (range) return Math.round(((range.current - range.min) / (range.max - range.min)) * 100);
     }
     return null;
   });
 }
 
-function setDdc(level: number): boolean {
+async function setDdc(level: number): Promise<boolean> {
   return (
-    withDdc((handles) => {
+    (await withDdc(async (handles) => {
       let ok = false;
       for (const handle of handles) {
-        const range = ddcRange(handle);
-        if (range && dxva2.symbols.SetMonitorBrightness(handle, Math.round(range.min + (level / 100) * (range.max - range.min)))) ok = true;
+        const range = await ddcRange(handle);
+        if (range && (await ddcWorker().SetMonitorBrightness(handle, Math.round(range.min + (level / 100) * (range.max - range.min))))) ok = true;
       }
       return ok;
-    }) ?? false
+    })) ?? false
   );
 }
 
-/** Brightness (0..100) of the built-in panel, else of the primary DDC/CI monitor; null when neither answers. */
-export function readBrightness(): { source: BrightnessSource; level: number } | null {
-  try {
-    const panel = readPanel();
-    if (panel !== null) return { source: "panel", level: panel };
-    const ddc = readDdc();
-    return ddc === null ? null : { source: "ddc", level: ddc };
-  } catch (error) {
+let brightnessTurn: Promise<unknown> = Promise.resolve();
+
+/** Brightness work runs one call sequence at a time, so a read never interleaves with a set. */
+function inTurn<T>(work: () => Promise<T>, fallback: T): Promise<T> {
+  const next = brightnessTurn.then(work).catch((error) => {
     console.error("[actions] brilho", error);
-    return null;
-  }
+    return fallback;
+  });
+  brightnessTurn = next;
+  return next;
 }
 
-export function setBrightness(source: BrightnessSource, level: number): boolean {
+/** Brightness (0..100) of the built-in panel, else of the primary DDC/CI monitor; null when neither answers. */
+export function readBrightness(): Promise<Brightness | null> {
+  return inTurn(async (): Promise<Brightness | null> => {
+    const panel = await readPanel();
+    if (panel !== null) return { source: "panel", level: panel };
+    const ddc = await readDdc();
+    return ddc === null ? null : { source: "ddc", level: ddc };
+  }, null);
+}
+
+type SetRequest = { source: BrightnessSource; level: number; done: Promise<boolean> };
+let waitingSet: SetRequest | null = null;
+
+/**
+ * Sets run one at a time: requests made while one runs merge into a single next set at the last
+ * level asked for, and all of them resolve with its result.
+ */
+export function setBrightness(source: BrightnessSource, level: number): Promise<boolean> {
   const value = Math.round(Math.max(0, Math.min(100, level)));
-  try {
-    return source === "panel" ? setPanel(value) : setDdc(value);
-  } catch (error) {
-    console.error("[actions] brilho", error);
-    return false;
+  if (waitingSet) {
+    waitingSet.source = source;
+    waitingSet.level = value;
+    return waitingSet.done;
   }
+  const request: SetRequest = {
+    source,
+    level: value,
+    done: inTurn(() => {
+      waitingSet = null;
+      return request.source === "panel" ? setPanel(request.level) : setDdc(request.level);
+    }, false),
+  };
+  waitingSet = request;
+  return request.done;
 }
 
 // ---------- Light / dark theme ----------
@@ -258,9 +306,22 @@ export function setLightTheme(light: boolean): boolean {
   for (const name of ["AppsUseLightTheme", "SystemUsesLightTheme"]) {
     if (advapi32.symbols.RegSetKeyValueW(HKCU, PERSONALIZE, encodeWide(name), 4 /* REG_DWORD */, new Uint8Array(value.buffer), 4) !== 0) ok = false;
   }
-  const result = new Uint8Array(8);
-  user32.symbols.SendMessageTimeoutW(0xffff /* HWND_BROADCAST */, 0x1a /* WM_SETTINGCHANGE */, 0n, encodeWide("ImmersiveColorSet"), 0x2 /* SMTO_ABORTIFHUNG */, 200, result);
+  broadcastColorSet().catch((error) => console.error("[actions] tema", error));
   return ok;
+}
+
+/** The broadcast waits on every top-level window (200 ms each at most): on an async FFI worker. */
+const broadcastWorker = worker(
+  () =>
+    openPluginLibrary(
+      "user32.dll",
+      { SendMessageTimeoutW: { args: ["ptr", "u32", "u64", "buffer", "u32", "u32", "buffer"], returns: "i64", async: true } },
+      "windows-bar",
+    ).symbols,
+);
+
+async function broadcastColorSet() {
+  await broadcastWorker().SendMessageTimeoutW(0xffff /* HWND_BROADCAST */, 0x1a /* WM_SETTINGCHANGE */, 0n, encodeWide("ImmersiveColorSet"), 0x2 /* SMTO_ABORTIFHUNG */, 200, new Uint8Array(8));
 }
 
 // ---------- Touch keyboard ----------

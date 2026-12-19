@@ -470,8 +470,10 @@ export function startTrayHost(h: TrayHostHandlers) {
       }
     },
   });
-  keepTrayOnTop();
-  broadcastTaskbarCreated();
+  // The broadcast goes once our tray is the one FindWindow finds, or apps re-add their icons to Explorer's.
+  Promise.resolve(keepTrayOnTop(setWindowPosOffThread))
+    .catch((error) => console.error("[tray]", error))
+    .finally(broadcastTaskbarCreated);
 }
 
 export function stopTrayHost() {
@@ -531,7 +533,9 @@ function notifyIcon(icon: IconOwner, event: number, at: { x: number; y: number }
   const v4 = icon.version >= 4;
   const wParam = v4 ? BigInt((((at.y & 0xffff) << 16) | (at.x & 0xffff)) >>> 0) : BigInt(icon.uid >>> 0);
   const lParam = v4 ? (((icon.uid & 0xffff) << 16) | event) >>> 0 : event;
-  U.SendNotifyMessageW(icon.hwnd as unknown as Pointer, icon.callback, wParam, lParam);
+  // Posted, not sent: only a posted message carries the cursor position GetMessagePos reports
+  // (NVIDIA's GPU activity icon places its popup there).
+  postMessage(icon.hwnd as unknown as Pointer, icon.callback, wParam, BigInt(lParam));
 }
 
 /**

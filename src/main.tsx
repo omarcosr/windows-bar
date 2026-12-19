@@ -25,6 +25,7 @@ import { run, sleep } from "./runtime/proc";
 import { watchAppColor } from "./services/app-color";
 import { migrateAutostart, readAutostart, setAutostart } from "./services/autostart";
 import { exitApp } from "./services/exit";
+import { watchStalls } from "./services/stall-log";
 import { dockAlign, dockEdge, dockVertical, onTaskbarPrefsChange, watchTaskbarPrefs } from "./services/taskbar-prefs";
 import { checkNow, restartToUpdate, startUpdater, updateNow, updater } from "./services/updater";
 import { clearFlashing, launch, markFlashing, noteForeground, scheduleRefresh, windowGone, windowShown } from "./services/windows";
@@ -88,6 +89,7 @@ for (let i = 0; instance && !instance.primary && !windowExists(DOCK_TITLE) && i 
 if (!instance?.primary) exitApp(instance ? 0 : 1);
 const primary = instance;
 holdDock();
+watchStalls();
 
 let dockWindow: DockWindow | undefined;
 let pendingSize: [number, number] | undefined;
@@ -137,7 +139,6 @@ function openBarMenu() {
   hidePreview(true);
   hidePeek();
   showDockMenu({
-    title: "WindowsBar",
     sections: [
       [
         { label: t("app.taskManager"), icon: glyph.activity, onSelect: () => launch("taskmgr.exe") },
@@ -232,7 +233,7 @@ const followScale = (screens: readonly ScreenInfo[]) => {
 void app.screens().then(({ screens }) => followScale(screens));
 app.onScreensChange(followScale);
 
-watchTaskbarPrefs();
+const taskbarMeasured = watchTaskbarPrefs();
 /**
  * Covers the 1–2 px frame line of the app above the strip. Constant while the strip is on, also
  * while no colour is known yet, so the dock never shifts when the colour comes and goes.
@@ -291,6 +292,9 @@ startShellEvents((event) => {
       clearFlashing(event.hwnd);
       dockWindow?.checkFullscreen();
       return scheduleRefresh();
+    case HSHELL.FULLSCREENENTER:
+    case HSHELL.FULLSCREENEXIT:
+      return dockWindow?.checkFullscreen();
     case HSHELL.WINDOWCREATED:
       return windowShown(event.hwnd);
     case HSHELL.WINDOWDESTROYED:
@@ -317,6 +321,9 @@ if (!explorerTray()) {
     if (explorerTray()) done();
   });
 }
+// The strip is reserved at the taskbar's height from the start: applyNative only follows changes
+// once the windows below are open.
+await taskbarMeasured;
 // Settings changed in the gallery (saved) or in Windows (taskbar alignment, height) apply to the
 // native window right away; nothing is polled.
 let applied = JSON.stringify(nativeOptions());

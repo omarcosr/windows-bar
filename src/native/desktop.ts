@@ -1,9 +1,27 @@
+import { openPluginLibrary } from "@tarve/core";
 import { CFunction, dlopen, read } from "./ffi";
 import { followForeground, onShellEvent } from "./shell-events";
 import { exePathOf, explorerTray, windowClass as classOf, foregroundWindow, tapKey, tapKeys, VK, windowPid, type HWND } from "./win32";
 
+let commandWorker: ReturnType<typeof openCommandWorker> | undefined;
+/** Its own worker: a command waits on Explorer's thread (up to its timeout) without holding other queues. */
+function openCommandWorker() {
+  return openPluginLibrary(
+    "user32.dll",
+    { SendMessageTimeoutW: { args: ["ptr", "u32", "u64", "i64", "u32", "u32", "buffer"], returns: "i64", async: true } },
+    "windows-bar-commands",
+  ).symbols;
+}
+
+/** WM_COMMAND to Explorer's taskbar window; true when delivered (the LRESULT is normally zero). */
+async function trayCommand(id: number): Promise<boolean> {
+  const tray = explorerTray();
+  if (!tray) return false;
+  commandWorker ??= openCommandWorker();
+  return !!(await commandWorker.SendMessageTimeoutW(tray, 0x111 /* WM_COMMAND */, BigInt(id), 0n, 0x2 | 0x20 /* SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT */, 500, new Uint8Array(8)));
+}
+
 const user32 = dlopen("user32.dll", {
-  SendMessageTimeoutW: { args: ["ptr", "u32", "u64", "i64", "u32", "u32", "ptr"], returns: "i64" },
   PostMessageW: { args: ["ptr", "u32", "u64", "i64"], returns: "i32" },
   AllowSetForegroundWindow: { args: ["u32"], returns: "i32" },
   SetForegroundWindow: { args: ["ptr"], returns: "i32" },
@@ -73,13 +91,9 @@ function toggleDesktopCom(): boolean {
 }
 
 /** Toggle the Explorer desktop without synthetic keyboard input or our own tray host. */
-export function toggleDesktop(): boolean {
+export async function toggleDesktop(): Promise<boolean> {
   try {
-    const tray = explorerTray();
-    const result = new Uint8Array(8);
-    // WM_COMMAND 407. Success is delivery, not LRESULT (which is normally zero).
-    if (tray && user32.symbols.SendMessageTimeoutW(tray, 0x111, 407n, 0n,
-      0x2 | 0x20 /* SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT */, 500, result)) return true;
+    if (await trayCommand(407)) return true;
     return toggleDesktopCom();
   } catch (error) {
     console.error("[desktop] Não foi possível alternar a área de trabalho", error);
@@ -105,13 +119,6 @@ export function openUri(uri: string, directory?: string, verb = "open"): boolean
   }
 }
 
-/** Sends a command to Explorer's taskbar window; success is delivery. */
-function trayCommand(id: number): boolean {
-  const tray = explorerTray();
-  const result = new Uint8Array(8);
-  return !!tray && !!user32.symbols.SendMessageTimeoutW(tray, 0x111 /* WM_COMMAND */, BigInt(id), 0n, 0x2 | 0x20, 500, result);
-}
-
 /** The Start button: SC_TASKLIST to Explorer's taskbar opens the Start menu, or closes it when open. */
 export function openStartMenu() {
   const tray = explorerTray();
@@ -119,8 +126,8 @@ export function openStartMenu() {
 }
 
 /** The Run dialog (Explorer's own File > Run command). */
-export function openRunDialog() {
-  if (!trayCommand(401)) tapKeys(VK.LWIN, 0x52 /* R */);
+export async function openRunDialog() {
+  if (!(await trayCommand(401).catch(() => false))) tapKeys(VK.LWIN, 0x52 /* R */);
 }
 
 /*

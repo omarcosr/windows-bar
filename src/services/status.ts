@@ -36,9 +36,17 @@ function refreshBattery() {
   assign({ hasBattery: power.hasBattery, battery: power.percent, charging: power.charging });
 }
 
+let networkReads = 0;
+
+/** Wi-Fi answers later than a cable (the WLAN service): of overlapping reads only the newest is shown. */
 function refreshNetwork() {
-  const net = readNetwork();
-  assign({ network: net.kind, internet: net.internet, signal: net.signal, ssid: net.name });
+  const read = ++networkReads;
+  readNetwork().then(
+    (net) => {
+      if (read === networkReads) assign({ network: net.kind, internet: net.internet, signal: net.signal, ssid: net.name });
+    },
+    (error) => console.error("[network]", error),
+  );
 }
 
 function applyVolume(volume: EndpointState | null) {

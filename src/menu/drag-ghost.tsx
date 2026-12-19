@@ -84,7 +84,7 @@ function raise() {
   if (!needsRaise || !handle) return;
   needsRaise = false;
   const native = handle.nativeHandle();
-  if (native) raiseTopmost(Number(native) as HWND);
+  if (native) raiseTopmost(Number(native) as HWND).catch((error) => console.error("[drag-ghost]", error));
 }
 
 /** Another topmost window (the flyout the arrow opens under a drag) came up: keep the copy above it. */

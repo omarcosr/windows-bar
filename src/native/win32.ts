@@ -10,7 +10,6 @@ import { encodeWide, decodeWide } from "./wide";
 const user32 = dlopen("user32.dll", {
   FindWindowExW: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "ptr" },
   GetShellWindow: { args: [], returns: "ptr" },
-  SetWindowPos: { args: ["ptr", "i64", "i32", "i32", "i32", "i32", "u32"], returns: "i32" },
   EnumWindows: { args: ["function", "ptr"], returns: "i32" },
   IsWindowVisible: { args: ["ptr"], returns: "i32" },
   IsIconic: { args: ["ptr"], returns: "i32" },
@@ -77,7 +76,7 @@ const shell32 = dlopen("shell32.dll", {
  * Tarve's async FFI: each library gets a native worker that runs its calls one at a time, in
  * order, while the JS thread goes on. Opened on first use.
  */
-function worker<T>(open: () => T): () => T {
+export function worker<T>(open: () => T): () => T {
   let symbols: T | undefined;
   return () => (symbols ??= open());
 }
@@ -276,7 +275,7 @@ function appBarMessage(message: number, data: Uint8Array) {
 }
 
 /** SHAppBarMessage waits for Explorer's thread (90-500 ms while it is busy): this one runs on the shell32 worker. */
-function appBarMessageAsync(message: number, data: Uint8Array): Promise<bigint> {
+export function appBarMessageAsync(message: number, data: Uint8Array): Promise<bigint> {
   const call = () => shellWorker().SHAppBarMessage(message, data);
   return appBarRoute ? appBarRoute.runAsync(call) : call();
 }
@@ -295,10 +294,7 @@ function appBarData(lParam = 0) {
   return buf;
 }
 
-export function taskbarState(): number {
-  return Number(appBarMessage(ABM_GETSTATE, appBarData()));
-}
-
+/** Blocks on Explorer's thread: only for the session's end, when nothing queued would still run. */
 export function setTaskbarState(state: number) {
   appBarMessage(ABM_SETSTATE, appBarData(state));
 }
@@ -354,9 +350,12 @@ export function mouseButtonDown() {
   return [0x01, 0x02, 0x04].some((vk) => (U.GetAsyncKeyState(vk) & 0x8000) !== 0);
 }
 
-/** Puts a topmost window above the other topmost ones, without activating, moving or sizing it. */
-export function raiseTopmost(hwnd: HWND) {
-  U.SetWindowPos(hwnd, -1 /* HWND_TOPMOST */, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 /* SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE */);
+/**
+ * Puts a topmost window above the other topmost ones, without activating, moving or sizing it. On
+ * the user32 worker: SetWindowPos waits for the window's thread.
+ */
+export function raiseTopmost(hwnd: HWND): Promise<number> {
+  return setWindowPosOffThread(hwnd, -1 /* HWND_TOPMOST */, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 /* SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE */);
 }
 
 /** ShowWindow for another process's window without waiting for its thread (it may be busy). */

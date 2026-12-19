@@ -46,7 +46,8 @@ export interface DockMenuItem {
 }
 
 export interface DockMenuSpec {
-  title: string;
+  /** No header row when unset. */
+  title?: string;
   subtitle?: string;
   image?: ImageSource;
   sections: DockMenuItem[][];
@@ -306,30 +307,34 @@ function MenuView() {
                 background: "#1c1c1f",
               }}
             >
-              <Row style={{ align: "center", gap: 10, padding: { left: 10, right: 10, top: 8, bottom: 8 } }}>
-                {spec.image ? <Image src={spec.image} width={28} height={28} fit="contain" style={{ radius: 0 }} /> : null}
-                <Column style={{ flex: 1, gap: 1, minWidth: 0 }}>
-                  <Text
-                    size={13}
-                    weight={650}
-                    color={ui.text}
-                    style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}
-                  >
-                    {spec.title}
-                  </Text>
-                  {spec.subtitle ? (
-                    <Text size={11} color={ui.muted}>
-                      {spec.subtitle}
+              {spec.title ? (
+                <Row style={{ align: "center", gap: 10, padding: { left: 10, right: 10, top: 8, bottom: 8 } }}>
+                  {spec.image ? <Image src={spec.image} width={28} height={28} fit="contain" style={{ radius: 0 }} /> : null}
+                  <Column style={{ flex: 1, gap: 1, minWidth: 0 }}>
+                    <Text
+                      size={13}
+                      weight={650}
+                      color={ui.text}
+                      style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}
+                    >
+                      {spec.title}
                     </Text>
-                  ) : null}
-                </Column>
-              </Row>
+                    {spec.subtitle ? (
+                      <Text size={11} color={ui.muted}>
+                        {spec.subtitle}
+                      </Text>
+                    ) : null}
+                  </Column>
+                </Row>
+              ) : null}
               {spec.sections
                 .map((section, index) => ({ section, title: spec.sectionTitles?.[index] }))
                 .filter((s) => s.section.length)
                 .map(({ section, title }, index) => (
                   <Column key={index} style={{ gap: 0 }}>
-                    <View style={{ height: 1, margin: { left: 8, right: 8, top: 3, bottom: 3 }, background: "rgba(255,255,255,0.07)" }} />
+                    {spec.title || index > 0 ? (
+                      <View style={{ height: 1, margin: { left: 8, right: 8, top: 3, bottom: 3 }, background: "rgba(255,255,255,0.07)" }} />
+                    ) : null}
                     {title ? (
                       <Text size={11} weight={600} color={ui.muted} style={{ padding: { left: 10, right: 10, top: 4, bottom: 2 } }}>
                         {title}

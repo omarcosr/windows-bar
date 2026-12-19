@@ -67,27 +67,37 @@ export function toggleMicMute() {
  * the monitor), and DDC answers in tens of milliseconds over I2C: it is read again once a minute, the shown
  * value follows our own sets.
  */
-const ddcPoller = createPoller(60_000, () => {
-  const b = readBrightness();
-  assign({ brightnessSource: b?.source ?? "none", brightness: b?.level ?? 0 });
-});
+let brightnessReads = 0;
+let brightnessSets = 0;
+/** The level of the set still on its way, so steps clicked meanwhile add up. */
+let requestedBrightness: number | null = null;
+
+/** Reads the brightness into the store; a read overtaken by a newer read or by a set is dropped. */
+async function refreshBrightness() {
+  const read = ++brightnessReads;
+  const sets = brightnessSets;
+  const b = await readBrightness();
+  if (read === brightnessReads && sets === brightnessSets) assign({ brightnessSource: b?.source ?? "none", brightness: b?.level ?? 0 });
+}
+
+const ddcPoller = createPoller(60_000, refreshBrightness);
 
 export const brightnessPoller = {
   acquire(): () => void {
-    const b = readBrightness();
-    assign({ brightnessSource: b?.source ?? "none", brightness: b?.level ?? 0 });
-    let releaseDdc = b?.source === "ddc" ? ddcPoller.acquire() : null;
+    let live = true;
+    let releaseDdc: (() => void) | null = null;
+    const followDdc = () => {
+      if (live && actions.brightnessSource === "ddc") releaseDdc ??= ddcPoller.acquire();
+    };
+    void refreshBrightness().then(followDdc);
     const off = onShellEvent((event) => {
       if (event.type !== "brightness") return;
       if (actions.brightnessSource === "panel") assign({ brightness: event.level });
-      else if (actions.brightnessSource !== "ddc") {
-        // A panel that answered nothing before (driver loaded late): read it now.
-        const next = readBrightness();
-        assign({ brightnessSource: next?.source ?? "none", brightness: next?.level ?? 0 });
-        if (next?.source === "ddc") releaseDdc ??= ddcPoller.acquire();
-      }
+      // A panel that answered nothing before (driver loaded late): read it now.
+      else if (actions.brightnessSource !== "ddc") void refreshBrightness().then(followDdc);
     });
     return () => {
+      live = false;
       off();
       releaseDdc?.();
       releaseDdc = null;
@@ -95,11 +105,23 @@ export const brightnessPoller = {
   },
 };
 
+/** Shown once the device took it; while sets are on their way only the last one asked for counts. */
 export function changeBrightness(level: number) {
   const source = actions.brightnessSource;
   if (source !== "panel" && source !== "ddc") return;
   const next = Math.round(Math.max(0, Math.min(100, level)));
-  if (setBrightness(source, next)) assign({ brightness: next });
+  const set = ++brightnessSets;
+  requestedBrightness = next;
+  void setBrightness(source, next).then((ok) => {
+    if (set !== brightnessSets) return;
+    requestedBrightness = null;
+    if (ok) assign({ brightness: next });
+  });
+}
+
+/** One step from the level last asked for. */
+export function stepBrightness(delta: number) {
+  changeBrightness((requestedBrightness ?? actions.brightness) + delta);
 }
 
 // ---------- Theme ----------
@@ -118,8 +140,7 @@ export const themePoller = {
 export function toggleTheme() {
   const light = !actions.lightTheme;
   assign({ lightTheme: light });
-  // After this frame: the broadcast waits on every top-level window (200 ms each at most).
-  setTimeout(() => setLightTheme(light), 0);
+  setLightTheme(light);
 }
 
 // ---------- Touch keyboard ----------
