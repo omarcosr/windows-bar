@@ -1,7 +1,6 @@
 import { Circle, Column, Path, Pressable, Row, Svg, Text, View } from "@tarve/core";
 import { media, mediaControls, mediaPosition, openPlayer, sourceName, useMedia } from "../../../services/media";
 import { HoverTip } from "../../../menu/hover-tip";
-import { openWidgetMenuAtPointer } from "../../../dock/widget-menu";
 import type { DockMenuItem } from "../../../menu/dock-menu";
 import { devicePx, numeric, ui } from "../../../theme";
 import { RoundButton, Tile, glyphs } from "../../ui";
@@ -82,7 +81,7 @@ function TrackText(props: { title: string; artist: string; open?: () => void }) 
   );
   if (!props.open) return body;
   return (
-    <Pressable onClick={props.open} onContextMenu={openWidgetMenuAtPointer} focusable={false} style={{ flex: 1, minWidth: 0, cursor: "pointer", opacity: 1, hover: { opacity: 0.75 }, transition: { opacity: { duration: 120, easing: "easeOut" } } }}>
+    <Pressable onClick={props.open} focusable={false} style={{ flex: 1, minWidth: 0, cursor: "pointer", opacity: 1, hover: { opacity: 0.75 }, transition: { opacity: { duration: 120, easing: "easeOut" } } }}>
       {body}
     </Pressable>
   );
@@ -180,7 +179,7 @@ const nowBar = defineWidget({
       <Tile icon={<RoundButton onClick={mediaControls.playPause} background={ui.blue}>{t.playing ? glyphs.pause(14) : glyphs.play(14)}</RoundButton>} width={250} padding={{ left: 10, right: (ui.tile.height - ui.tile.control) / 2 }} gap={6}>
         <Column style={{ flex: 1, gap: 4, minWidth: 0 }}>
           {open ? (
-            <Pressable onClick={open} onContextMenu={openWidgetMenuAtPointer} focusable={false} style={{ minWidth: 0, cursor: "pointer", opacity: 1, hover: { opacity: 0.75 }, transition: { opacity: { duration: 120, easing: "easeOut" } } }}>
+            <Pressable onClick={open} focusable={false} style={{ minWidth: 0, cursor: "pointer", opacity: 1, hover: { opacity: 0.75 }, transition: { opacity: { duration: 120, easing: "easeOut" } } }}>
               {text}
             </Pressable>
           ) : (

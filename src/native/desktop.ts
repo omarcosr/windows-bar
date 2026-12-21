@@ -46,19 +46,11 @@ const ole32 = dlopen("ole32.dll", {
   CoCreateInstance: { args: ["ptr", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
 });
 
-function wide(value: string) {
-  const bytes = new Uint8Array((value.length + 1) * 2);
-  const view = new DataView(bytes.buffer);
-  for (let i = 0; i < value.length; i++) view.setUint16(i * 2, value.charCodeAt(i), true);
-  return bytes;
-}
+const wide = (value: string) => Buffer.from(`${value}\0`, "utf16le");
 
 function guid(value: string) {
-  const wide = new Uint8Array((value.length + 1) * 2);
-  const view = new DataView(wide.buffer);
-  for (let i = 0; i < value.length; i++) view.setUint16(i * 2, value.charCodeAt(i), true);
   const result = new Uint8Array(16);
-  if (ole32.symbols.CLSIDFromString(wide, result) < 0) throw new Error("Invalid shell GUID");
+  if (ole32.symbols.CLSIDFromString(wide(value), result) < 0) throw new Error("Invalid shell GUID");
   return result;
 }
 

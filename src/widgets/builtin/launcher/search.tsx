@@ -1,9 +1,8 @@
 import { Pressable, Text, View } from "@tarve/core";
 import { openRunDialog, openStartMenu } from "../../../native/desktop";
 import { launch } from "../../../services/windows";
-import { openWidgetMenuAtPointer } from "../../../dock/widget-menu";
 import { ui } from "../../../theme";
-import { HitReach, Tile, axisBox, iconLook, pressLook, trackPresses } from "../../ui";
+import { HitReach, Tile, axisBox, iconLook, pressLook } from "../../ui";
 import { defineWidget } from "../../types";
 import { SEARCH_TYPE, dockIndex, dockMetrics, inDockGroup, magnifyStyles, searchLook, searchSlots } from "../../magnify";
 import { Glyph, fluentGlyph } from "./shared";
@@ -40,8 +39,7 @@ export default defineWidget({
       ],
     },
   ],
-  setup(ctx) {
-    trackPresses(ctx);
+  setup() {
     return {};
   },
   hidden({ ctx }) {
@@ -82,10 +80,10 @@ export default defineWidget({
             ...magnify.slot,
           }}
         >
-          <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={openWidgetMenuAtPointer} />
+          <HitReach height={ui.tile.height} onClick={onClick} />
           <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, radius: 10, ...iconLook({ magnified: true }) }}>
             <View style={magnify.box}>
-              <View style={{ align: "center", justify: "center", ...magnify.icon, ...pressLook(id) }}>
+              <View style={{ align: "center", justify: "center", ...magnify.icon, ...pressLook() }}>
                 <Glyph code={fluentGlyph.search} size={Math.round((magnify.size * 18) / 32)} />
               </View>
             </View>

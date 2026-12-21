@@ -1,6 +1,5 @@
 import { CFunction, dlopen, ptr as ptrOf, read, toArrayBuffer, type Pointer } from "./ffi";
 import { identityHere } from "./shell-here";
-import { decodeWide, encodeWide } from "./wide";
 
 /**
  * Shell items read and acted on in-process, the way Explorer does: their properties from the
@@ -74,7 +73,7 @@ function vcall(obj: number, index: number, args: string[], ...values: unknown[])
 function wideAt(address: number): string {
   let length = 0;
   while (length < 2048 && read.u16(address, length * 2) !== 0) length++;
-  return length ? decodeWide(toArrayBuffer(address, 0, length * 2), 0, length * 2) : "";
+  return length ? Buffer.from(toArrayBuffer(address, 0, length * 2)).toString("utf16le") : "";
 }
 
 /** The path of a known folder ("{6D809377-…}" is Program Files), or "" when Windows has none. */
@@ -105,7 +104,7 @@ export function itemValues(path: string, keys: Uint8Array[]): (string | number |
 export function displayName(path: string): string {
   ensureCom();
   const out = new BigUint64Array(1);
-  if (shell32.symbols.SHCreateItemFromParsingName(encodeWide(path), null, IID_IShellItem, new Uint8Array(out.buffer)) !== 0 || !out[0]) return "";
+  if (shell32.symbols.SHCreateItemFromParsingName(Buffer.from(`${path}\0`, "utf16le"), null, IID_IShellItem, new Uint8Array(out.buffer)) !== 0 || !out[0]) return "";
   const item = Number(out[0]);
   try {
     out[0] = 0n;
@@ -128,7 +127,7 @@ export function displayName(path: string): string {
 export function invokeVerb(path: string, verb: string): boolean {
   ensureCom();
   const out = new BigUint64Array(1);
-  if (shell32.symbols.SHCreateItemFromParsingName(encodeWide(path), null, IID_IShellItem, new Uint8Array(out.buffer)) !== 0 || !out[0]) return false;
+  if (shell32.symbols.SHCreateItemFromParsingName(Buffer.from(`${path}\0`, "utf16le"), null, IID_IShellItem, new Uint8Array(out.buffer)) !== 0 || !out[0]) return false;
   const item = Number(out[0]);
   try {
     out[0] = 0n;
@@ -168,13 +167,13 @@ export function listFiles(dir: string, pattern: string): string[] {
   // WIN32_FIND_DATAW: attributes at 0, cFileName (WCHAR[260]) at 44.
   const data = new Uint8Array(592);
   const view = new DataView(data.buffer);
-  const handle = kernel32.symbols.FindFirstFileW(encodeWide(`${dir}\\${pattern}`), data);
+  const handle = kernel32.symbols.FindFirstFileW(Buffer.from(`${dir}\\${pattern}\0`, "utf16le"), data);
   if (!handle || handle === -1 || BigInt.asIntN(64, BigInt(handle)) === -1n) return [];
   const names: string[] = [];
   try {
     do {
       if (view.getUint32(0, true) & 0x10 /* FILE_ATTRIBUTE_DIRECTORY */) continue;
-      names.push(decodeWide(data.buffer, 44, 520).replace(/\0.*$/s, ""));
+      names.push(Buffer.from(data.buffer, 44, 520).toString("utf16le").replace(/\0.*$/s, ""));
     } while (kernel32.symbols.FindNextFileW(handle, data));
   } finally {
     kernel32.symbols.FindClose(handle);
@@ -188,8 +187,8 @@ const HKCU = 0xffffffff80000001n;
 export function readUserValue(sub: string, name: string, type: "binary" | "dword"): Uint8Array | number | null {
   const size = new Uint32Array(1);
   const flags = type === "dword" ? 0x10 : 0x8; // RRF_RT_REG_DWORD / RRF_RT_REG_BINARY
-  if (advapi32.symbols.RegGetValueW(HKCU, encodeWide(sub), encodeWide(name), flags, null, null, new Uint8Array(size.buffer)) !== 0) return null;
+  if (advapi32.symbols.RegGetValueW(HKCU, Buffer.from(`${sub}\0`, "utf16le"), Buffer.from(`${name}\0`, "utf16le"), flags, null, null, new Uint8Array(size.buffer)) !== 0) return null;
   const data = new Uint8Array(Math.max(4, size[0]!));
-  if (advapi32.symbols.RegGetValueW(HKCU, encodeWide(sub), encodeWide(name), flags, null, data, new Uint8Array(size.buffer)) !== 0) return null;
+  if (advapi32.symbols.RegGetValueW(HKCU, Buffer.from(`${sub}\0`, "utf16le"), Buffer.from(`${name}\0`, "utf16le"), flags, null, data, new Uint8Array(size.buffer)) !== 0) return null;
   return type === "dword" ? new DataView(data.buffer).getUint32(0, true) : data.subarray(0, size[0]!);
 }

@@ -1,8 +1,6 @@
 import { messageWindow, type MessageWindow, type MessageWindowEvent } from "@tarve/core";
 import { dlopen, type Pointer, toArrayBuffer } from "./ffi";
 import { deflateSync } from "node:zlib";
-import { setAppBarRoute, setWindowPosOffThread } from "./win32";
-import { encodeWide, decodeWide } from "./wide";
 
 /**
  * Hosts the notification area the way RetroBar/ManagedShell do. Shell_NotifyIcon and
@@ -31,7 +29,14 @@ const user32 = dlopen("user32.dll", {
   ReleaseDC: { args: ["ptr", "ptr"], returns: "i32" },
   GetDoubleClickTime: { args: [], returns: "u32" },
   GetSystemMetrics: { args: ["i32"], returns: "i32" },
+  GetSystemMetricsForDpi: { args: ["i32", "u32"], returns: "i32" },
+  MonitorFromPoint: { args: ["u64", "u32"], returns: "ptr" },
 });
+const shcore = dlopen("shcore.dll", {
+  GetDpiForMonitor: { args: ["ptr", "i32", "ptr", "ptr"], returns: "i32" },
+});
+const dpiBuf = new Uint32Array(2);
+const dpiBytes = [new Uint8Array(dpiBuf.buffer, 0, 4), new Uint8Array(dpiBuf.buffer, 4, 4)] as const;
 const gdi32 = dlopen("gdi32.dll", {
   GetObjectW: { args: ["ptr", "i32", "ptr"], returns: "i32" },
   GetDIBits: { args: ["ptr", "ptr", "u32", "u32", "ptr", "ptr", "u32"], returns: "i32" },
@@ -42,7 +47,7 @@ const U = user32.symbols;
 const G = gdi32.symbols;
 type HWND = Pointer;
 
-const wide = (s: string) => encodeWide(s);
+const wide = (s: string) => Buffer.from(`${s}\0`, "utf16le");
 const WM_COPYDATA = 0x004a;
 const WM_USER = 0x0400;
 const HWND_TOPMOST = -1;
@@ -112,7 +117,7 @@ let host: MessageWindow | undefined;
 const debug = !!process.env.TRAY_DEBUG;
 
 function readWide(view: Uint8Array, offset: number, chars: number) {
-  const s = decodeWide(view.buffer, view.byteOffset + offset, chars * 2);
+  const s = Buffer.from(view.buffer, view.byteOffset + offset, chars * 2).toString("utf16le");
   const end = s.indexOf("\0");
   return end >= 0 ? s.slice(0, end) : s;
 }
@@ -392,21 +397,15 @@ function openHost(): MessageWindow {
   return window;
 }
 
-/**
- * Puts our tray first among the Shell_TrayWnd windows again (FindWindow returns the topmost one),
- * through `setWindowPos` (this thread's by default); returns what that returned.
- */
-function keepTrayOnTop(setWindowPos: (...args: Parameters<typeof setWindowPosOffThread>) => unknown = U.SetWindowPos) {
+/** Puts our tray first among the Shell_TrayWnd windows again (FindWindow returns the topmost one). */
+function keepTrayOnTop() {
   if (!host) return;
   const tray = Number(host.hwnd) as HWND;
-  if (Number(U.FindWindowW(trayClass, null)) !== Number(tray)) {
-    return setWindowPos(tray, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
-  }
+  if (Number(U.FindWindowW(trayClass, null)) !== Number(tray)) U.SetWindowPos(tray, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
 }
 const trayClass = wide("Shell_TrayWnd");
 
 let taskbarCreated = 0;
-let reannounce: ReturnType<typeof setTimeout> | undefined;
 
 /** Asks every app to (re)add its notification icons; they arrive at whichever tray is on top. */
 export function broadcastTaskbarCreated() {
@@ -431,54 +430,12 @@ export function startTrayHost(h: TrayHostHandlers) {
     console.error("[tray]", error);
     return;
   }
-  const tray = Number(host.hwnd) as HWND;
-  let reannounced = false;
-  // The dock's own AppBar calls go straight to Explorer: our tray drops to the bottom of the
-  // z-order for the call, so FindWindow("Shell_TrayWnd") inside SHAppBarMessage finds Explorer's.
-  // SetWindowPos waits for the tray's thread, which may be forwarding a message to Explorer: with
-  // an AppBar call on the shell32 worker, the tray moves on the user32 worker too.
-  const lower = [tray, 1 /* HWND_BOTTOM */, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE] as const;
-  const afterCall = () => {
-    // Icons added while our tray was out of the way (apps answering the startup broadcast)
-    // went to Explorer only: ask again once things settle, so none goes missing here. Once
-    // only: TaskbarCreated makes apps re-add their icons (Steam deletes and re-adds its own),
-    // Explorer then shows its taskbar, the dock hides it again with another AppBar call, and
-    // a broadcast after every call kept that loop going every ~3 s.
-    if (!reannounced) {
-      reannounced = true;
-      clearTimeout(reannounce);
-      reannounce = setTimeout(broadcastTaskbarCreated, 1500);
-    }
-  };
-  setAppBarRoute({
-    run(call) {
-      U.SetWindowPos(...lower);
-      try {
-        return call();
-      } finally {
-        keepTrayOnTop();
-        afterCall();
-      }
-    },
-    async runAsync(call) {
-      await setWindowPosOffThread(...lower);
-      try {
-        return await call();
-      } finally {
-        await keepTrayOnTop(setWindowPosOffThread);
-        afterCall();
-      }
-    },
-  });
   // The broadcast goes once our tray is the one FindWindow finds, or apps re-add their icons to Explorer's.
-  Promise.resolve(keepTrayOnTop(setWindowPosOffThread))
-    .catch((error) => console.error("[tray]", error))
-    .finally(broadcastTaskbarCreated);
+  keepTrayOnTop();
+  broadcastTaskbarCreated();
 }
 
 export function stopTrayHost() {
-  setAppBarRoute(null);
-  clearTimeout(reannounce);
   host?.dispose();
   host = undefined;
   handlers = null;
@@ -511,18 +468,34 @@ const WM_RBUTTONUP = 0x0205;
 
 type IconOwner = { hwnd: number; uid: number; callback: number; version: number };
 
+/** Two 16-bit values in one LRESULT, as MAKELONG packs them. */
+const makeLong = (low: number, high: number) => (((high & 0xffff) << 16) | (low & 0xffff)) >>> 0;
+
 /**
  * Shell_NotifyIconGetRect (WM_COPYDATA with dwData 3) asks the tray where an icon is, to place its
  * menu or popup by it. Forwarded, Explorer answers with its own hidden taskbar's place for the icon
- * (the top of the screen), so the menu opened there. The tray answers it instead, with the point
- * where the user last clicked or rested on an icon. shell32 reads dwMessage 1 as the left/top and
- * dwMessage 2 as the width/height, but a fixed reply cannot tell them apart (Tarve keys replies by
- * dwData only, and waiting on JavaScript would hold every NIM_* call): left/top come out exact, the
- * size as large as the point.
+ * (the top of the screen), so the menu opened there. The tray answers it instead, with the screen
+ * box of the icon the user last clicked or rested on; without one (the icon is not laid out), a box
+ * of a tray icon's size (SM_CXSMICON × SM_CYSMICON at the DPI of the pointer's monitor) centred on
+ * the pointer, which is over the icon. dwMessage (offset 4 of the data) 1 asks for its left/top, 2
+ * for its width/height.
  */
-function anchorIcons(at: { x: number; y: number }) {
-  host?.setReply(WM_COPYDATA, (((at.y & 0xffff) << 16) | (at.x & 0xffff)) >>> 0, { dwData: 3 });
+function anchorIcons(at: { x: number; y: number }, box?: IconBox | null) {
+  if (!host) return;
+  if (!box) {
+    // POINT by value: x in the low 32 bits, y in the high ones.
+    const monitor = U.MonitorFromPoint((BigInt(at.y >>> 0) << 32n) | BigInt(at.x >>> 0), 2 /* MONITOR_DEFAULTTONEAREST */);
+    shcore.symbols.GetDpiForMonitor(monitor, 0 /* MDT_EFFECTIVE_DPI */, dpiBytes[0], dpiBytes[1]);
+    const width = U.GetSystemMetricsForDpi(49 /* SM_CXSMICON */, dpiBuf[0]!);
+    const height = U.GetSystemMetricsForDpi(50 /* SM_CYSMICON */, dpiBuf[0]!);
+    box = { x: Math.round(at.x - width / 2), y: Math.round(at.y - height / 2), width, height };
+  }
+  host.setReply(WM_COPYDATA, makeLong(box.x, box.y), { dwData: 3, when: { offset: 4, equals: 1 } });
+  host.setReply(WM_COPYDATA, makeLong(box.width, box.height), { dwData: 3, when: { offset: 4, equals: 2 } });
 }
+
+/** An icon's place on screen, in physical pixels. */
+export type IconBox = { x: number; y: number; width: number; height: number };
 
 /**
  * One callback message to an icon's owner, as Explorer sends it: a version-4 icon takes the
@@ -556,13 +529,13 @@ export function isDoubleClick(prev: { at: number; x: number; y: number }, next: 
  * too, not only to version 4 as documented). "double" is the second click of one already played:
  * WM_LBUTTONDBLCLK takes the place of its button down, as in Explorer's CS_DBLCLKS tray window.
  */
-export function clickIcon(icon: IconOwner, button: "left" | "right" | "double", at: { x: number; y: number }) {
+export function clickIcon(icon: IconOwner, button: "left" | "right" | "double", at: { x: number; y: number }, box?: IconBox | null) {
   if (!icon.callback) return;
   // The app usually brings a window forward in answer; let it (ASFW_ANY also covers helpers
   // of the owner process). This only works while the dock is the foreground app.
   U.AllowSetForegroundWindow(windowPidOf(icon.hwnd));
   U.AllowSetForegroundWindow(-1);
-  anchorIcons(at);
+  anchorIcons(at, box);
   const select = icon.version >= 3;
   const send = (event: number) => notifyIcon(icon, event, at);
   send(WM_MOUSEMOVE);
@@ -578,9 +551,9 @@ export function clickIcon(icon: IconOwner, button: "left" | "right" | "double", 
 }
 
 /** The pointer came onto an icon: WM_MOUSEMOVE to its owner, as Explorer relays the pointer's moves over it (apps refresh their tip on it). */
-export function pointIcon(icon: IconOwner, at: { x: number; y: number }) {
+export function pointIcon(icon: IconOwner, at: { x: number; y: number }, box?: IconBox | null) {
   if (!icon.callback) return;
-  anchorIcons(at);
+  anchorIcons(at, box);
   notifyIcon(icon, WM_MOUSEMOVE, at);
 }
 
@@ -596,13 +569,13 @@ export const NIF_SHOWTIP = 0x80;
  * the high word and the event in the low word, the same layout clickIcon uses. Older icons get no
  * popup messages (Explorer shows their szTip).
  */
-export function popupIcon(icon: IconOwner, open: boolean, at: { x: number; y: number }) {
+export function popupIcon(icon: IconOwner, open: boolean, at: { x: number; y: number }, box?: IconBox | null) {
   if (!icon.callback || icon.version < 4) return;
   // The popup may take the foreground (some apps activate it): allowed as for a click.
   if (open) {
     U.AllowSetForegroundWindow(windowPidOf(icon.hwnd));
     U.AllowSetForegroundWindow(-1);
-    anchorIcons(at);
+    anchorIcons(at, box);
   }
   notifyIcon(icon, open ? NIN_POPUPOPEN : NIN_POPUPCLOSE, at);
 }

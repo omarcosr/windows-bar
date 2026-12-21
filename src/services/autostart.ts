@@ -2,7 +2,6 @@ import { dirname, join, resolve } from "node:path";
 import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dlopen } from "../native/ffi";
-import { decodeWide, encodeWide } from "../native/wide";
 import { output } from "../runtime/proc";
 
 /**
@@ -76,8 +75,8 @@ function taskXml() {
 }
 
 function removeRunEntry() {
-  A.RegDeleteKeyValueW(HKCU, encodeWide(RUN), encodeWide(NAME));
-  A.RegDeleteKeyValueW(HKCU, encodeWide(APPROVED), encodeWide(NAME));
+  A.RegDeleteKeyValueW(HKCU, Buffer.from(`${RUN}\0`, "utf16le"), Buffer.from(`${NAME}\0`, "utf16le"));
+  A.RegDeleteKeyValueW(HKCU, Buffer.from(`${APPROVED}\0`, "utf16le"), Buffer.from(`${NAME}\0`, "utf16le"));
 }
 
 export async function setAutostart(on: boolean): Promise<void> {
@@ -110,11 +109,11 @@ export async function readAutostart(): Promise<boolean> {
 export async function migrateAutostart(): Promise<void> {
   const text = new Uint16Array(1024);
   const size = new Uint32Array([text.byteLength]);
-  if (A.RegGetValueW(HKCU, encodeWide(RUN), encodeWide(NAME), 0x2 /* RRF_RT_REG_SZ */, null, new Uint8Array(text.buffer), new Uint8Array(size.buffer)) !== 0) return;
-  if (!decodeWide(text.buffer, 0, Math.max(0, size[0]! - 2))) return removeRunEntry();
+  if (A.RegGetValueW(HKCU, Buffer.from(`${RUN}\0`, "utf16le"), Buffer.from(`${NAME}\0`, "utf16le"), 0x2 /* RRF_RT_REG_SZ */, null, new Uint8Array(text.buffer), new Uint8Array(size.buffer)) !== 0) return;
+  if (!Buffer.from(text.buffer, 0, Math.max(0, size[0]! - 2)).toString("utf16le")) return removeRunEntry();
   const approved = new Uint8Array(12);
   const approvedSize = new Uint32Array([approved.byteLength]);
-  const status = A.RegGetValueW(HKCU, encodeWide(APPROVED), encodeWide(NAME), 0x8 /* RRF_RT_REG_BINARY */, null, approved, new Uint8Array(approvedSize.buffer));
+  const status = A.RegGetValueW(HKCU, Buffer.from(`${APPROVED}\0`, "utf16le"), Buffer.from(`${NAME}\0`, "utf16le"), 0x8 /* RRF_RT_REG_BINARY */, null, approved, new Uint8Array(approvedSize.buffer));
   // No StartupApproved entry means enabled; an odd first byte (3) means the user turned it off.
   const on = status !== 0 || (approved[0]! & 1) === 0;
   if (on) await setAutostart(true);

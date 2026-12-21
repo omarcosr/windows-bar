@@ -1,6 +1,5 @@
 import { openPluginLibrary } from "@tarve/core";
 import { CFunction, dlopen, read, toArrayBuffer, FfiUnsupported, type Pointer } from "./ffi";
-import { decodeWide, encodeWide } from "./wide";
 import { worker } from "./win32";
 
 /*
@@ -81,7 +80,7 @@ function create(clsid: Uint8Array, iid: Uint8Array, context = 0x17 /* CLSCTX_ALL
 function wideAt(address: Pointer, max = 1024): string {
   let length = 0;
   while (length < max && read.u16(address, length * 2) !== 0) length++;
-  return length ? decodeWide(toArrayBuffer(address, 0, length * 2), 0, length * 2) : "";
+  return length ? Buffer.from(toArrayBuffer(address, 0, length * 2)).toString("utf16le") : "";
 }
 
 /** A CoTaskMem string out-parameter: read, then freed. */
@@ -141,7 +140,7 @@ const IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS = 0x23049c;
 /** The built-in panel's brightness device (\\.\LCD), opened per call. */
 async function withPanel<T>(fn: (handle: bigint) => Promise<T>): Promise<T | null> {
   const K = panelWorker();
-  const handle = await K.CreateFileW(encodeWide("\\\\.\\LCD"), 0xc0000000, 3, null, 3 /* OPEN_EXISTING */, 0, null);
+  const handle = await K.CreateFileW(Buffer.from("\\\\.\\LCD\0", "utf16le"), 0xc0000000, 3, null, 3 /* OPEN_EXISTING */, 0, null);
   if (handle === -1n || handle === 0n) return null;
   try {
     return await fn(handle);
@@ -278,12 +277,12 @@ export function setBrightness(source: BrightnessSource, level: number): Promise<
 // ---------- Light / dark theme ----------
 
 const HKCU = -2147483647; // HKEY_CURRENT_USER (0x80000001, sign-extended)
-const PERSONALIZE = encodeWide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+const PERSONALIZE = Buffer.from("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0", "utf16le");
 
 function regDword(name: string): number | null {
   const data = new Uint32Array(1);
   const size = new Uint32Array([4]);
-  return advapi32.symbols.RegGetValueW(HKCU, PERSONALIZE, encodeWide(name), 0x10 /* RRF_RT_REG_DWORD */, null, new Uint8Array(data.buffer), new Uint8Array(size.buffer)) === 0 ? data[0]! : null;
+  return advapi32.symbols.RegGetValueW(HKCU, PERSONALIZE, Buffer.from(`${name}\0`, "utf16le"), 0x10 /* RRF_RT_REG_DWORD */, null, new Uint8Array(data.buffer), new Uint8Array(size.buffer)) === 0 ? data[0]! : null;
 }
 
 /** Settings > Personalization > Colors "Transparency effects": off makes the taskbar solid. */
@@ -304,7 +303,7 @@ export function setLightTheme(light: boolean): boolean {
   const value = new Uint32Array([light ? 1 : 0]);
   let ok = true;
   for (const name of ["AppsUseLightTheme", "SystemUsesLightTheme"]) {
-    if (advapi32.symbols.RegSetKeyValueW(HKCU, PERSONALIZE, encodeWide(name), 4 /* REG_DWORD */, new Uint8Array(value.buffer), 4) !== 0) ok = false;
+    if (advapi32.symbols.RegSetKeyValueW(HKCU, PERSONALIZE, Buffer.from(`${name}\0`, "utf16le"), 4 /* REG_DWORD */, new Uint8Array(value.buffer), 4) !== 0) ok = false;
   }
   broadcastColorSet().catch((error) => console.error("[actions] tema", error));
   return ok;
@@ -321,7 +320,7 @@ const broadcastWorker = worker(
 );
 
 async function broadcastColorSet() {
-  await broadcastWorker().SendMessageTimeoutW(0xffff /* HWND_BROADCAST */, 0x1a /* WM_SETTINGCHANGE */, 0n, encodeWide("ImmersiveColorSet"), 0x2 /* SMTO_ABORTIFHUNG */, 200, new Uint8Array(8));
+  await broadcastWorker().SendMessageTimeoutW(0xffff /* HWND_BROADCAST */, 0x1a /* WM_SETTINGCHANGE */, 0n, Buffer.from("ImmersiveColorSet\0", "utf16le"), 0x2 /* SMTO_ABORTIFHUNG */, 200, new Uint8Array(8));
 }
 
 // ---------- Touch keyboard ----------
@@ -366,7 +365,7 @@ export function fixedDrives(): string[] {
   for (let i = 0; i < 26; i++) {
     if (!(mask & (1 << i))) continue;
     const root = `${String.fromCharCode(65 + i)}:\\`;
-    if (kernel32.symbols.GetDriveTypeW(encodeWide(root)) === 3 /* DRIVE_FIXED */) roots.push(root);
+    if (kernel32.symbols.GetDriveTypeW(Buffer.from(`${root}\0`, "utf16le")) === 3 /* DRIVE_FIXED */) roots.push(root);
   }
   return roots;
 }
@@ -411,7 +410,7 @@ export function readWallpaper(): { path: string; slideshow: boolean } | null {
       if (com(w, 5, ["u32", "ptr"], 0, out) >= 0) {
         const monitor = takeString(out);
         out[0] = 0n;
-        if (monitor && com(w, 4, ["ptr", "ptr"], encodeWide(monitor), out) >= 0) path = takeString(out);
+        if (monitor && com(w, 4, ["ptr", "ptr"], Buffer.from(`${monitor}\0`, "utf16le"), out) >= 0) path = takeString(out);
       }
     }
     const state = new Uint32Array(1);
@@ -422,7 +421,7 @@ export function readWallpaper(): { path: string; slideshow: boolean } | null {
 
 /** Sets `path` on every monitor, as Settings > Background "Procurar fotos". */
 export function setWallpaper(path: string): boolean {
-  return withWallpaper((w) => (com(w, 3, ["ptr", "ptr"], null, encodeWide(path)) >= 0 ? true : null)) ?? false;
+  return withWallpaper((w) => (com(w, 3, ["ptr", "ptr"], null, Buffer.from(`${path}\0`, "utf16le")) >= 0 ? true : null)) ?? false;
 }
 
 /** "Próxima tela de fundo" of the desktop menu while a slideshow runs. */

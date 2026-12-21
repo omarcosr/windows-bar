@@ -7,7 +7,7 @@ import { exePathOf, foregroundWindow, windowPid } from "../../native/win32";
 import { launch } from "../../services/windows";
 import { darken, devicePx, ui } from "../../theme";
 import { dockVertical, taskbarPrefs } from "../../services/taskbar-prefs";
-import { WindowsLogo, axisBox, iconLook, pressLook, pressedOn, trackPresses, windowsHighlight } from "../ui";
+import { WindowsLogo, axisBox, iconLook, pressLook, windowsHighlight } from "../ui";
 import { defineWidget } from "../types";
 import { dockIndex, dockMetrics, magnifying, magnifyStyles } from "../magnify";
 import { run as runProcess } from "../../runtime/proc";
@@ -225,8 +225,7 @@ export default defineWidget({
     },
     { kind: "toggle", key: "openHighlight", label: t("widgets.start.highlightWhileStartIs"), description: t("widgets.start.lightBackgroundBehindButton") },
   ],
-  setup(ctx) {
-    trackPresses(ctx);
+  setup() {
     return {};
   },
   View({ ctx }) {
@@ -276,12 +275,12 @@ export default defineWidget({
       <WindowsLogo size={px} color={color} gradient={c.logoColor === "gradient" ? WIN11_GRADIENT : undefined} />
     );
     // Inside the box that takes the pointer and outside the plate: a press shrinks the logo, never
-    // that box (a release outside it as drawn is dropped), and leaves the plate in place.
+    // that box, and leaves the plate in place.
     const press: Style =
       effect === "windows"
-        ? { transition: { transform: { duration: 280, easing: "spring" } }, ...(pressedOn(id) ? { transform: "scale(0.85)" } : {}) }
+        ? { transition: { transform: { duration: 280, easing: "spring" } }, groupActive: { transform: "scale(0.85)" } }
         : effect === "dock"
-          ? pressLook(id)
+          ? pressLook()
           : {};
     const fill = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
     return (

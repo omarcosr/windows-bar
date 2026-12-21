@@ -15,10 +15,10 @@ import {
   type ScreenInfo,
   type SvgNode,
 } from "@tarve/core";
-import { DockWindow, cloak } from "../native/dock-window";
+import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { raiseDragGhost } from "./drag-ghost";
-import { activateDesktop, activateWindow, cursorPos, foregroundWindow, isWindowVisible, popupMenuVisible, windowPid, type HWND } from "../native/win32";
+import { cursorPos, foregroundWindow, isWindowVisible, popupMenuVisible, windowPid, type HWND } from "../native/win32";
 import { isDoubleClick } from "../native/tray-host";
 import { ui } from "../theme";
 import { onShellEvent, watchMenuPopups } from "../native/shell-events";
@@ -33,8 +33,13 @@ export interface DockMenuItem {
   onContextMenu?: () => void;
   /** Grid menus only: a second click on the same item within a moment. */
   onDoubleSelect?: () => void;
-  /** Grid menus only: the pointer entered (true) or left (false) the item. */
+  /**
+   * Grid menus only: the pointer entered (true) or left (false) the item. It also gets its leave
+   * when the item goes while hovered: the menu closes or another menu or item takes its place.
+   */
   onHover?: (hovered: boolean) => void;
+  /** Names the item across updates of a live menu (updateDockMenu): the same key in its place keeps its hover. */
+  key?: string;
   /**
    * Grid menus only: the item can be dragged out of the menu (the hidden-icons flyout's icons onto
    * the taskbar). `end` gets the release (cancelled: Esc or the menu lost the focus); where it
@@ -66,17 +71,20 @@ export interface DockMenuSpec {
 
 const MENU_TITLE = "WindowsBar Menu";
 const PANEL_WIDTH = 288;
+/** The node holding the menu's content: its box is the window's size. */
+const PANEL_ID = "menu-panel";
 
-const menu = store({ spec: null as DockMenuSpec | null });
+/** `scale`: the menu's monitor's, which the grid's icons are drawn at. */
+const menu = store({ spec: null as DockMenuSpec | null, scale: 1 });
 
 let handle: AppHandle | undefined;
 let size = { width: PANEL_WIDTH, height: 200 };
 /** Where the menu opens, in physical screen px: the pointer's x and the monitor under it. */
 let anchorX = 0;
-let scale = 1;
 let area = { x: 0, y: 0, width: 1920, height: 1080 };
 /** Bumped on every open and close; a pending open whose number moved on is dropped. */
 let opening = 0;
+/** An open waits for the screen query and the new content's layout. */
 let pending = false;
 
 /** A character of Windows' icon font (Segoe Fluent Icons), as the shell's own menus and flyouts draw icons. */
@@ -226,7 +234,26 @@ function MenuRow(props: { item: DockMenuItem }) {
 
 let lastGridClick: { item: DockMenuItem | null; at: number; x: number; y: number } = { item: null, at: 0, x: 0, y: 0 };
 
-function GridCell(props: { item: DockMenuItem; iconSize: number }) {
+/**
+ * The grid item under the pointer, by its place in the grid. Tarve drops the hover of a node that
+ * goes away without a leave, so the menu gives the item its leave when it goes (leaveGridCell);
+ * a tip or app popup it opened would otherwise stay up.
+ */
+let hoveredCell: { index: number; item: DockMenuItem } | null = null;
+
+function hoverGridCell(index: number, item: DockMenuItem, hovered: boolean) {
+  if (hovered) hoveredCell = { index, item };
+  else if (hoveredCell?.index === index) hoveredCell = null;
+  item.onHover?.(hovered);
+}
+
+function leaveGridCell() {
+  const cell = hoveredCell;
+  hoveredCell = null;
+  cell?.item.onHover?.(false);
+}
+
+function GridCell(props: { item: DockMenuItem; iconSize: number; index: number }) {
   const { item } = props;
   return (
     <Pressable
@@ -238,7 +265,7 @@ function GridCell(props: { item: DockMenuItem; iconSize: number }) {
         else item.onSelect();
       }}
       onContextMenu={item.onContextMenu}
-      onHover={item.onHover}
+      onHover={item.onHover ? (hovered) => hoverGridCell(props.index, item, hovered) : undefined}
       draggable={!!item.drag}
       onDragStart={item.drag?.start}
       onDragMove={item.drag?.move}
@@ -260,7 +287,7 @@ function GridCell(props: { item: DockMenuItem; iconSize: number }) {
 }
 
 function GridPanel(props: { items: DockMenuItem[]; iconSize?: number }) {
-  const iconSize = Math.round((props.iconSize ?? 20) * scale) / scale;
+  const iconSize = Math.round((props.iconSize ?? 20) * menu.scale) / menu.scale;
   const rows: DockMenuItem[][] = [];
   for (let i = 0; i < props.items.length; i += GRID.columns) rows.push(props.items.slice(i, i + GRID.columns));
   return (
@@ -268,7 +295,7 @@ function GridPanel(props: { items: DockMenuItem[]; iconSize?: number }) {
       {rows.map((row, i) => (
         <Row key={i} style={{ gap: GRID.gap }}>
           {row.map((item, j) => (
-            <GridCell key={j} item={item} iconSize={iconSize} />
+            <GridCell key={j} item={item} iconSize={iconSize} index={i * GRID.columns + j} />
           ))}
         </Row>
       ))}
@@ -294,7 +321,7 @@ function MenuView() {
       style={{ background: "rgba(0,0,0,0)" }}
     >
       <View style={{ flex: 1, align: "start", justify: "start" }}>
-        <View onSize={({ width, height }) => resize(width, height)} style={{ shrink: 0 }}>
+        <View id={PANEL_ID} onSize={({ width, height }) => resize(width, height)} style={{ shrink: 0 }}>
           {spec?.grid ? (
             <GridPanel items={spec.sections.flat()} iconSize={spec.gridIconSize} />
           ) : spec ? (
@@ -355,6 +382,7 @@ function MenuView() {
 
 function place() {
   if (!handle) return;
+  const { scale } = menu;
   const width = Math.ceil(size.width * scale);
   const height = Math.ceil(size.height * scale);
   const gap = Math.round(8 * scale);
@@ -376,6 +404,7 @@ const GRID = { padding: 8, cell: 40, gap: 4, columns: 5 };
  */
 export function gridCellRect(id: string, index: number) {
   if (!shown || !menu.spec?.grid || menu.spec.id !== id || index < 0) return null;
+  const { scale } = menu;
   const step = GRID.cell + GRID.gap;
   const col = index % GRID.columns;
   const row = Math.floor(index / GRID.columns);
@@ -393,17 +422,10 @@ export function pointOnDockMenu(id: string, p: { x: number; y: number }) {
   return p.x >= bounds.x && p.x < bounds.x + bounds.width && p.y >= bounds.y && p.y < bounds.y + bounds.height;
 }
 
-/** True from an open until the new content's size is known (onSize only fires on a change). */
-let awaitingSize = false;
-/** Shows the opening menu once both its screen and its size are known. */
-let reveal: (() => void) | null = null;
-
 function resize(width: number, height: number) {
   if (width <= 0 || height <= 0) return;
   size = { width, height };
-  awaitingSize = false;
-  if (reveal) reveal();
-  else if (menu.spec) place();
+  if (shown) place();
 }
 
 function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
@@ -411,68 +433,20 @@ function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
   return hit || screens.find((s) => s.primary) || screens[0];
 }
 
-/**
- * The menu window stays shown for Tarve all along and is put away by cloaking it (DWMWA_CLOAK):
- * Tarve's show also activates it, which ends a drag in progress (the tray's flyout opens under
- * one), and a window hidden by any means is no longer painted, so showing it again without Tarve
- * drew nothing. A cloaked window is still painted but neither drawn nor hit-tested, wherever
- * Windows puts it: moved off every screen only, it was sometimes brought back to the monitor's
- * corner, where it swallowed clicks on the desktop. It is also moved off-screen, so uncloaking it
- * before place()'s move lands shows nothing at its old place; activation is asked for separately.
- */
-function setShown(visible: boolean) {
-  if (!handle) return;
-  const native = handle.nativeHandle();
-  const hwnd = native ? (Number(native) as HWND) : null;
-  if (visible) {
-    if (hwnd) cloak(hwnd, false);
-    return;
-  }
-  const focused = handle.isFocused();
-  if (hwnd) cloak(hwnd, true);
-  handle.setBounds({ x: -32000, y: -32000, width: Math.ceil(size.width * scale), height: Math.ceil(size.height * scale), physical: true });
-  // Closed while it has the keyboard (Esc, a choice): the window that had it before the menu
-  // opened gets it back, as when a taskbar flyout closes; a window moved away would keep it.
-  // With none to go back to (it closed, or was a hidden window), the desktop takes it, as when the
-  // last window goes.
-  if (!focused) return;
-  if (previousForeground && isWindowVisible(previousForeground)) activateWindow(previousForeground);
-  else activateDesktop();
-}
-/** The foreground window when the open menu took the focus. */
-let previousForeground: HWND | null = null;
-
 /** Creates the menu window once, hidden, so right-clicks open it without delay. */
 export async function initDockMenu(app: AppHandle) {
   handle = app.openWindow(MenuView, { id: "menu", renderer: POPUP_RENDERER, keyboardEvents: true, closeBehavior: "hide" });
   await handle.ready;
-  // Shown for Tarve (it paints it from now on), hidden on screen until a menu opens.
-  setShown(false);
-  // Tarve's show also activates it: the app the user is in gets the foreground straight back.
-  const before = foregroundWindow();
-  if (before && windowPid(before) !== process.pid) {
-    const off = handle.onFocusChange((focused) => {
-      if (!focused) return;
-      off();
-      clearTimeout(giveUp);
-      if (isWindowVisible(before)) activateWindow(before);
-    });
-    // It may not take the foreground at all (another app holds it): nothing to give back then.
-    const giveUp = setTimeout(off, 2000);
-  }
-  handle.show();
   handle.onEvent((event) => {
     if (event.type === "keyboard" && (event as { key?: string }).key === "Escape") closeDockMenu();
   });
   // Light dismiss: the menu is activated when it opens, so a click anywhere else (another app,
-  // the desktop, the dock itself) takes the focus from it. An open still waiting for the
-  // screen query ignores the blur of the menu it replaces. A press on the dock button that opened
+  // the desktop, the dock itself) takes the focus from it. An open still pending ignores the blur
+  // of the menu it replaces. A press on the dock button that opened
   // it leaves it open: that click's toggleDockMenu puts it away, as the taskbar's flyouts do.
   handle.onFocusChange((focused, change) => {
     if (focused || pending || hold) return;
     if (change.to === "main" && menuAnchor && DockWindow.pressedOn(menuAnchor, change.pointerTarget)) return;
-    // No target reported: the pointer on the opening button is the same press.
-    if (!change.to && menuAnchor && DockWindow.pointerOn(menuAnchor)) return;
     closeDockMenu();
   });
 }
@@ -566,39 +540,37 @@ export function showDockMenu(spec: DockMenuSpec, options: { activate?: boolean }
   menuAnchor = null;
   const ticket = ++opening;
   pending = true;
-  awaitingSize = true;
-  reveal = null;
+  leaveGridCell();
   menu.spec = spec;
   surfaceChanged();
-  void h.screens().then(({ screens, cursor }) => {
+  void (async () => {
+    const { screens, cursor } = await h.screens();
     if (ticket !== opening) return;
     const screen = screenAt(screens, cursor);
     if (screen) {
-      scale = screen.scale || 1;
+      menu.scale = screen.scale || 1;
       area = { x: screen.x, y: screen.y, width: screen.width, height: screen.height };
     }
     anchorX = DockWindow.along(cursor, area);
-    // Shown at the old menu's size, the window jumped when the new size came in a frame later:
-    // wait for it. A menu of the same size reports none, so a short timeout shows it anyway.
-    const show = () => {
-      if (reveal !== show) return;
-      reveal = null;
-      if (ticket !== opening) return;
-      pending = false;
-      place();
-      shown = true;
-      setShown(true);
-      // Opened under a drag (an icon brought over the tray's arrow): not activated, since a
-      // window coming to the front ends the drag's mouse capture; activateDockMenu() hands it the
-      // focus after the drop. The dragged icon's copy stays above it.
-      if (options.activate === false) return void raiseDragGhost();
-      rememberForeground();
-      h.activate();
-    };
-    reveal = show;
-    if (!awaitingSize) show();
-    else setTimeout(show, 50);
-  });
+    // A hidden window is not laid out until it shows, so the new content's size (drawn at that
+    // scale) is asked for: shown at the old menu's size, the window jumped when the new size came
+    // in a frame later.
+    const boxes = await h.layoutAsync([PANEL_ID]);
+    if (ticket !== opening) return;
+    const box = boxes?.[PANEL_ID];
+    if (box) size = { width: box.borderWidth, height: box.borderHeight };
+    pending = false;
+    place();
+    shown = true;
+    // Opened under a drag (an icon brought over the tray's arrow): not activated, since a
+    // window coming to the front ends the drag's mouse capture; activateDockMenu() hands it the
+    // focus after the drop. The dragged icon's copy stays above it.
+    if (options.activate === false) {
+      h.show({ activate: false });
+      return void raiseDragGhost();
+    }
+    h.show();
+  })();
 }
 
 /**
@@ -609,23 +581,18 @@ export function showDockMenu(spec: DockMenuSpec, options: { activate?: boolean }
 export function updateDockMenu(id: string, spec: DockMenuSpec | null | (() => DockMenuSpec | null)) {
   if (!menu.spec || menu.spec.id !== id) return;
   const next = typeof spec === "function" ? spec() : spec;
-  if (!next) closeDockMenu();
-  else menu.spec = { ...next, id };
+  if (!next) return closeDockMenu();
+  const cell = hoveredCell;
+  const item = cell && next.grid ? next.sections.flat()[cell.index] : undefined;
+  if (cell && item?.key !== undefined && item.key === cell.item.key) hoveredCell = { index: cell.index, item };
+  else leaveGridCell();
+  menu.spec = { ...next, id };
 }
 
 /** Gives an open menu the focus it did not take when opened under a drag, for its light dismiss. */
 export function activateDockMenu(id: string) {
   if (!shown || menu.spec?.id !== id) return;
-  rememberForeground();
   handle?.activate();
-}
-
-function rememberForeground() {
-  const fg = foregroundWindow();
-  // The app the user was in, or the dock when the click on it took the foreground (as the taskbar
-  // keeps it when its flyout closes); never the menu itself.
-  const own = Number(handle?.nativeHandle() ?? 0);
-  previousForeground = fg && Number(fg) !== own && isWindowVisible(fg) ? fg : null;
 }
 
 export function menuOpen() {
@@ -649,11 +616,11 @@ export function closeDockMenu() {
   stopHold();
   opening++;
   pending = false;
-  reveal = null;
   menuAnchor = null;
   if (!menu.spec) return;
+  leaveGridCell();
   menu.spec = null;
   shown = false;
-  setShown(false);
+  handle?.hide();
   surfaceChanged();
 }

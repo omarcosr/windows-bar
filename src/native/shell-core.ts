@@ -1,6 +1,5 @@
 import type * as ffi from "./ffi";
 import type { Pointer } from "./ffi";
-import type * as wide from "./wide";
 
 /**
  * Shell icons and the lookups behind a window's app identity (its AppUserModelID, the program
@@ -9,7 +8,7 @@ import type * as wide from "./wide";
  * nothing but types: the native calls come in as a ShellFfi (shell-here.ts makes the dock's own).
  */
 
-/** The native calls the factories make: ./ffi and ./wide on the dock's thread; bun:ffi and ./wide in the worker. */
+/** The native calls the factories make: ./ffi on the dock's thread; bun:ffi in the worker. */
 export interface ShellFfi {
   dlopen: typeof ffi.dlopen;
   CFunction: typeof ffi.CFunction;
@@ -18,8 +17,6 @@ export interface ShellFfi {
   ptr: typeof ffi.ptr;
   toArrayBuffer: typeof ffi.toArrayBuffer;
   FfiUnsupported: typeof ffi.FfiUnsupported;
-  encodeWide: typeof wide.encodeWide;
-  decodeWide: typeof wide.decodeWide;
 }
 
 export type Pixels = { width: number; height: number; rgba: Uint8Array };
@@ -64,7 +61,7 @@ export function comHelpers(f: ShellFfi) {
   function wideAt(address: Pointer): string {
     let length = 0;
     while (length < 4096 && f.read.u16(address, length * 2) !== 0) length++;
-    return length ? f.decodeWide(f.toArrayBuffer(address, 0, length * 2), 0, length * 2) : "";
+    return length ? Buffer.from(f.toArrayBuffer(address, 0, length * 2)).toString("utf16le") : "";
   }
   function takeWide(address: Pointer): string {
     try {
@@ -83,12 +80,14 @@ export type Com = ReturnType<typeof comHelpers>;
  * and the GPU shrinks it to ~32 px without mipmaps, which leaves the edges jagged.
  */
 export function shellIcons(f: ShellFfi, com: Com) {
-  const { read, encodeWide } = f;
+  const { read } = f;
   const shell32 = f.dlopen("shell32.dll", {
     SHGetFileInfoW: { args: ["ptr", "u32", "ptr", "u32", "u32"], returns: "u64" },
     SHGetImageList: { args: ["i32", "ptr", "ptr"], returns: "i32" },
     SHParseDisplayName: { args: ["ptr", "ptr", "ptr", "u32", "ptr"], returns: "i32" },
     SHCreateItemFromParsingName: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "i32" },
+    SHSimpleIDListFromPath: { args: ["ptr"], returns: "ptr" },
+    SHCreateItemFromIDList: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
   }).symbols;
   const gdi32 = f.dlopen("gdi32.dll", {
     GetObjectW: { args: ["ptr", "i32", "ptr"], returns: "i32" },
@@ -239,7 +238,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
     const cached = groupIndexes.get(key);
     if (cached !== undefined) return cached;
     let index = 0;
-    const module = kernel32.LoadLibraryExW(encodeWide(path), null, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE) as Pointer | null;
+    const module = kernel32.LoadLibraryExW(Buffer.from(`${path}\0`, "utf16le"), null, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE) as Pointer | null;
     if (module) {
       try {
         groupCallback ??= new f.JSCallback(
@@ -286,7 +285,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
   function extractedIcon(path: string, index: number, size: number): Pixels | null {
     const handle = new BigUint64Array(1);
     const id = new Uint32Array(1);
-    const count = user32.PrivateExtractIconsW(encodeWide(path), index, size, size, new Uint8Array(handle.buffer), new Uint8Array(id.buffer), 1, 0);
+    const count = user32.PrivateExtractIconsW(Buffer.from(`${path}\0`, "utf16le"), index, size, size, new Uint8Array(handle.buffer), new Uint8Array(id.buffer), 1, 0);
     if (!count || count === 0xffffffff || !handle[0]) return null;
     try {
       return iconRgba(Number(handle[0]));
@@ -295,13 +294,31 @@ export function shellIcons(f: ShellFfi, com: Com) {
     }
   }
 
+  /**
+   * The shell item of `path` as `iid`, or 0. A path that is gone (a jump list's recent document)
+   * cannot be parsed; it gets a simple item, a plain file of that name, which the shell draws with
+   * its file type's icon, as its own jump list draws the entry.
+   */
+  function shellItem(path: string, iid: Uint8Array): number {
+    const text = Buffer.from(`${path}\0`, "utf16le");
+    const out = new BigUint64Array(1);
+    if (shell32.SHCreateItemFromParsingName(text, null, iid, new Uint8Array(out.buffer)) === 0 && out[0]) return Number(out[0]);
+    if (!/^([a-z]:\\|\\\\)/i.test(path)) return 0;
+    const pidl = shell32.SHSimpleIDListFromPath(text) as Pointer | null;
+    if (!pidl) return 0;
+    try {
+      return shell32.SHCreateItemFromIDList(pidl, iid, new Uint8Array(out.buffer)) === 0 ? Number(out[0]) : 0;
+    } finally {
+      com.ole32.CoTaskMemFree(pidl);
+    }
+  }
+
   function factoryImage(path: string, size: number): Pixels | null {
     com.ensureCom();
+    const factory = shellItem(path, IID_IShellItemImageFactory);
+    if (!factory) return null;
     const out = new BigUint64Array(1);
-    if (shell32.SHCreateItemFromParsingName(encodeWide(path), null, IID_IShellItemImageFactory, new Uint8Array(out.buffer)) !== 0 || !out[0]) return null;
-    const factory = Number(out[0]);
     try {
-      out[0] = 0n;
       const dims = BigInt(size) | (BigInt(size) << 32n);
       // IShellItemImageFactory::GetImage(SIZE by value, flags, HBITMAP*): slot 3.
       if (com.vcall(factory, 3, ["u64", "u32", "ptr"], dims, SIIGBF_ICONONLY, new Uint8Array(out.buffer)) !== 0 || !out[0]) return null;
@@ -344,7 +361,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
 
   function systemIndex(path: string): number {
     const sfi = new Uint8Array(696);
-    const text = encodeWide(path);
+    const text = Buffer.from(`${path}\0`, "utf16le");
     // shell:AppsFolder\<AUMID> (Store apps such as Settings) is no file path: go through its PIDL.
     if (/^shell:/i.test(path)) {
       com.ensureCom();
@@ -460,13 +477,13 @@ export function shellIcons(f: ShellFfi, com: Com) {
   const IID_IPersistFile = com.guid("0000010B-0000-0000-C000-000000000046");
   const MAX_PATH = 520;
   const drivePath = /^[a-z]:\\/i;
-  const wideText = (buffer: Uint8Array) => f.decodeWide(buffer.buffer, 0, buffer.length).replace(/\0.*$/s, "");
+  const wideText = (buffer: Uint8Array) => Buffer.from(buffer.buffer, 0, buffer.length).toString("utf16le").replace(/\0.*$/s, "");
 
   /** A path with its %VARIABLES% expanded, as the shell reads a shortcut's icon location; "" when too long. */
   function expanded(path: string): string {
     if (!path.includes("%")) return path;
     const out = new Uint8Array(MAX_PATH * 2);
-    const length = kernel32.ExpandEnvironmentStringsW(encodeWide(path), out, MAX_PATH);
+    const length = kernel32.ExpandEnvironmentStringsW(Buffer.from(`${path}\0`, "utf16le"), out, MAX_PATH);
     return length > 0 && length <= MAX_PATH ? wideText(out) : "";
   }
 
@@ -488,7 +505,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
       const file = Number(out[0]);
       try {
         // IPersistFile::Load(path, STGM_READ): slot 5.
-        if (com.vcall(file, 5, ["ptr", "u32"], encodeWide(path), 0) !== 0) return null;
+        if (com.vcall(file, 5, ["ptr", "u32"], Buffer.from(`${path}\0`, "utf16le"), 0) !== 0) return null;
       } finally {
         com.release(file);
       }
@@ -518,7 +535,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
  * an ID, and the program's name.
  */
 export function shellIdentity(f: ShellFfi, com: Com) {
-  const { read, encodeWide, decodeWide } = f;
+  const { read } = f;
   const { guid, vcall, release, ensureCom, wideAt, takeWide } = com;
   const shell32 = f.dlopen("shell32.dll", {
     SHGetPropertyStoreForWindow: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
@@ -569,7 +586,7 @@ export function shellIdentity(f: ShellFfi, com: Com) {
     const r = appResolver();
     if (!r) return "";
     const out = new BigUint64Array(1);
-    if (shell32.SHCreateItemFromParsingName(encodeWide(path), null, IID_IShellItem, new Uint8Array(out.buffer)) !== 0 || !out[0]) return "";
+    if (shell32.SHCreateItemFromParsingName(Buffer.from(`${path}\0`, "utf16le"), null, IID_IShellItem, new Uint8Array(out.buffer)) !== 0 || !out[0]) return "";
     const item = Number(out[0]);
     try {
       out[0] = 0n;
@@ -618,7 +635,7 @@ export function shellIdentity(f: ShellFfi, com: Com) {
   function itemValues(path: string, keys: Uint8Array[]): (string | number | null)[] {
     ensureCom();
     const out = new BigUint64Array(1);
-    if (shell32.SHGetPropertyStoreFromParsingName(encodeWide(path), null, 0 /* GPS_DEFAULT */, IID_IPropertyStore, new Uint8Array(out.buffer)) !== 0 || !out[0]) {
+    if (shell32.SHGetPropertyStoreFromParsingName(Buffer.from(`${path}\0`, "utf16le"), null, 0 /* GPS_DEFAULT */, IID_IPropertyStore, new Uint8Array(out.buffer)) !== 0 || !out[0]) {
       return keys.map(() => null);
     }
     const store = Number(out[0]);
@@ -683,7 +700,7 @@ export function shellIdentity(f: ShellFfi, com: Com) {
   function queryVersion(block: Uint8Array, path: string): { at: number; length: number } | null {
     const out = new BigUint64Array(1);
     const len = new Uint32Array(1);
-    if (!version.VerQueryValueW(block, encodeWide(path), new Uint8Array(out.buffer), new Uint8Array(len.buffer)) || !out[0] || !len[0]) return null;
+    if (!version.VerQueryValueW(block, Buffer.from(`${path}\0`, "utf16le"), new Uint8Array(out.buffer), new Uint8Array(len.buffer)) || !out[0] || !len[0]) return null;
     return { at: Number(out[0]), length: len[0]! };
   }
   function fileDescription(exe: string): string {
@@ -692,7 +709,7 @@ export function shellIdentity(f: ShellFfi, com: Com) {
     if (hit !== undefined) return hit;
     let name = "";
     try {
-      const path = encodeWide(exe);
+      const path = Buffer.from(`${exe}\0`, "utf16le");
       const size = version.GetFileVersionInfoSizeW(path, null);
       if (size) {
         const block = new Uint8Array(size);
@@ -710,7 +727,7 @@ export function shellIdentity(f: ShellFfi, com: Com) {
             const value = queryVersion(block, `\\StringFileInfo\\${language}\\FileDescription`);
             if (!value) continue;
             // VerQueryValueW returns the length in characters, terminator included.
-            name = decodeWide(f.toArrayBuffer(value.at, 0, value.length * 2), 0, value.length * 2).replace(/\0.*$/s, "").trim();
+            name = Buffer.from(f.toArrayBuffer(value.at, 0, value.length * 2)).toString("utf16le").replace(/\0.*$/s, "").trim();
             if (name) break;
           }
         }

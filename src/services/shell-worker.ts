@@ -5,7 +5,6 @@ import { runtime } from "../native/ffi";
 import { answer, type Job, type Pixels, type Reply, type Request, type ShellLookups } from "../native/shell-core";
 import * as coreSource from "../native/shell-core.ts" with { type: "text" };
 import { iconsHere, identityHere } from "../native/shell-here";
-import * as wideSource from "../native/wide.ts" with { type: "text" };
 
 /**
  * Shell icons and the lookups behind each window's app identity, read off the dock's thread: a
@@ -15,8 +14,8 @@ import * as wideSource from "../native/wide.ts" with { type: "text" };
  * Node they are read on the dock's thread as before.
  *
  * A trimmed Bun executable cannot start a Worker from a module file of the app, so the worker is
- * made of source text: shell-core.ts and wide.ts as the build embeds them (text imports), loaded
- * from blob URLs that Bun transpiles as TypeScript.
+ * made of source text: shell-core.ts as the build embeds it (a text import), loaded from a blob
+ * URL that Bun transpiles as TypeScript.
  */
 
 const blobUrl = (text: string, type: string) => URL.createObjectURL(new Blob([text], { type }));
@@ -45,8 +44,7 @@ function start(): Worker | null {
       `import * as bunFfi from "bun:ffi";`,
       `import * as fs from "node:fs";`,
       `import * as core from ${JSON.stringify(moduleUrl(coreSource))};`,
-      `import * as wide from ${JSON.stringify(moduleUrl(wideSource))};`,
-      `const ffi = { ...bunFfi, FfiUnsupported: class FfiUnsupported extends Error {}, encodeWide: wide.encodeWide, decodeWide: wide.decodeWide };`,
+      `const ffi = { ...bunFfi, FfiUnsupported: class FfiUnsupported extends Error {} };`,
       `const com = core.comHelpers(ffi);`,
       `core.serve({ ...core.shellIcons(ffi, com), ...core.shellIdentity(ffi, com) }, fs, ${JSON.stringify(join(configDir, "icon-cache"))});`,
     ].join("\n");

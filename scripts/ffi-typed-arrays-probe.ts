@@ -1,5 +1,4 @@
 import { CFunction, dlopen, ptr, read, runtime } from "../src/native/ffi.ts";
-import { encodeWide } from "../src/native/wide.ts";
 function check(ok: unknown, label: string): asserts ok { if (!ok) throw new Error(label); }
 export function probeTypedArrays() {
   const checks: string[] = [];
@@ -30,14 +29,14 @@ export function probeTypedArrays() {
     mark(user.symbols.GetCursorPos(raw) !== 0, "ArrayBuffer native output");
     const view = new DataView(raw, 8, 8);
     mark(ptr(view) === ptr(new Uint8Array(raw)) + 8 && user.symbols.GetCursorPos(view) !== 0, "DataView native output offset");
-    const tray = user.symbols.FindWindowW(encodeWide("Shell_TrayWnd"), null);
+    const tray = user.symbols.FindWindowW(Buffer.from("Shell_TrayWnd\0", "utf16le"), null);
     check(tray, "Shell_TrayWnd exists");
     const text = new Uint16Array(256);
     const length = user.symbols.GetClassNameW(tray, text, text.length);
     mark(length > 0 && String.fromCharCode(...text.slice(0, length)) === "Shell_TrayWnd", "GetClassNameW Uint16Array");
     const times = [new BigUint64Array(1), new BigUint64Array(1), new BigUint64Array(1)];
     mark(kernel.symbols.GetSystemTimes(...times) !== 0 && times.every(t => t[0]! > 0n), "GetSystemTimes BigUint64Array");
-    window = user.symbols.CreateWindowExW(0, encodeWide("STATIC"), encodeWide("FFI typed array probe"), 0x00cf0000, 0, 0, 100, 100, null, null, null, null);
+    window = user.symbols.CreateWindowExW(0, Buffer.from("STATIC\0", "utf16le"), Buffer.from("FFI typed array probe\0", "utf16le"), 0x00cf0000, 0, 0, 100, 100, null, null, null, null);
     check(window, "create owned hidden window");
     const pid = new Uint32Array(1);
     mark(user.symbols.GetWindowThreadProcessId(window, pid) !== 0 && pid[0] === kernel.symbols.GetCurrentProcessId(), "GetWindowThreadProcessId Uint32Array matches pid");
@@ -45,7 +44,7 @@ export function probeTypedArrays() {
     const setResult = dwm.symbols.DwmSetWindowAttribute(window, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, enabled, 4);
     const getResult = dwm.symbols.DwmGetWindowAttribute(window, 20, result, 4);
     mark(setResult === 0 && getResult === 0 && result[0] === 1, `DWM Uint32Array set/get (${setResult}, ${getResult}, ${result[0]})`);
-    const module = kernel.symbols.GetModuleHandleW(encodeWide("user32.dll"));
+    const module = kernel.symbols.GetModuleHandleW(Buffer.from("user32.dll\0", "utf16le"));
     const address = kernel.symbols.GetProcAddress(module, new TextEncoder().encode("GetCursorPos\0"));
     const cursor = new CFunction({ ptr: address, args: ["ptr"], returns: "i32" });
     try {

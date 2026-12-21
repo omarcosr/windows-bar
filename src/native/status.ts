@@ -1,6 +1,5 @@
 import { openPluginLibrary, threadsafeCallback, threadsafeComObject, type ThreadsafeCallback, type ThreadsafeComObject } from "@tarve/core";
 import { CFunction, dlopen, read, toArrayBuffer, type Pointer, FfiUnsupported } from "./ffi";
-import { decodeWide, encodeWide } from "./wide";
 import { worker } from "./win32";
 
 /** Volume (Core Audio over raw COM vtables), network and keyboard layout, through plain FFI; the WLAN service on async FFI workers. */
@@ -131,7 +130,7 @@ function friendlyName(device: Pointer): string {
       const text = Number(view.getBigUint64(8, true));
       let length = 0;
       while (length < 256 && read.u16(text, length * 2) !== 0) length++;
-      return decodeWide(toArrayBuffer(text, 0, length * 2), 0, length * 2);
+      return Buffer.from(toArrayBuffer(text, 0, length * 2)).toString("utf16le");
     } finally {
       ole32.symbols.PropVariantClear(value);
     }
@@ -560,7 +559,7 @@ const localeBuf = new Uint16Array(128);
 
 function localeInfo(lcid: number, type: number) {
   const n = kernel32.symbols.GetLocaleInfoW(lcid, type, new Uint8Array(localeBuf.buffer), localeBuf.length);
-  return n > 1 ? decodeWide(localeBuf.buffer, 0, (n - 1) * 2) : "";
+  return n > 1 ? Buffer.from(localeBuf.buffer, 0, (n - 1) * 2).toString("utf16le") : "";
 }
 
 /**
@@ -568,7 +567,7 @@ function localeInfo(lcid: number, type: number) {
  * ("POR") and the short layout name ("PTB", numbered when the language has several layouts).
  */
 const classBuf = new Uint16Array(64);
-const CORE_WINDOW = encodeWide("Windows.UI.Core.CoreWindow");
+const CORE_WINDOW = Buffer.from("Windows.UI.Core.CoreWindow\0", "utf16le");
 
 /**
  * The window whose thread takes the keyboard for `hwnd`: a UWP app's frame (ApplicationFrameWindow)

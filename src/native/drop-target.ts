@@ -1,5 +1,4 @@
 import { CFunction, dlopen, read, type Pointer } from "./ffi";
-import { encodeWide } from "./wide";
 
 /**
  * Files dropped on a taskbar button, handed over as Explorer does: the shell's own drop target of
@@ -63,7 +62,7 @@ function dataObjectOf(paths: string[]): number | null {
   try {
     for (let i = 0; i < paths.length; i++) {
       const out = new BigUint64Array(1);
-      if (shell32.symbols.SHParseDisplayName(encodeWide(paths[i]!), null, new Uint8Array(out.buffer), 0, null) < 0 || !out[0]) return null;
+      if (shell32.symbols.SHParseDisplayName(Buffer.from(`${paths[i]!}\0`, "utf16le"), null, new Uint8Array(out.buffer), 0, null) < 0 || !out[0]) return null;
       pidls[i] = out[0];
     }
     const out = new BigUint64Array(1);
@@ -85,7 +84,7 @@ function dataObjectOf(paths: string[]): number | null {
 /** The shell's IDropTarget of a shell item (shortcut, program, packaged app), or null. */
 function dropTargetOf(target: string): number | null {
   const out = new BigUint64Array(1);
-  if (shell32.symbols.SHCreateItemFromParsingName(encodeWide(target), null, IID_IShellItem, new Uint8Array(out.buffer)) < 0 || !out[0]) return null;
+  if (shell32.symbols.SHCreateItemFromParsingName(Buffer.from(`${target}\0`, "utf16le"), null, IID_IShellItem, new Uint8Array(out.buffer)) < 0 || !out[0]) return null;
   const item = Number(out[0]);
   try {
     out[0] = 0n;

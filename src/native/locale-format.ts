@@ -1,5 +1,4 @@
 import { dlopen } from "./ffi";
-import { decodeWide, encodeWide } from "./wide";
 
 /**
  * Dates and times in the user's Windows regional formats (Settings > Time & language > Language &
@@ -34,7 +33,7 @@ function systemTime(d: Date, utc = false) {
   return new Uint8Array(system.buffer);
 }
 
-const text = (length: number) => (length > 1 ? decodeWide(out.buffer, 0, (length - 1) * 2) : "");
+const text = (length: number) => (length > 1 ? Buffer.from(out.buffer, 0, (length - 1) * 2).toString("utf16le") : "");
 
 /** The user's short time ("23:24", "11:24 PM"), with seconds only when asked. */
 export function formatTime(d: Date, options: { seconds?: boolean; utc?: boolean } = {}): string {
@@ -59,7 +58,7 @@ export function formatDayMonth(d: Date): string {
 
 /** A date picture in the user's language, e.g. "ddd" for the abbreviated weekday. */
 export function formatDatePicture(d: Date, picture: string): string {
-  return text(kernel32.symbols.GetDateFormatEx(null, 0, systemTime(d), encodeWide(picture), new Uint8Array(out.buffer), out.length, null));
+  return text(kernel32.symbols.GetDateFormatEx(null, 0, systemTime(d), Buffer.from(`${picture}\0`, "utf16le"), new Uint8Array(out.buffer), out.length, null));
 }
 
 const HKCU = 0xffffffff80000001n;
@@ -71,8 +70,8 @@ export function clockShowsSeconds(): boolean {
   size[0] = 4;
   const status = advapi32.symbols.RegGetValueW(
     HKCU,
-    encodeWide("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"),
-    encodeWide("ShowSecondsInSystemClock"),
+    Buffer.from("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\0", "utf16le"),
+    Buffer.from("ShowSecondsInSystemClock\0", "utf16le"),
     0x10 /* RRF_RT_DWORD */,
     null,
     new Uint8Array(dword.buffer),

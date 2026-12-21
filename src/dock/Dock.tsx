@@ -427,7 +427,6 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
           dock and any empty space, not only the dock itself. */}
       <Pressable
         onContextMenu={props.onContextMenu}
-        // Only while auto-hide is on: every element handler renders the whole dock again.
         onHover={config.autoHide ? dockHovered : undefined}
         style={{
           // Invisible while the dock starts (sizes, place and icons still settling), then one

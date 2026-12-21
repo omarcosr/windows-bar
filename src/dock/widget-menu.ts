@@ -1,10 +1,6 @@
-import { config } from "../config";
 import { glyph, showDockMenu, updateDockMenu, type DockMenuItem, type DockMenuSpec } from "../menu/dock-menu";
 import { withIcons } from "../services/icons";
-import { mountWidget, type MountedWidget } from "../widgets/host";
-import { DockWindow } from "../native/dock-window";
-import { hidePeek } from "../menu/widget-peek";
-import { WIDGET_DRAG } from "./state";
+import type { MountedWidget } from "../widgets/host";
 import { editWidgetSettings } from "../widgets/settings";
 
 import { t } from "../i18n";
@@ -41,17 +37,4 @@ export function openWidgetMenu(widget: MountedWidget) {
   const first = spec();
   if (!first.sections.some((section) => section.length)) return;
   showDockMenu(first);
-}
-
-/**
- * Right-click on a widget's own button (a clickable Tile and its HitReach, a RoundButton): Tarve
- * gives a right-click only to the innermost pressable under the pointer, never to the widget's slot
- * around it (Dock.tsx). The widget is the dock's one under the pointer, across the whole bar.
- */
-export function openWidgetMenuAtPointer() {
-  const instance = config.widgets.find((w) => DockWindow.pointerOn(WIDGET_DRAG + w.id));
-  const widget = instance && mountWidget(instance);
-  if (!widget) return;
-  hidePeek();
-  openWidgetMenu(widget);
 }

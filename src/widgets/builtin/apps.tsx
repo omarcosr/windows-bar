@@ -11,7 +11,7 @@ import { taskbarPins, unpinFromTaskbar, watchTaskbarPins, type TaskbarPin } from
 import { progress, type ButtonProgress } from "../../services/taskbar-host";
 import { explorerStateFor } from "../../services/explorer-buttons";
 import { widgetDragProps } from "../../dock/state";
-import { HitReach, axisBox, endPress, iconLook, pressLook, trackPresses, windowsHighlight, windowsHoverPlate } from "../ui";
+import { HitReach, axisBox, iconLook, pressLook, windowsHighlight, windowsHoverPlate } from "../ui";
 import { appRoom, dockIndex, dockMetrics, magnifyBitmap, magnifying, magnifyStyles, setAppCount } from "../magnify";
 import { defineWidget } from "../types";
 import { dropFilesOn } from "../../native/drop-target";
@@ -36,29 +36,10 @@ function pressWith(button: number) {
   return p && p.button === button && Date.now() - p.at < 5000 ? p : null;
 }
 
-/**
- * Follows the dock's mouse presses and the pointer entering and leaving app buttons while an Apps
- * widget is shown (one listener for all of them).
- */
+/** Follows the dock's mouse presses while an Apps widget is shown (one listener for all of them). */
 function watchPresses(app: AppHandle): () => void {
   if (pressWatchers++ === 0) {
     stopPresses = app.onEvent((event) => {
-      if (event.type === "hover") {
-        // An app button (or its HitReach, its first child) entered or left. Read here and not with
-        // onHover: Tarve re-renders the whole dock after every element handler (~11 ms under txiki),
-        // and the pointer crossing the icons fires several of these a second.
-        // Its HitReach has a generated id: "app:<key>/0" (first of a list) or "app:<key>/c" (only child).
-        const key = /^app:(.+?)(\/[0c])?$/.exec(event.id)?.[1];
-        // No preview while a button is being dragged to a new place.
-        if (key) hoverApp(key, event.entered && !appDrag.source);
-        // A window's own button (the taskbar not combining) previews that window alone.
-        const win = Number(/^win:(\d+)(\/[0c])?$/.exec(event.id)?.[1] ?? 0);
-        if (win) {
-          const app = desktop.apps.find((a) => a.windows.some((w) => Number(w.hwnd) === win));
-          hoverApp(app?.key ?? "", !!app && event.entered && !appDrag.source, win);
-        }
-        return;
-      }
       if (event.type !== "pointer" || event.phase === "wheel") return;
       if (event.phase === "down") {
         lastPress = { button: event.button ?? 0, shift: event.shiftKey, ctrl: event.ctrlKey, at: Date.now() };
@@ -388,6 +369,8 @@ function AppIcon(props: {
     hidePreview(true);
     props.onContextMenu();
   };
+  // No preview while a button is being dragged to a new place.
+  const onHover = (hovered: boolean) => hoverApp(item.key, hovered && !appDrag.source);
   const id = "app:" + item.key;
   const attentionPlate = item.attention ? attentionLook().plate : null;
   return (
@@ -398,6 +381,7 @@ function AppIcon(props: {
       focusable={false}
       onClick={onClick}
       onContextMenu={onContextMenu}
+      onHover={onHover}
       {...props.drag}
       onFileDragEnter={() => dragHoverApp(item.key, true)}
       onFileDragLeave={() => dragHoverApp(item.key, false)}
@@ -415,7 +399,7 @@ function AppIcon(props: {
         opacity: appDrag.source === item.orderKey ? 0.4 : 1,
       }}
     >
-      <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={onContextMenu} drag={props.drag} />
+      <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={onContextMenu} onHover={onHover} drag={props.drag} />
       {/* The look slides while a button is dragged and takes the hover effect; the slot (and its hit area) stays put. */}
       <View style={shiftStyle(props.shift)}>
       <View style={lookBox(iconLook({ magnified: true, plate: true }))}>
@@ -441,7 +425,7 @@ function AppIcon(props: {
           the badge follows its corner; the plate and the indicators keep the slot's size. */}
       <View style={magnify.box}>
         <View style={attentionMotion(item.attention)}>
-        <View style={{ position: "relative", ...magnify.icon, ...pressLook(id) }}>
+        <View style={{ position: "relative", ...magnify.icon, ...iconPress(item) }}>
           {/* Two or more windows: a faded copy of the icon sits just behind it, as Windows does. */}
           {item.windows > 1 && icon && config.stackedIcons ? (
             <Image
@@ -555,7 +539,7 @@ function OverflowButton(props: { instanceId: string; items: Item[]; dockIndex: n
     >
       <HitReach height={ui.tile.height} onClick={open} />
       <View style={{ ...lookBox(iconLook({ magnified: true })), align: "center", justify: "center" }}>
-        <View style={pressLook(id)}>
+        <View style={pressLook()}>
           <Text size={16} color={attention ? attentionLook().glyph : ui.text} style={{ fontFamily: "Segoe Fluent Icons, Segoe MDL2 Assets", lineHeight: 1 }}>
             {String.fromCharCode(0xe712)}
           </Text>
@@ -651,18 +635,21 @@ function WindowButton(props: {
     }
     props.onContextMenu();
   };
+  // It previews its window alone; none while a button is being dragged to a new place.
+  const onHover = (hovered: boolean) => hoverApp(item.key, hovered && !appDrag.source, hwnd);
   const id = "win:" + hwnd;
-  const look = pressLook(id);
+  const look = iconPress(item);
   return (
     <Pressable
       id={id}
       focusable={false}
       onClick={onClick}
       onContextMenu={onContextMenu}
+      onHover={onHover}
       {...props.drag}
         style={{ position: "relative", width, height: ui.tile.height, cursor: "pointer", radius: 0, group: true, opacity: appDrag.source === item.orderKey ? 0.4 : 1 }}
       >
-      <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={onContextMenu} drag={props.drag} />
+      <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={onContextMenu} onHover={onHover} drag={props.drag} />
       <View style={shiftStyle(props.shift)}>
       <View style={lookBox(iconLook({ magnified: true }))}>
       {attentionPlate || active ? (
@@ -783,7 +770,6 @@ function appDragProps(instance: string, item: Item, onMove: (source: string, tar
     onDragStart: () => {
       hidePreview(true);
       clearTimeout(dragTimer);
-      endPress();
       appDrag.instance = instance;
       appDrag.source = key;
     },
@@ -865,6 +851,11 @@ function shiftStyle(shift: number) {
   };
 }
 
+/** pressLook for a button's icon: a press that became a drag of the button no longer shows. */
+function iconPress(item: Item): Style {
+  return appDrag.source === item.orderKey ? {} : pressLook();
+}
+
 /** The box over a button's whole slot that draws its hover effect (`look`, from iconLook). */
 function lookBox(look: Style): Style {
   return { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, radius: 10, ...look };
@@ -894,7 +885,6 @@ export default defineWidget({
     watchTaskbarPins();
     ctx.onDispose(windowsPoller.acquire());
     ctx.onDispose(acquireBadges());
-    trackPresses(ctx);
     // The app handle is set right after the first render; until then the presses are not needed.
     let unwatch: (() => void) | null = null;
     let disposed = false;

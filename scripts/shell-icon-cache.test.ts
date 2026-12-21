@@ -19,13 +19,11 @@ function iconDigest(path: string, cacheDir: string | null): string {
       import { createHash } from "node:crypto";
       import * as core from "./src/native/shell-core.ts";
       import * as coreSource from "./src/native/shell-core.ts" with { type: "text" };
-      import * as wide from "./src/native/wide.ts";
-      import * as wideSource from "./src/native/wide.ts" with { type: "text" };
       const path = ${JSON.stringify(path)};
       const cacheDir = ${JSON.stringify(cacheDir)};
       const digest = (px) => px ? createHash("sha256").update(px.width + "x" + px.height).update(px.rgba).digest("hex") : "none";
       if (!cacheDir) {
-        const ffi = { ...bunFfi, FfiUnsupported: class extends Error {}, encodeWide: wide.encodeWide, decodeWide: wide.decodeWide };
+        const ffi = { ...bunFfi, FfiUnsupported: class extends Error {} };
         console.log(digest(core.shellIcons(ffi, core.comHelpers(ffi)).shellIconPixels(path, 32)));
         process.exit(0);
       }
@@ -34,8 +32,7 @@ function iconDigest(path: string, cacheDir: string | null): string {
         'import * as bunFfi from "bun:ffi";',
         'import * as fs from "node:fs";',
         "import * as core from " + JSON.stringify(url(coreSource.default, "application/typescript")) + ";",
-        "import * as wide from " + JSON.stringify(url(wideSource.default, "application/typescript")) + ";",
-        "const ffi = { ...bunFfi, FfiUnsupported: class FfiUnsupported extends Error {}, encodeWide: wide.encodeWide, decodeWide: wide.decodeWide };",
+        "const ffi = { ...bunFfi, FfiUnsupported: class FfiUnsupported extends Error {} };",
         "const com = core.comHelpers(ffi);",
         "core.serve({ ...core.shellIcons(ffi, com), ...core.shellIdentity(ffi, com) }, fs, " + JSON.stringify(cacheDir) + ");",
       ].join("\\n"), "text/javascript"));

@@ -1,5 +1,4 @@
 import { CFunction, dlopen, read, type Pointer } from "./ffi";
-import { encodeWide } from "./wide";
 
 /*
  * Windows' input switcher panel, requested the way the Windows 11 taskbar's language button does
@@ -122,7 +121,7 @@ export function showInputSwitcher(fallback: () => void): void {
     return object;
   };
   const text = (value: string) => {
-    check(combase.symbols.WindowsCreateString(encodeWide(value), value.length, new Uint8Array(out.buffer)), "WindowsCreateString");
+    check(combase.symbols.WindowsCreateString(Buffer.from(`${value}\0`, "utf16le"), value.length, new Uint8Array(out.buffer)), "WindowsCreateString");
     const string = Number(out[0]);
     out[0] = 0n;
     strings.push(string);

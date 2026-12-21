@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { configDir } from "../config";
 import { onShellEvent } from "../native/shell-events";
@@ -31,7 +31,8 @@ function write(text: string) {
   try {
     mkdirSync(configDir, { recursive: true });
     if (existsSync(LOG) && statSync(LOG).size > MAX_BYTES) renameSync(LOG, `${LOG}.1`);
-    appendFileSync(LOG, text);
+    // Appends through writeFileSync: Tarve's txiki.js runtime has no appendFileSync.
+    writeFileSync(LOG, text, { flag: "a" });
   } catch (error) {
     console.error("[stalls]", error);
   }

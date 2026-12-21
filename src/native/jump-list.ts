@@ -1,7 +1,6 @@
 import { identityHere } from "./shell-here";
 import { readUserValue } from "./shell-item";
 import { iconPixels } from "./tray-host";
-import { decodeWide, encodeWide } from "./wide";
 import { CFunction, dlopen, ptr as ptrOf, read, toArrayBuffer, type Pointer } from "./ffi";
 
 /**
@@ -83,7 +82,7 @@ const release = (obj: number) => void vcall(obj, 2, []);
 function wideAt(address: number): string {
   let length = 0;
   while (length < 4096 && read.u16(address, length * 2) !== 0) length++;
-  return length ? decodeWide(toArrayBuffer(address, 0, length * 2), 0, length * 2) : "";
+  return length ? Buffer.from(toArrayBuffer(address, 0, length * 2)).toString("utf16le") : "";
 }
 function takeWide(address: number): string {
   try {
@@ -92,13 +91,13 @@ function takeWide(address: number): string {
     ole32.symbols.CoTaskMemFree(address);
   }
 }
-const wideBuffer = (buffer: Uint8Array) => decodeWide(buffer.buffer as ArrayBuffer, 0, buffer.length).replace(/\0.*$/s, "");
+const wideBuffer = (buffer: Uint8Array) => Buffer.from(buffer.buffer, 0, buffer.length).toString("utf16le").replace(/\0.*$/s, "");
 
 /** "@shell32.dll,-1234" / "@{Package?ms-resource://…}" resolved as the shell shows it. */
 export function indirect(text: string): string {
   if (!text.startsWith("@")) return text;
   const out = new Uint8Array(1024);
-  return shlwapi.symbols.SHLoadIndirectString(encodeWide(text), out, 512, null) === 0 ? wideBuffer(out) : text;
+  return shlwapi.symbols.SHLoadIndirectString(Buffer.from(`${text}\0`, "utf16le"), out, 512, null) === 0 ? wideBuffer(out) : text;
 }
 
 function create(clsid: Uint8Array, iid: Uint8Array): number {
@@ -303,7 +302,7 @@ export function readJumpList(appId: string): JumpCategory[] {
   for (const obj of held) release(obj);
   held = [];
   if (!appId) return [];
-  const id = encodeWide(appId);
+  const id = Buffer.from(`${appId}\0`, "utf16le");
   const auto = create(CLSID_AutomaticDestinationList, IID_IAutomaticDestinationList);
   const custom = create(CLSID_DestinationList, IID_IInternalCustomDestinationList);
   if (auto) held.push(auto);
@@ -388,7 +387,7 @@ export function readJumpList(appId: string): JumpCategory[] {
 export function linkIconPixels(file: string, index: number, size: number) {
   const handle = new BigUint64Array(1);
   const id = new Uint32Array(1);
-  const count = user32.symbols.PrivateExtractIconsW(encodeWide(file), index, size, size, new Uint8Array(handle.buffer), new Uint8Array(id.buffer), 1, 0);
+  const count = user32.symbols.PrivateExtractIconsW(Buffer.from(`${file}\0`, "utf16le"), index, size, size, new Uint8Array(handle.buffer), new Uint8Array(id.buffer), 1, 0);
   if (!count || count === 0xffffffff || !handle[0]) return null;
   try {
     return iconPixels(Number(handle[0]));

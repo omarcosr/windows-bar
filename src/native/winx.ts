@@ -2,7 +2,6 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dlopen } from "./ffi";
 import { defaultAppIdForProgram, indirect } from "./jump-list";
 import { displayName, itemStrings, itemValues, listFiles, PKEY } from "./shell-item";
-import { encodeWide } from "./wide";
 
 /**
  * The Win+X ("quick link") menu, read from where Explorer builds it: the shortcuts in
@@ -35,7 +34,7 @@ const SALT = "do not prehash links.  this should only be done by the user.";
 
 /** The hash Explorer checks: HashData over the generalized target, the arguments and its salt, lower-cased. */
 function winxHash(target: string, args: string): number {
-  const text = encodeWide(`${defaultAppIdForProgram(target)}${args}${SALT}`.toLowerCase());
+  const text = Buffer.from(`${defaultAppIdForProgram(target)}${args}${SALT}\0`.toLowerCase(), "utf16le");
   const out = new Uint32Array(1);
   shlwapi.symbols.HashData(text, text.length - 2, new Uint8Array(out.buffer), 4);
   return out[0]!;

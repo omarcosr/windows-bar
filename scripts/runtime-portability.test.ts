@@ -1,17 +1,7 @@
 import { expect, test } from "bun:test";
 import { dlopen, pointerNumber } from "../src/native/ffi";
-import { encodeWide, decodeWide } from "../src/native/wide";
 import { fileURLToPath } from "node:url";
 import { probeTypedArrays } from "./ffi-typed-arrays-probe.ts";
-
-test("UTF-16LE roundtrip does not rely on the txiki Buffer shim", () => {
-  const value = "C:\\ação\\😀.exe";
-  const bytes = encodeWide(value);
-  expect(bytes.length).toBe((value.length + 1) * 2);
-  expect(decodeWide(bytes.buffer, 0, bytes.length - 2)).toBe(value);
-  expect([...encodeWide("AB")]).toEqual([65, 0, 66, 0, 0, 0]);
-  expect(decodeWide(new Uint8Array([0, 65, 0, 66, 0, 0]).buffer, 1, 4)).toBe("AB");
-});
 
 test("Win32 sign-extended handles stay exact without allowing unsafe addresses", () => {
   expect(pointerNumber(0xffffffffe1014366n)).toBe(-520010906);

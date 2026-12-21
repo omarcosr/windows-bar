@@ -28,7 +28,6 @@ import {
 import { numeric, ui } from "../../../theme";
 import { Tile } from "../../ui";
 import { FluentGlyph } from "../../../menu/dock-menu";
-import { openWidgetMenuAtPointer } from "../../../dock/widget-menu";
 import { defineWidget } from "../../types";
 import {
   QuoteTile,
@@ -523,7 +522,6 @@ export const watchlist = defineWidget<WatchConfig, WatchState>({
               id={`${tileAnchor(ctx)}:${t}`}
               focusable={false}
               onClick={preview ? undefined : chartClick(c.click, yahooUrl(t), () => watchSource(ctx, t))}
-              onContextMenu={openWidgetMenuAtPointer}
               style={{
                 direction: "column",
                 gap: 0,

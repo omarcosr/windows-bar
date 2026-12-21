@@ -1,6 +1,5 @@
 import { dlopen } from "./ffi";
 import { additionalClocks } from "./clocks";
-import { decodeWide } from "./wide";
 
 import { t } from "../i18n";
 /**
@@ -71,7 +70,7 @@ function zoneInfo(key: string): Uint8Array | null {
   for (let i = 0; ; i++) {
     const info = new Uint8Array(DTZI_SIZE);
     if (advapi32.symbols.EnumDynamicTimeZoneInformation(i, info) !== 0) break;
-    const name = decodeWide(info.buffer, KEY_NAME_OFFSET, 256).replace(/\0.*$/s, "");
+    const name = Buffer.from(info.buffer, KEY_NAME_OFFSET, 256).toString("utf16le").replace(/\0.*$/s, "");
     if (name.toLowerCase() === key.toLowerCase()) {
       found = info;
       break;
@@ -142,7 +141,7 @@ const localeOut = new Uint16Array(8);
  */
 export function firstDayOfWeek(): number {
   const n = kernel32.symbols.GetLocaleInfoEx(null, LOCALE_IFIRSTDAYOFWEEK, new Uint8Array(localeOut.buffer), localeOut.length);
-  const win = n > 1 ? Number(decodeWide(localeOut.buffer, 0, (n - 1) * 2)) : 6;
+  const win = n > 1 ? Number(Buffer.from(localeOut.buffer, 0, (n - 1) * 2).toString("utf16le")) : 6;
   return Number.isFinite(win) ? (win + 1) % 7 : 0;
 }
 

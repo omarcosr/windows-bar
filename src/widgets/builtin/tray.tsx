@@ -32,7 +32,7 @@ import { config } from "../../config";
 import { dockEdge, dockVertical } from "../../services/taskbar-prefs";
 import { devicePx, ui } from "../../theme";
 import { HitReach, Tile } from "../ui";
-import { HoverTip, hideTip, hoverTipAt } from "../../menu/hover-tip";
+import { HoverTip, hideTip, hoverTip, hoverTipAt } from "../../menu/hover-tip";
 import { defineWidget } from "../types";
 
 import { t } from "../../i18n";
@@ -129,9 +129,14 @@ const placers = new Map<string, Placer>();
 /** Centres of the row's buttons along the dock when the drag reached the row (layout before the gap opens). */
 let centers: { key: string; at: number }[] | null = null;
 
-/** The slot under the pointer in `placer`'s row (-1 off the row), for the dragged icon (key). */
-function slotAt(placer: Placer, dragged: string): number {
-  if (!DockWindow.pointerOn(placer.row)) return -1;
+/**
+ * The slot under the pointer in `placer`'s row (-1 off the row), for the dragged icon (key). An
+ * empty row has no width to point at until its gap opens, so an icon from the flyout
+ * (`fromFlyout`) reaches it over the arrow.
+ */
+function slotAt(placer: Placer, dragged: string, fromFlyout = false): number {
+  const onRow = DockWindow.pointerOn(placer.row) || (fromFlyout && !placer.inline().length && DockWindow.pointerOn(placer.arrow));
+  if (!onRow) return -1;
   if (!centers) {
     centers = placer
       .inline()
@@ -163,14 +168,33 @@ let dragOpenTimer: ReturnType<typeof setTimeout> | undefined;
 /** The tooltip lines Windows shows for an icon: its tip text, one line per line. */
 const tipLines = (icon: TrayIcon) => icon.tip.split("\n").map((l) => l.trim());
 
+/**
+ * The bar icon under the pointer, by its button id. Tarve drops the hover of a node that goes away
+ * without a leave, so an icon gone from the row while hovered gets its leave from the View
+ * (leaveGoneButton): its tip and its app's popup would otherwise stay up.
+ */
+let barHover: { icon: TrayIcon; id: string } | null = null;
 
-function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolean; placer?: Placer }) {
+function leaveGoneButton(rowIds: string[], prefix: string) {
+  const gone = barHover;
+  if (!gone || !gone.id.startsWith(prefix) || rowIds.includes(gone.id)) return;
+  barHover = null;
+  hoverTrayIcon(gone.icon, false, () => null);
+  hoverTip(`tip:tray:${gone.icon.key}`, () => [], false);
+}
+
+function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolean; placer?: Placer; id?: string }) {
   const { icon } = props;
   // A version-4 icon without NIF_SHOWTIP draws its own popup (NIN_POPUPOPEN): no standard tooltip.
   const popup = ownsPopup(icon);
+  const box = () => (props.id ? DockWindow.nodeScreenRect(props.id) : null);
   const onHover = (hovered: boolean) => {
-    if (hovered && !trayDrag.key) pointIcon(icon, cursorPos());
-    hoverTrayIcon(icon, hovered && !trayDrag.key);
+    if (props.id) {
+      if (hovered) barHover = { icon, id: props.id };
+      else if (barHover?.id === props.id) barHover = null;
+    }
+    if (hovered && !trayDrag.key) pointIcon(icon, cursorPos(), box());
+    hoverTrayIcon(icon, hovered && !trayDrag.key, box);
   };
   const drag = props.movable
     ? {
@@ -231,11 +255,11 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
     const click = { key: icon.key, at: performance.now(), ...cursorPos() };
     const double = lastClick?.key === icon.key && isDoubleClick(lastClick, click);
     lastClick = double ? null : click;
-    clickTrayIcon(icon, double ? "double" : "left");
+    clickTrayIcon(icon, double ? "double" : "left", box());
   };
   const onContextMenu = () => {
     hideTip();
-    clickTrayIcon(icon, "right");
+    clickTrayIcon(icon, "right", box());
   };
   const leaving = trayDrag.leaving === icon.key;
   // Lifted once its copy is up over it: folded away while the gap shows where it goes.
@@ -247,7 +271,7 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
   return (
     <HoverTip id={`tip:tray:${icon.key}`} tip={() => tipLines(icon)} disabled={props.preview || popup} side="full">
     <Pressable
-      id={props.placer?.buttonId(icon)}
+      id={props.id}
       focusable={false}
       onClick={onClick}
       onContextMenu={onContextMenu}
@@ -316,25 +340,28 @@ function openOverflow(icons: TrayIcon[], anchor: string, zones: string[]) {
 function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec & { id: string } {
   // The same flyout as Windows: an icon grid that stays open while you click, so an app that
   // opens on a double click gets both clicks.
-  const items: DockMenuItem[] = icons.map((icon, index) => ({
+  const items: DockMenuItem[] = icons.map((icon, index) => {
+    const cell = () => gridCellRect(OVERFLOW_MENU, index);
+    return {
+    key: icon.key,
     label: label(icon),
     icon: { image: icon.image },
     onSelect: () => {
       hideTip();
-      clickTrayIcon(icon, "left");
+      clickTrayIcon(icon, "left", cell());
     },
-    onDoubleSelect: () => clickTrayIcon(icon, "double"),
+    onDoubleSelect: () => clickTrayIcon(icon, "double", cell()),
     onContextMenu: () => {
       hideTip();
       holdDockMenu(windowPidOf(icon.hwnd));
-      clickTrayIcon(icon, "right");
+      clickTrayIcon(icon, "right", cell());
     },
     // Each icon in the flyout has its popup, as in Windows' overflow: the app's own one
     // (NIN_POPUPOPEN / NIN_POPUPCLOSE) or the standard tooltip with its tip text, above the icon.
     onHover: (hovered) => {
-      if (hovered) pointIcon(icon, cursorPos());
-      if (ownsPopup(icon)) return hoverTrayIcon(icon, hovered);
-      hoverTipAt(`tip:tray-overflow:${icon.key}`, () => tipLines(icon), hovered, () => gridCellRect(OVERFLOW_MENU, index));
+      if (hovered) pointIcon(icon, cursorPos(), cell());
+      if (ownsPopup(icon)) return hoverTrayIcon(icon, hovered, cell);
+      hoverTipAt(`tip:tray-overflow:${icon.key}`, () => tipLines(icon), hovered, cell);
     },
     // Dragged out of the flyout and released on this tray in the bar: shown on the taskbar.
     drag: zones.length
@@ -351,7 +378,7 @@ function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec & { id: 
             moveDragGhost();
             if (!dragGhost.ready) return;
             const placer = placers.get(zones[0]!);
-            const slot = placer ? slotAt(placer, icon.key) : -1;
+            const slot = placer ? slotAt(placer, icon.key, true) : -1;
             if (slot !== trayDrag.slot) trayDrag.slot = slot;
           },
           end: (cancelled) => {
@@ -373,12 +400,13 @@ function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec & { id: 
           },
         }
       : undefined,
-  }));
+    };
+  });
   return { id: OVERFLOW_MENU, title: t("widgets.tray.hiddenIcons"), sections: [items], grid: true, gridIconSize: FLYOUT_ICON };
 }
 
 /** The row's buttons, with the gap where a dragged icon will land (slot among the others). */
-function rowChildren(inline: TrayIcon[], preview: boolean | undefined, movable: boolean, placer: Placer | undefined) {
+function rowChildren(inline: TrayIcon[], preview: boolean | undefined, movable: boolean, placer: Placer | undefined, buttonId?: (icon: TrayIcon) => string) {
   // An icon dropped from the flyout is drawn in its place in the same render the gap goes.
   const arrived = !!trayDrag.arriving && inline.some((i) => i.key === trayDrag.arriving);
   // While a drag starts the copy is not up yet: no gap (the icon is still drawn in its place).
@@ -392,7 +420,7 @@ function rowChildren(inline: TrayIcon[], preview: boolean | undefined, movable: 
       if (n === slot) out.push(<Gap key="tray-gap" closing={!!trayDrag.leaving} />);
       n++;
     }
-    out.push(<TrayButton key={icon.key} icon={icon} preview={preview} movable={movable} placer={placer} />);
+    out.push(<TrayButton key={icon.key} icon={icon} preview={preview} movable={movable} placer={placer} id={buttonId?.(icon)} />);
   }
   if (slot >= n) out.push(<Gap key="tray-gap" closing={!!trayDrag.leaving} />);
   return out;
@@ -461,12 +489,14 @@ export default defineWidget({
     // Moving icons only means something while Windows' own choice decides what shows.
     const movable = mode === "promoted" && !allShown && !preview;
     const zones = movable ? [arrow, row] : [];
+    const buttonId = (icon: TrayIcon) => `tray-btn:${ctx.instanceId}:${icon.key}`;
+    if (!preview) leaveGoneButton(inline.map(buttonId), `tray-btn:${ctx.instanceId}:`);
     const placer: Placer | undefined = movable
       ? {
           row,
           arrow,
           inline: () => inline,
-          buttonId: (icon) => `tray-btn:${ctx.instanceId}:${icon.key}`,
+          buttonId,
           commit: (icon, slot) => {
             const ids = inline.filter((i) => i.key !== icon.key).map(orderId);
             ids.splice(Math.max(0, Math.min(slot, ids.length)), 0, orderId(icon));
@@ -539,7 +569,7 @@ export default defineWidget({
         )}
         {inline.length || (movable && trayDrag.slot >= 0) ? (
           <View id={preview ? undefined : row} style={{ direction: vertical ? "column" : "row", align: "center", gap: 0 }}>
-            {rowChildren(inline, preview, movable, placer)}
+            {rowChildren(inline, preview, movable, placer, preview ? undefined : buttonId)}
           </View>
         ) : (
           <View id={preview ? undefined : row} />

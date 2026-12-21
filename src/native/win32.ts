@@ -1,6 +1,5 @@
 import { openPluginLibrary } from "@tarve/core";
 import { dlopen, JSCallback, type Pointer, CFunction, read } from "./ffi";
-import { encodeWide, decodeWide } from "./wide";
 
 /**
  * Win32 bindings used by the dock. The synchronous ones are cheap enough to poll; calls that wait
@@ -115,7 +114,7 @@ export interface Rect {
   bottom: number;
 }
 
-const wide = (s: string) => encodeWide(s);
+const wide = (s: string) => Buffer.from(`${s}\0`, "utf16le");
 const trayClass = wide("Shell_TrayWnd");
 
 /**
@@ -177,7 +176,7 @@ export function topWindowAt(x: number, y: number): HWND | null {
 
 export function windowClass(hwnd: HWND): string {
   const len = U.GetClassNameW(hwnd, textBytes, textBuf.length);
-  return len > 0 ? decodeWide(textBuf.buffer, 0, len * 2) : "";
+  return len > 0 ? Buffer.from(textBuf.buffer, 0, len * 2).toString("utf16le") : "";
 }
 
 const pixelInfo = new Uint8Array(40);
@@ -250,35 +249,7 @@ export function isWindowVisible(hwnd: HWND) {
   return !!U.IsWindowVisible(hwnd);
 }
 
-// ---------- Taskbar state (ABM_GETSTATE/ABM_SETSTATE; the dock's own AppBar is app.appBar) ----------
-
-/**
- * Who SHAppBarMessage reaches: it finds the tray with FindWindow("Shell_TrayWnd"), which is the
- * dock's own tray host while that runs (tray-host.ts). The host installs a route that hands the
- * call to Explorer directly: around a call on this thread (`run`), or one on the shell32 worker
- * (`runAsync`).
- */
-export interface AppBarRoute {
-  run<T>(call: () => T): T;
-  runAsync<T>(call: () => Promise<T>): Promise<T>;
-}
-
-let appBarRoute: AppBarRoute | null = null;
-
-export function setAppBarRoute(route: AppBarRoute | null) {
-  appBarRoute = route;
-}
-
-function appBarMessage(message: number, data: Uint8Array) {
-  const call = () => shell32.symbols.SHAppBarMessage(message, data);
-  return appBarRoute ? appBarRoute.run(call) : call();
-}
-
-/** SHAppBarMessage waits for Explorer's thread (90-500 ms while it is busy): this one runs on the shell32 worker. */
-export function appBarMessageAsync(message: number, data: Uint8Array): Promise<bigint> {
-  const call = () => shellWorker().SHAppBarMessage(message, data);
-  return appBarRoute ? appBarRoute.runAsync(call) : call();
-}
+// ---------- Taskbar state (ABM_GETSTATE/ABM_SETSTATE; the dock window uses app.taskbarState/setTaskbarState) ----------
 
 const ABM_GETSTATE = 4;
 const ABM_SETSTATE = 10;
@@ -294,17 +265,18 @@ function appBarData(lParam = 0) {
   return buf;
 }
 
-/** Blocks on Explorer's thread: only for the session's end, when nothing queued would still run. */
+/**
+ * Blocks on Explorer's thread: only while the dock quits, when app.setTaskbarState no longer
+ * answers (its window has closed) or the process ends before it would. The dock's own tray host,
+ * which SHAppBarMessage finds first, forwards the call to Explorer.
+ */
 export function setTaskbarState(state: number) {
-  appBarMessage(ABM_SETSTATE, appBarData(state));
+  shell32.symbols.SHAppBarMessage(ABM_SETSTATE, appBarData(state));
 }
 
+/** SHAppBarMessage waits for Explorer's thread (90-500 ms while it is busy): this one runs on the shell32 worker. */
 export async function taskbarStateAsync(): Promise<number> {
-  return Number(await appBarMessageAsync(ABM_GETSTATE, appBarData()));
-}
-
-export async function setTaskbarStateAsync(state: number) {
-  await appBarMessageAsync(ABM_SETSTATE, appBarData(state));
+  return Number(await shellWorker().SHAppBarMessage(ABM_GETSTATE, appBarData()));
 }
 
 const frameBuf = new Int32Array(4);
@@ -418,7 +390,7 @@ export function exePathOf(pid: number): string {
     if (cached && cached.created === created) return cached.path;
     let path = "";
     const size = new Uint32Array([textBuf.length]);
-    if (K.QueryFullProcessImageNameW(handle, 0, textBytes, new Uint8Array(size.buffer))) path = decodeWide(textBuf.buffer, 0, size[0]! * 2);
+    if (K.QueryFullProcessImageNameW(handle, 0, textBytes, new Uint8Array(size.buffer))) path = Buffer.from(textBuf.buffer, 0, size[0]! * 2).toString("utf16le");
     exeCache.set(pid, { path, created });
     return path;
   } finally {
@@ -434,7 +406,7 @@ export function exePathOf(pid: number): string {
  */
 function windowTitle(hwnd: HWND, own: boolean): string {
   const len = own ? U.InternalGetWindowText(hwnd, textBytes, textBuf.length) : U.GetWindowTextW(hwnd, textBytes, textBuf.length);
-  return len > 0 ? decodeWide(textBuf.buffer, 0, len * 2) : "";
+  return len > 0 ? Buffer.from(textBuf.buffer, 0, len * 2).toString("utf16le") : "";
 }
 
 /** Windows that belong on a taskbar: visible, unowned, not tool or no-activate windows, not cloaked. */
@@ -442,11 +414,6 @@ let collected: TopWindow[] = [];
 const ownTaskbarTitles = new Set<string>();
 
 /** Titles of this app's windows that appear on the taskbar like any app's. */
-/** Whether a top-level window with this exact title exists (any process). */
-export function windowExists(title: string): boolean {
-  return U.FindWindowExW(null, null, null, wide(title)) !== null;
-}
-
 
 const popupMenuClass = wide("#32768");
 
@@ -664,7 +631,7 @@ export function storeAppId(frame: HWND): string {
   try {
     const len = new Uint32Array([textBuf.length]);
     if (K.GetApplicationUserModelId(handle, new Uint8Array(len.buffer), new Uint8Array(textBuf.buffer)) !== 0) return "";
-    return decodeWide(textBuf.buffer, 0, Math.max(0, len[0]! - 1) * 2);
+    return Buffer.from(textBuf.buffer, 0, Math.max(0, len[0]! - 1) * 2).toString("utf16le");
   } finally {
     K.CloseHandle(handle);
   }
@@ -706,7 +673,7 @@ export function packagedAppId(pid: number): string {
   try {
     const len = new Uint32Array([textBuf.length]);
     if (K.GetApplicationUserModelId(handle, new Uint8Array(len.buffer), new Uint8Array(textBuf.buffer)) !== 0) return "";
-    return decodeWide(textBuf.buffer, 0, Math.max(0, len[0]! - 1) * 2);
+    return Buffer.from(textBuf.buffer, 0, Math.max(0, len[0]! - 1) * 2).toString("utf16le");
   } finally {
     K.CloseHandle(handle);
   }

@@ -92,7 +92,7 @@ function ThumbBarRow(props: { hwnd: HWND }) {
             const inert = !!(b.flags & 0x11);
               // Explorer draws every button at the small-icon size (SM_CXSMICON, 16 logical px),
               // whatever size the app's hIcon or image list has: Discord hands over 48 px icons.
-              const size = Math.round(16 * scale) / scale;
+              const size = Math.round(16 * preview.scale) / preview.scale;
             return (
               <Pressable
                 key={b.id}
@@ -130,6 +130,8 @@ const preview = store({
   bar: false,
   /** The thumbnail tooltip or toolbar button tip under the pointer, shown in its card's header. */
   tip: { hwnd: 0, button: null as number | null },
+  /** The preview's monitor's scale, which the toolbar's icons are drawn at. */
+  scale: 1,
 });
 
 let handle: AppHandle | undefined;
@@ -144,7 +146,6 @@ let showTimer: ReturnType<typeof setTimeout> | undefined;
 let anchorX = 0;
 /** Opened by a click on the icon: stays until picked or dismissed, not by the pointer leaving. */
 let pinned = false;
-let scale = 1;
 let area = { x: 0, y: 0, width: 1920, height: 1080 };
 /** The dock button under the pointer (its node id), as reported by the buttons' hover events. */
 let hoveredKey = "";
@@ -499,6 +500,7 @@ function layout() {
   if (!dest || !preview.key) return;
   const windows = windowsOf(preview.key, preview.only);
   if (!windows.length) return hidePreview(true);
+  const { scale } = preview;
   const gap = Math.round(8 * scale);
   const room = area.width / scale - 16;
 
@@ -643,8 +645,6 @@ export async function initWindowPreview(app: AppHandle) {
     if (focused || !pinned || (peeking && pointerInsidePreview())) return;
     const anchor = anchorOf(preview.key, preview.only);
     if (change.to === "main" && DockWindow.pressedOn(anchor, change.pointerTarget)) return;
-    // No target reported: the pointer on the app's icon is the same press.
-    if (!change.to && DockWindow.pointerOn(anchor)) return;
     hidePreview(true);
   });
 }
@@ -661,7 +661,7 @@ async function prepare(key: string, only: number, still: () => boolean): Promise
   if (!still() || !handle) return false;
   const screen = screenAt(screens, cursor);
   if (screen) {
-    scale = screen.scale || 1;
+    preview.scale = screen.scale || 1;
     area = { x: screen.x, y: screen.y, width: screen.width, height: screen.height };
   }
   anchorX = iconX ?? DockWindow.along(cursor, area);

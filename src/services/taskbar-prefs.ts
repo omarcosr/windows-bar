@@ -98,7 +98,7 @@ async function readTaskbarHeight(edge: TaskbarEdge): Promise<number | null> {
   if (heightMeasured && edge === "bottom" && (config.hideNativeTaskbar || config.mode === "full")) return null;
   const tray = explorerTray();
   if (!tray) return null;
-  // Measured now; the state read is queued on the shell32 worker ahead of any hide queued later.
+  // Measured now, the state read after: the dock hides the taskbar only once the first read is done (main.tsx).
   const rect = windowRect(tray);
   const scale = windowScale(tray);
   if ((await taskbarStateAsync()) & ABS_AUTOHIDE) return null;

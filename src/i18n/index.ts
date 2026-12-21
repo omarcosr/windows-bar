@@ -52,7 +52,7 @@ export function formatDecimal(value: number, digits: number): string {
 export const languagePending = () => resolve(config.language) !== language;
 
 let restarter: (() => void) | undefined;
-/** main.tsx provides the restart (start a new dock, then close this one). */
+/** main.tsx provides the restart (close this dock, then start a new one as it closes). */
 export function setRestarter(fn: () => void) {
   restarter = fn;
 }

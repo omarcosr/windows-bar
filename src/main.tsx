@@ -16,12 +16,12 @@ import { initMediaFlyout, mediaFlyoutOpen } from "./menu/media-flyout";
 import { hidePeek, initWidgetPeek, peekOpen } from "./menu/widget-peek";
 import { hidePreview, initWindowPreview, previewOpen } from "./menu/window-preview";
 import { DockWindow } from "./native/dock-window";
-import { holdProcessMutex, waitForProcessExit, windowProcess } from "./native/process-wait";
+import { waitForProcessExit, windowProcess } from "./native/process-wait";
 import { HSHELL, onShellEvent, startShellEvents } from "./native/shell-events";
 import { setDockScale } from "./native/shell-icon";
-import { explorerTray, showOwnWindowOnTaskbar, windowExists } from "./native/win32";
+import { explorerTray, showOwnWindowOnTaskbar } from "./native/win32";
 import { probeEvents } from "./runtime/perf-probe";
-import { run, sleep } from "./runtime/proc";
+import { run } from "./runtime/proc";
 import { watchAppColor } from "./services/app-color";
 import { migrateAutostart, readAutostart, setAutostart } from "./services/autostart";
 import { exitApp } from "./services/exit";
@@ -48,47 +48,30 @@ if (argv.includes("--autostart")) {
   exitApp(0);
 }
 
-// One dock per user: a second launch (exe or bun start) is handed to the running one.
-// requestSingleInstance waits up to ~10 s for a previous dock that is still quitting, then rejects
-// when it can neither reach nor become the first instance: this process then exits.
+// One dock per user: a second launch (exe or bun start) is handed to the running one. A closing
+// dock keeps the instance until its process ends (holdUntilExit), as it still gives the strip,
+// Explorer's taskbar and the tray back for a few seconds: a launch then waits for it (two tray hosts
+// at once forward each tray message to each other, each until its 2 s timeout, and both hang), up
+// to ~10 s, then rejects: this process then exits.
 const claimInstance = () =>
-  requestSingleInstance({ id: "WindowsBar.Dock" }).catch((error: unknown) => {
+  requestSingleInstance({ id: "WindowsBar.Dock", holdUntilExit: true }).catch((error: unknown) => {
     console.error("[instance]", error);
     return null;
   });
-/**
- * Held by every dock process until it ends. Tarve lets the instance go as the app closes, while the
- * process still gives the strip, Explorer's taskbar and the tray back for a few seconds: a dock
- * started then waits for it (two tray hosts at once forward each tray message to each other, each
- * until its 2 s timeout, and both hang), and so does `--quit`, which installers follow with file
- * writes.
- */
-const DOCK_MUTEX = "Local\\WindowsBar.Dock";
-function holdDock() {
-  if (!holdProcessMutex(DOCK_MUTEX, 15_000)) console.error("[instance] the previous dock did not end in 15 s");
-}
-// Started again by a dock that was closing when this launch reached it: wait until it is gone.
-const after = argv.indexOf("--after");
-if (after >= 0) waitForProcessExit(Number(argv[after + 1]), 15_000);
-// Its process is let go a few ms after its mutex, and only then are its files free to replace.
+// The instance is let go as the dock's process starts exiting; the process ends a moment later, and
+// only then are its files free to replace.
 const quitting = argv.includes("--quit") ? windowProcess(DOCK_TITLE) : 0;
 let instance = await claimInstance();
 if (argv.includes("--quit")) {
-  // The running dock got "--quit" and closes: return once its process has ended.
+  // The running dock got "--quit" and closes: asking again waits until its process has ended, as
+  // installers write files right after this returns.
+  if (instance && !instance.primary) instance = await claimInstance();
   instance?.release();
-  holdDock();
   waitForProcessExit(quitting, 15_000);
   exitApp(0);
 }
-// A dock that is quitting can still answer on its pipe (its window already gone): then it is not
-// a running dock to hand over to, so ask again until it has let the pipe go.
-for (let i = 0; instance && !instance.primary && !windowExists(DOCK_TITLE) && i < 6; i++) {
-  await sleep(700);
-  instance = await claimInstance();
-}
 if (!instance?.primary) exitApp(instance ? 0 : 1);
 const primary = instance;
-holdDock();
 watchStalls();
 
 let dockWindow: DockWindow | undefined;
@@ -168,6 +151,9 @@ const app = createApp(
     maxFps: null,
     // The button and Shift/Ctrl of each press: the taskbar's modified clicks on app buttons (apps.tsx).
     pointerEvents: true,
+    // The view follows the stores alone: hover and pointer handlers fire on every move over the
+    // dock, and each render runs the whole dock. The popups opened with app.openWindow inherit it.
+    renderAfterHandlers: false,
     appIdentity: { id: "WindowsBar.Dock", name: "WindowsBar", icon: appIcon },
     icon: appIcon,
     closeBehavior: "exit",
@@ -175,41 +161,40 @@ const app = createApp(
   },
 );
 setWidgetApp(app);
+/**
+ * Closing: a launch that reaches this dock before its app has closed is still answered, so the new
+ * process exits as handed over, yet this dock can no longer open anything and the user is left with
+ * no dock. That launch is started again once the app has closed: launches are turned away from then
+ * on, so it waits for this process to end.
+ */
+let closing = false;
+let relaunchArgs: string[] | undefined;
 // The app can close at any point of the start below (`--quit` as its window appears): what is left
 // of the start then fails on the closed app, so the taskbar is given back and the dock exits here.
 const shutdown = app.closed.then(() => {
+  if (relaunchArgs) relaunch(relaunchArgs);
   const dock = dockWindow;
   if (!dock) exitApp(0);
   dock.dispose();
   // Explorer hides its taskbar again a moment after the restore (see settleTaskbar).
   return dock.settleTaskbar().finally(() => exitApp(0));
 });
-/**
- * Closing: a launch that reaches this dock now (`WindowsBar.exe --quit` and a new start right after,
- * as an update or a rebuild does) is answered, so the new process exits as handed over, yet this
- * dock can no longer open anything and the user is left with no dock. That launch is started again
- * at once, told to wait for this process to end (`--after <pid>`) before it claims the instance.
- */
-let closing = false;
-let relaunched = false;
 function quit() {
   closing = true;
   app.close();
 }
 function relaunch(args: string[]) {
-  if (relaunched) return;
-  relaunched = true;
   const exe = process.execPath;
   const script = /\\(?:bun|node|tjs)(\.exe)?$/i.test(exe) && process.argv[1] ? [process.argv[1]] : [];
-  run([exe, ...script, ...args.filter((arg, i) => arg !== "--after" && args[i - 1] !== "--after"), "--after", String(process.pid)]);
+  run([exe, ...script, ...args]);
 }
 setRestarter(() => {
-  relaunch([]);
+  relaunchArgs ??= [];
   quit();
 });
 primary.onSecondInstance(({ args }) => {
   if (args.includes("--quit")) quit();
-  else if (closing) relaunch(args);
+  else if (closing) relaunchArgs ??= args;
   else if (args.includes("--settings")) openSettings();
   else if (args.includes("--update")) void updateNow();
   else openGallery();
@@ -274,7 +259,6 @@ const onForegroundMoved = () => {
 };
 // Shell events: full-screen notices, window lifecycle, attention requests. No polling needed.
 startShellEvents((event) => {
-  if (event.type === "fullscreen") return dockWindow?.checkFullscreen();
   if (event.type === "moved") return onForegroundMoved();
   if (event.type === "foreground") {
     dockWindow?.checkFullscreen();

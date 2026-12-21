@@ -1,13 +1,10 @@
 import { messageWindow, threadsafeCallback, type MessageWindow, type MessageWindowEvent, type MessageWindowWinEvent, type ThreadsafeCallback } from "@tarve/core";
 import { existsSync } from "node:fs";
 import { dlopen } from "./ffi.ts";
-import { encodeWide } from "./wide.ts";
-import { appBarMessageAsync } from "./win32.ts";
 import { onExit } from "../services/exit.ts";
 
 /**
  * Event-driven signals from Windows, the same ones the real taskbar listens to:
- *  - ABN_FULLSCREENAPP: Explorer tells every AppBar when a full-screen app takes a monitor.
  *  - Shell hook (RegisterShellHookWindow): window created/destroyed/activated, title redrawn,
  *    a full-screen ("rude") app activated, HSHELL_FLASH when an app asks for attention and
  *    HSHELL_LANGUAGE when the input language changes.
@@ -49,7 +46,6 @@ const WATCHES = {
 export type WatchId = keyof typeof WATCHES;
 
 export type ShellEvent =
-  | { type: "fullscreen"; on: boolean }
   | { type: "shell"; code: number; hwnd: number }
   | { type: "foreground"; hwnd: number }
   | { type: "moved"; hwnd: number }
@@ -175,7 +171,6 @@ export function followForeground(test: (hwnd: number) => boolean, current: numbe
 type WatchSpec = { reg?: string; dir?: string; subtree?: boolean; lazy?: boolean; rest?: number };
 const watchSpecs = Object.entries(WATCHES) as [WatchId, WatchSpec][];
 
-const APPBAR_CALLBACK = 0x8000 + 0x51;
 const WM_SETTINGCHANGE = 0x1a, WM_POWERBROADCAST = 0x218, WM_DISPLAYCHANGE = 0x7e, WM_WTSSESSION_CHANGE = 0x2b1, WM_TIMECHANGE = 0x1e;
 /** Sent to every top-level window when Windows logs off, restarts or shuts down (wParam TRUE: it really ends). */
 const WM_ENDSESSION = 0x16;
@@ -198,7 +193,6 @@ const openNative = () => ({
     UnregisterPowerSettingNotification: { args: ["ptr"], returns: "i32" },
   }),
   shell: dlopen("shell32.dll", {
-    SHAppBarMessage: { args: ["u32", "ptr"], returns: "u64" },
     SHGetSpecialFolderLocation: { args: ["ptr", "i32", "ptr"], returns: "i32" },
     SHChangeNotifyRegister: { args: ["ptr", "i32", "i32", "u32", "i32", "ptr"], returns: "u32" },
     SHChangeNotifyDeregister: { args: ["u32"], returns: "i32" },
@@ -272,7 +266,7 @@ function watchExists(spec: WatchSpec) {
   if (spec.dir) return existsSync(spec.dir);
   const key = new BigUint64Array(1);
   const reg = N().reg.symbols;
-  if (reg.RegOpenKeyExW(0x80000001n, encodeWide(spec.reg!), 0, 0x20019 /* KEY_READ */, new Uint8Array(key.buffer)) !== 0) return false;
+  if (reg.RegOpenKeyExW(0x80000001n, Buffer.from(`${spec.reg!}\0`, "utf16le"), 0, 0x20019 /* KEY_READ */, new Uint8Array(key.buffer)) !== 0) return false;
   reg.RegCloseKey(Number(key[0]));
   return true;
 }
@@ -702,9 +696,7 @@ function onCoreMessage(event: MessageWindowEvent, registryIds: WatchId[], folder
   }
   const msg = event.message;
   const code = Number(event.wParam);
-  if (msg === APPBAR_CALLBACK) {
-    if (code === 2 /* ABN_FULLSCREENAPP */) emit({ type: "fullscreen", on: event.lParam !== 0n });
-  } else if (msg === WM_SETTINGCHANGE) emit({ type: "setting", action: code, area: event.text ?? "" });
+  if (msg === WM_SETTINGCHANGE) emit({ type: "setting", action: code, area: event.text ?? "" });
   else if (msg === WM_POWERBROADCAST) {
     if (code === 0xa /* PBT_APMPOWERSTATUSCHANGE */) emit({ type: "power" });
     else if (code === 0x12 /* PBT_APMRESUMEAUTOMATIC */ || code === 0x7 /* PBT_APMRESUMESUSPEND */) emit({ type: "resume" });
@@ -734,15 +726,8 @@ function onCoreMessage(event: MessageWindowEvent, registryIds: WatchId[], folder
   else if (msg === WM_DISPLAYCHANGE) emit({ type: "display" });
   // Our own tray host broadcasts TaskbarCreated too: only a new Explorer process counts, the first one
   // included (the dock started at logon before Explorer: main.tsx waits for it).
-  else if (msg === core?.messageIds.TaskbarCreated && hookExplorer()) {
-    // A new Explorer knows no AppBars: register again for ABN_FULLSCREENAPP.
-    registerAppBar?.();
-    emit({ type: "explorerRestarted" });
-  }
+  else if (msg === core?.messageIds.TaskbarCreated && hookExplorer()) emit({ type: "explorerRestarted" });
 }
-
-/** Registers the ABN_FULLSCREENAPP AppBar with the running Explorer (set by startShellEvents). */
-let registerAppBar: (() => void) | undefined;
 
 const guid = (s: string) => {
   const h = s.replace(/-/g, "");
@@ -765,7 +750,7 @@ export function startShellEvents(onEvent: (event: ShellEvent) => void) {
   core = messageWindow({
     className: "WindowsBarShellEvents",
     windowName: "WindowsBar shell events",
-    messages: [APPBAR_CALLBACK, WM_SETTINGCHANGE, WM_POWERBROADCAST, WM_DISPLAYCHANGE, WM_WTSSESSION_CHANGE, WM_TIMECHANGE, MSG_RECYCLE, MSG_FREESPACE, "TaskbarCreated"],
+    messages: [WM_SETTINGCHANGE, WM_POWERBROADCAST, WM_DISPLAYCHANGE, WM_WTSSESSION_CHANGE, WM_TIMECHANGE, MSG_RECYCLE, MSG_FREESPACE, "TaskbarCreated"],
     // WM_ENDSESSION waits for the dock to put the taskbar back (dock-window.ts) before Windows ends it.
     waitReplies: [WM_ENDSESSION],
     replyTimeout: 3000,
@@ -784,15 +769,6 @@ export function startShellEvents(onEvent: (event: ShellEvent) => void) {
   });
   const hwnd = Number(core.hwnd);
   closers.push(() => core?.dispose());
-  // A second AppBar that reserves nothing: Explorer sends every AppBar ABN_FULLSCREENAPP.
-  const abd = new Uint8Array(48);
-  const a = new DataView(abd.buffer);
-  a.setUint32(0, 48, true);
-  a.setBigUint64(8, core.hwnd, true);
-  a.setUint32(16, APPBAR_CALLBACK, true);
-  registerAppBar = () => void appBarMessageAsync(0 /* ABM_NEW */, abd).catch((error) => console.error("[shell-events] AppBar", error));
-  registerAppBar();
-  closers.push(() => shell.symbols.SHAppBarMessage(1 /* ABM_REMOVE */, abd));
   // Every percent of charge and every plug/unplug, as the taskbar's battery icon follows them; the panel
   // brightness the quick settings slider follows, and the display turning off or on. Windows sends each
   // setting's current value right away, then every change.
@@ -831,8 +807,8 @@ export function startShellEvents(onEvent: (event: ShellEvent) => void) {
   for (let i = 0; i < 26; i++) {
     if (!(drives & (1 << i))) continue;
     const root = String.fromCharCode(65 + i) + ":\\";
-    if (kernel.symbols.GetDriveTypeW(encodeWide(root)) !== 3 /* DRIVE_FIXED */) continue;
-    changeNotify(shell.symbols.ILCreateFromPathW(encodeWide(root + "$Recycle.Bin")), 0x3 /* InterruptLevel | ShellLevel */, 0x2b01f, MSG_RECYCLE);
+    if (kernel.symbols.GetDriveTypeW(Buffer.from(`${root}\0`, "utf16le")) !== 3 /* DRIVE_FIXED */) continue;
+    changeNotify(shell.symbols.ILCreateFromPathW(Buffer.from(`${root}$Recycle.Bin\0`, "utf16le")), 0x3 /* InterruptLevel | ShellLevel */, 0x2b01f, MSG_RECYCLE);
   }
   changeNotify(specialFolder(0x000a /* CSIDL_BITBUCKET */), 0x2 /* ShellLevel */, 0x2b01f, MSG_RECYCLE);
   changeNotify(specialFolder(0x0000 /* CSIDL_DESKTOP */), 0x2 /* ShellLevel */, 0x401e0, MSG_FREESPACE);

@@ -55,7 +55,7 @@ Observações:
 ## Correções mínimas encontradas pelos testes
 
 1. Handles Win32 com extensão de sinal, como HDC `0xffffffffe1014366`, ultrapassavam Number.MAX_SAFE_INTEGER quando interpretados como unsigned. A fachada preserva o valor signed exato; o backend Node reconverte para unsigned de 64 bits ao passá-lo ao FFI (Node rejeita ponteiro negativo). Probe nativo reproduziu o handle; testes incluem 100 chamadas GetDC/ReleaseDC em Bun e em Node.
-2. O Buffer shim txiki do Tarve não implementa UTF-16LE. Probe direto: encode('AB') produzia [65,66], decode([65,0,66,0]) produzia `A\0B\0`. Isso corrompia nomes, caminhos, classes Win32, idiomas e bandeja. encodeWide/decodeWide explícitos substituem todos os usos UTF-16LE de Buffer em src.
+2. O Buffer shim txiki do Tarve não implementa UTF-16LE. Probe direto: encode('AB') produzia [65,66], decode([65,0,66,0]) produzia `A\0B\0`. Isso corrompia nomes, caminhos, classes Win32, idiomas e bandeja. Contornado na época por encodeWide/decodeWide; removidos desde o Tarve 0.17.1, cujo Buffer txiki cobre UTF-16LE, e src voltou a usar Buffer.
 3. Aero Peek tentava CFunction mesmo nos backends sem suporte a ponteiro cru, gerando FfiUnsupported não capturado. Agora degrada para ausência de Peek, sem interromper a aplicação. Thumbnails DWM são outra API e continuam pendentes de teste humano.
 4. Revalidação operacional: PID Win32 preenche a lacuna do shim txiki; `--quit` usa saída explícita apenas nesse runtime; `DockWindow` registra a restauração em `onExit`. O smoke passou a conferir visibilidade, estado de auto-hide e área útil antes de qualquer recuperação emergencial, inclusive após kill.
 

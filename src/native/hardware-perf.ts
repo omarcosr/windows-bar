@@ -1,5 +1,4 @@
 import { dlopen, ptr, toArrayBuffer } from "./ffi";
-import { decodeWide, encodeWide } from "./wide";
 
 /**
  * Hardware counters read from the same sources Task Manager uses: the IP Helper interface table
@@ -106,7 +105,7 @@ export function networkOctets(): { received: number; sent: number } | null {
 export function systemDriveRoot(): string {
   const buf = new Uint8Array(520);
   const len = K.GetSystemWindowsDirectoryW(buf, 260);
-  if (len >= 2) return `${decodeWide(buf.buffer, 0, 4)}\\`;
+  if (len >= 2) return `${Buffer.from(buf.buffer, 0, 4).toString("utf16le")}\\`;
   return "C:\\";
 }
 
@@ -114,7 +113,7 @@ export function systemDriveRoot(): string {
 export function diskSpace(root: string): { free: number; total: number } | null {
   const values = new BigUint64Array(3);
   const ok = K.GetDiskFreeSpaceExW(
-    encodeWide(root),
+    Buffer.from(`${root}\0`, "utf16le"),
     new Uint8Array(values.buffer, 0, 8),
     new Uint8Array(values.buffer, 8, 8),
     new Uint8Array(values.buffer, 16, 8),
@@ -174,8 +173,8 @@ export function processSnapshot(): ProcessSample[] {
       const rel = namePtr - base;
       name =
         rel >= 0 && rel + nameBytes <= procBuf.byteLength
-          ? decodeWide(procBuf.buffer, procBuf.byteOffset + rel, nameBytes)
-          : decodeWide(toArrayBuffer(namePtr, 0, nameBytes), 0, nameBytes);
+          ? Buffer.from(procBuf.buffer, procBuf.byteOffset + rel, nameBytes).toString("utf16le")
+          : Buffer.from(toArrayBuffer(namePtr, 0, nameBytes)).toString("utf16le");
     }
     seen.set(id, name);
     out.push({

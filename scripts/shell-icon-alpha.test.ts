@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import * as bunFfi from "bun:ffi";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as core from "../src/native/shell-core";
-import { decodeWide, encodeWide } from "../src/native/wide";
 
 /** The shell's own icon for `path` at `size` px through IShellItemImageFactory, read by .NET as RGBA hex. */
 function shellReference(path: string, size: number): string {
@@ -34,13 +36,33 @@ public static class ShellIconReference {
   return new TextDecoder().decode(result.stdout).trim();
 }
 
+const shellIconPixels = (path: string, size: number) => {
+  const ffi = { ...bunFfi, FfiUnsupported: class extends Error {} };
+  return core.shellIcons(ffi as never, core.comHelpers(ffi as never)).shellIconPixels(path, size);
+};
+
 // 24 px: 100 % scale; 30 px: 125 %, a size between the icon's own frames.
 test.each([24, 30])("an app icon at %i px is the shell's own rendering at that size", (size) => {
   const path = `${process.env.SystemRoot}\\System32\\notepad.exe`;
   const reference = shellReference(path, size);
   expect(reference.length).toBe(size * size * 8);
-  const ffi = { ...bunFfi, FfiUnsupported: class extends Error {}, encodeWide, decodeWide };
-  const pixels = core.shellIcons(ffi as never, core.comHelpers(ffi as never)).shellIconPixels(path, size);
+  const pixels = shellIconPixels(path, size);
   expect(pixels && { width: pixels.width, height: pixels.height }).toEqual({ width: size, height: size });
   expect(Buffer.from(pixels!.rgba).toString("hex")).toBe(reference);
+}, 60_000);
+
+// 20 px: a jump list's 16 px icon at 125 %.
+test("a document that no longer exists gets the icon the shell draws for its file type", () => {
+  const dir = mkdtempSync(join(tmpdir(), "shell-icon-missing-"));
+  try {
+    const present = join(dir, "present.json");
+    writeFileSync(present, "{}");
+    const reference = shellReference(present, 20);
+    expect(reference.length).toBe(20 * 20 * 8);
+    const pixels = shellIconPixels(join(dir, "gone", "package.json"), 20);
+    expect(pixels && { width: pixels.width, height: pixels.height }).toEqual({ width: 20, height: 20 });
+    expect(Buffer.from(pixels!.rgba).toString("hex")).toBe(reference);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }, 60_000);

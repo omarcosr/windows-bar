@@ -16,11 +16,11 @@ import {
   stopTrayHost,
   windowAlive,
   windowPidOf,
+  type IconBox,
   type NotifyIconMessage,
   type TaskbandMessage, type ThumbBarCall } from "../native/tray-host";
 import { hash } from "../runtime/proc";
 import { onShellEvent, onWatchChange, watchDestroyed } from "../native/shell-events";
-import { encodeWide, decodeWide } from "../native/wide";
 
 /**
  * The dock as the session's taskbar host (see native/tray-host.ts): notification-area icons
@@ -129,7 +129,7 @@ const advapi32 = dlopen("advapi32.dll", {
   RegCloseKey: { args: ["ptr"], returns: "i32" },
 });
 const A = advapi32.symbols;
-const wide = (s: string) => encodeWide(s);
+const wide = (s: string) => Buffer.from(`${s}\0`, "utf16le");
 const HKCU = 0x80000001n as unknown as number;
 const NOTIFY_ICON_SETTINGS = "Control Panel\\NotifyIconSettings";
 
@@ -168,13 +168,13 @@ function readPromoted() {
   const readText = (sub: string, value: string) => {
     size[0] = text.byteLength;
     if (A.RegGetValueW(root, wide(sub), wide(value), 0x2 /* RRF_RT_REG_SZ */, null, new Uint8Array(text.buffer), new Uint8Array(size.buffer)) !== 0) return "";
-    return decodeWide(text.buffer, 0, Math.max(0, size[0]! - 2)).replace(/\0.*$/s, "");
+    return Buffer.from(text.buffer, 0, Math.max(0, size[0]! - 2)).toString("utf16le").replace(/\0.*$/s, "");
   };
   try {
     for (let i = 0; ; i++) {
       len[0] = name.length;
       if (A.RegEnumKeyExW(root, i, new Uint8Array(name.buffer), new Uint8Array(len.buffer), null, null, null, null) !== 0) break;
-      const sub = decodeWide(name.buffer, 0, len[0]! * 2);
+      const sub = Buffer.from(name.buffer, 0, len[0]! * 2).toString("utf16le");
       let path = readText(sub, "ExecutablePath");
       // Paths are stored like the shell's default AppUserModelIDs: a known-folder GUID prefix.
       const folder = /^\{[0-9A-F-]+\}/i.exec(path)?.[0];
@@ -447,11 +447,11 @@ export function acquireTaskbarHost(): () => void {
   };
 }
 
-/** Plays a click on a tray icon to the app that owns it, anchored at the pointer. */
-export function clickTrayIcon(icon: TrayIcon, button: "left" | "right" | "double") {
+/** Plays a click on a tray icon to the app that owns it, anchored at the pointer; `box` is the icon's place on screen. */
+export function clickTrayIcon(icon: TrayIcon, button: "left" | "right" | "double", box: IconBox | null) {
   // A press puts the app's hover popup away first, as the pointer leaving would.
   endTrayPopup();
-  clickIcon(icon, button, cursorPos());
+  clickIcon(icon, button, cursorPos(), box);
 }
 
 /** Whether an icon's owner draws its own hover popup (v4 without NIF_SHOWTIP) instead of the standard tooltip. */
@@ -471,7 +471,7 @@ let popupLeave: ReturnType<typeof setTimeout> | undefined;
  * NIN_POPUPOPEN, then NIN_POPUPCLOSE when the pointer leaves; the same here. Other icons: nothing
  * (their standard tooltip is the HoverTip's job).
  */
-export function hoverTrayIcon(icon: TrayIcon, hovered: boolean) {
+export function hoverTrayIcon(icon: TrayIcon, hovered: boolean, box: () => IconBox | null) {
   if (!ownsPopup(icon)) return;
   if (!hovered) {
     if (popupHover !== icon.key) return;
@@ -496,7 +496,7 @@ export function hoverTrayIcon(icon: TrayIcon, hovered: boolean) {
   popupTimer = setTimeout(() => {
     popupPending = "";
     popupShown = icon;
-    popupIcon(icon, true, cursorPos());
+    popupIcon(icon, true, cursorPos(), box());
   }, mouseHoverTime());
 }
 

@@ -1,5 +1,4 @@
 import { dlopen, ptr, toArrayBuffer } from "./ffi";
-import { decodeWide, encodeWide } from "./wide";
 
 /**
  * Temperatures from the two sources Windows itself exposes without a driver:
@@ -103,7 +102,7 @@ export function openGpuAdapters(): GpuAdapter[] {
     registry.fill(0);
     let name = "GPU";
     if (queryInfo(handle, KMTQAITYPE_ADAPTERREGISTRYINFO, registry)) {
-      const text = decodeWide(registry.buffer, 0, 520);
+      const text = Buffer.from(registry.buffer, 0, 520).toString("utf16le");
       const end = text.indexOf("\0");
       name = (end < 0 ? text : text.slice(0, end)).trim() || name;
     }
@@ -184,7 +183,7 @@ export function openThermalZones(): ThermalZones | null {
     ["Temperature", 1],
   ] as const) {
     const counter = new BigUint64Array(1);
-    if (P.PdhAddEnglishCounterW(query, encodeWide(`\\Thermal Zone Information(*)\\${name}`), 0, new Uint8Array(counter.buffer)) !== 0) continue;
+    if (P.PdhAddEnglishCounterW(query, Buffer.from(`\\Thermal Zone Information(*)\\${name}\0`, "utf16le"), 0, new Uint8Array(counter.buffer)) !== 0) continue;
     if (P.PdhCollectQueryData(query) !== 0) break;
     const zones = { query, counter: Number(counter[0]), scale };
     if (readThermalZones(zones).length) return zones;
@@ -229,7 +228,7 @@ function wideAt(address: number, base: number): string {
   const bytes = rel >= 0 && rel < zoneBuf.byteLength ? zoneBuf.subarray(rel) : new Uint8Array(toArrayBuffer(address, 0, 256));
   let end = 0;
   while (end + 1 < bytes.length && (bytes[end] || bytes[end + 1])) end += 2;
-  return decodeWide(bytes.buffer, bytes.byteOffset, end);
+  return Buffer.from(bytes.buffer, bytes.byteOffset, end).toString("utf16le");
 }
 
 export function closeThermalZones(zones: ThermalZones) {

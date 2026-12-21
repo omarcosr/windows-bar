@@ -782,8 +782,6 @@ export async function initChartPanel(app: AppHandle) {
   handle.onFocusChange((focused, change) => {
     if (focused || !shown) return;
     if (change.to === "main" && src && DockWindow.pressedOn(src.anchor, change.pointerTarget)) return;
-    // No target reported: the pointer on the opening tile is the same press.
-    if (!change.to && src && DockWindow.pointerOn(src.anchor)) return;
     closeChartPanel();
   });
 }

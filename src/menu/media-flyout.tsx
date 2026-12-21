@@ -342,7 +342,8 @@ async function open(id: string) {
     shown = true;
     surfaceChanged();
     place();
-    handle?.show();
+    // A hover flyout: the app in use keeps the foreground (a click on the flyout activates it).
+    handle?.show({ activate: false });
   }, 30);
 }
 

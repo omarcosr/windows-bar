@@ -1,6 +1,5 @@
-import { openPluginLibrary, PluginFfiUnsupportedError, releaseCom, threadsafeCallback, threadsafeComObject, type ThreadsafeVariant } from "@tarve/core";
-import { CFunction, dlopen, ptr, read, toArrayBuffer, FfiUnsupported, type Pointer } from "./ffi";
-import { decodeWide, encodeWide } from "./wide";
+import { openPluginLibrary, PluginFfiUnsupportedError, releaseCom, threadsafeCallback, threadsafeComObject, type FfiType, type ThreadsafeVariant } from "@tarve/core";
+import { CFunction, dlopen, read, toArrayBuffer, FfiUnsupported, type Pointer } from "./ffi";
 import { explorerTray } from "./win32";
 
 /**
@@ -15,11 +14,11 @@ import { explorerTray } from "./win32";
  * structure-change events when buttons come and go; watchExplorerButtons() takes them.
  *
  * Every UIA call that reaches into Explorer (and UIA's start-up) runs on one native thread: the
- * worker of Tarve's async FFI queue for this module's oleaut32 instance (one thread, calls in
- * order), through DispCallFunc, which calls a vtable slot or, given no instance, a function
- * address. That thread joins the MTA before it makes CUIAutomation. UIA's objects aggregate the
- * free-threaded marshaler, so the JS thread reads the values cached in the elements those calls
- * return; those reads stay in this process.
+ * worker of this module's ole32 instance (one thread, calls in order), which runs its async
+ * exports and the vtable slots bound with its async pointerFunction. That thread joins the MTA
+ * before it makes CUIAutomation. UIA's objects aggregate the free-threaded marshaler, so the JS
+ * thread reads the values cached in the elements those calls return; those reads stay in this
+ * process.
  */
 
 export interface ExplorerButton {
@@ -30,10 +29,6 @@ export interface ExplorerButton {
   help: string;
 }
 
-const kernel32 = dlopen("kernel32.dll", {
-  LoadLibraryW: { args: ["ptr"], returns: "ptr" },
-  GetProcAddress: { args: ["ptr", "ptr"], returns: "ptr" },
-});
 const user32 = dlopen("user32.dll", { FindWindowExW: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "ptr" } });
 const oleaut32 = dlopen("oleaut32.dll", {
   SysAllocString: { args: ["ptr"], returns: "ptr" },
@@ -71,44 +66,32 @@ const release = (obj: Pointer) => com(obj, 2, []);
 let uiaLibrary: ReturnType<typeof openUiaThread> | undefined;
 function openUiaThread() {
   return openPluginLibrary(
-    "oleaut32.dll",
-    { DispCallFunc: { args: ["ptr", "u64", "i32", "u16", "u32", "buffer", "buffer", "buffer"], returns: "i32", async: true } },
+    "ole32.dll",
+    {
+      CoInitializeEx: { args: ["ptr", "u32"], returns: "i32", async: true },
+      CoCreateInstance: { args: ["buffer", "ptr", "u32", "buffer", "buffer"], returns: "i32", async: true },
+    },
     "taskbar-buttons",
-  ).symbols;
+  );
 }
+const uiaThread = () => (uiaLibrary ??= openUiaThread());
 
-const VT_I4 = 3;
-const VT_I8 = 20;
-const CC_STDCALL = 4;
+type UiaArgument = number | bigint | ArrayBufferView | null;
+const uiaCalls = new Map<string, (obj: Pointer, ...values: UiaArgument[]) => Promise<number>>();
 
-/**
- * Runs a call on the UIA thread and resolves to the HRESULT it returned: slot `target` of `obj`'s
- * vtable, or the function at address `target` when `obj` is null. Every argument is an integer or
- * an address, passed as VT_I8 (x64 gives each argument a 64-bit slot).
- */
-async function onUiaThread(obj: Pointer | null, target: number, ...args: (number | bigint | null)[]): Promise<number> {
-  const n = args.length;
-  // The returned VARIANT, the arguments' VARIANTs, the pointers to them and their types.
-  const frame = new Uint8Array(24 + 34 * n);
-  const view = new DataView(frame.buffer);
-  const base = ptr(frame);
-  const pointers = new BigUint64Array(frame.buffer, 24 + 24 * n, n);
-  const types = new Uint16Array(frame.buffer, 24 + 32 * n, n);
-  args.forEach((value, i) => {
-    const at = 24 + 24 * i;
-    view.setUint16(at, VT_I8, true);
-    view.setBigInt64(at + 8, BigInt(value ?? 0), true);
-    pointers[i] = BigInt(base + at);
-    types[i] = VT_I8;
-  });
-  uiaLibrary ??= openUiaThread();
-  const hr = await uiaLibrary.DispCallFunc(obj, obj ? target * 8 : target, CC_STDCALL, VT_I4, n, types, pointers, frame.subarray(0, 24));
-  return hr || view.getInt32(8, true);
+/** Calls slot `index` of a COM object's vtable on the UIA thread and resolves to the HRESULT it returned; `args` are the FFI types after `this`. */
+async function onUiaThread(obj: Pointer, index: number, args: FfiType[], ...values: UiaArgument[]): Promise<number> {
+  const vtbl = read.ptr(obj, 0) as Pointer;
+  const fn = read.ptr(vtbl, index * 8) as Pointer;
+  const key = `${fn}:${args.join(",")}`;
+  let call = uiaCalls.get(key);
+  if (!call) uiaCalls.set(key, (call = uiaThread().pointerFunction(fn, { args: ["ptr", ...args], returns: "i32", async: true })));
+  return call(obj, ...values);
 }
 
 /** A live element holds a reference into Explorer: it is released on the UIA thread. */
 function releaseOnUiaThread(obj: Pointer) {
-  onUiaThread(obj, 2).catch((error) => console.error("[taskbar-buttons]", error));
+  onUiaThread(obj, 2, []).catch((error) => console.error("[taskbar-buttons]", error));
 }
 
 const CLSID_CUIAutomation = guid("ff48dba4-60ef-4201-aa87-54103eef594e");
@@ -166,7 +149,7 @@ function outPtr(): Pointer | null {
 function bstrText(bstr: Pointer | null): string {
   if (!bstr) return "";
   const bytes = read.u32((bstr as number) - 4);
-  const text = bytes ? decodeWide(toArrayBuffer(bstr, 0, bytes), 0, bytes) : "";
+  const text = bytes ? Buffer.from(toArrayBuffer(bstr, 0, bytes)).toString("utf16le") : "";
   oleaut32.symbols.SysFreeString(bstr);
   return text;
 }
@@ -183,14 +166,13 @@ function start(): Promise<boolean> {
 }
 
 async function setUp(): Promise<boolean> {
-  const ole32 = kernel32.symbols.LoadLibraryW(encodeWide("ole32.dll"));
-  const proc = (name: string) => kernel32.symbols.GetProcAddress(ole32, new TextEncoder().encode(`${name}\0`)) as Pointer;
-  await onUiaThread(null, proc("CoInitializeEx"), null, COINIT_MULTITHREADED);
+  const ole32 = uiaThread().symbols;
+  await ole32.CoInitializeEx(null, COINIT_MULTITHREADED);
   const made = new BigUint64Array(1);
-  if ((await onUiaThread(null, proc("CoCreateInstance"), ptr(CLSID_CUIAutomation), null, CLSCTX_INPROC_SERVER, ptr(IID_IUIAutomation), ptr(made))) !== 0 || !made[0]) return false;
+  if ((await ole32.CoCreateInstance(CLSID_CUIAutomation, null, CLSCTX_INPROC_SERVER, IID_IUIAutomation, made)) !== 0 || !made[0]) return false;
   automation = Number(made[0]) as Pointer;
   // VARIANT (VT_BSTR) with the class name of the task list buttons; x64 passes it by reference.
-  const bstr = oleaut32.symbols.SysAllocString(encodeWide("Taskbar.TaskListButtonAutomationPeer")) as Pointer;
+  const bstr = oleaut32.symbols.SysAllocString(Buffer.from("Taskbar.TaskListButtonAutomationPeer\0", "utf16le")) as Pointer;
   const variant = new Uint8Array(24);
   const v = new DataView(variant.buffer);
   v.setUint16(0, VT_BSTR, true);
@@ -217,7 +199,7 @@ function failed(error: unknown): null {
   throw error;
 }
 
-const bridgeClass = encodeWide("Windows.UI.Composition.DesktopWindowContentBridge");
+const bridgeClass = Buffer.from("Windows.UI.Composition.DesktopWindowContentBridge\0", "utf16le");
 
 /**
  * Where the buttons live: the XAML island inside Explorer's taskbar, null until it is up. Asked
@@ -235,11 +217,11 @@ export async function readExplorerButtons(root: Pointer | null = taskbarContent(
   try {
     if (!(await start())) return null;
     const found = new BigUint64Array(1);
-    if ((await onUiaThread(automation, ElementFromHandle, root, ptr(found))) !== 0 || !found[0]) return null;
+    if ((await onUiaThread(automation!, ElementFromHandle, ["ptr", "buffer"], root, found)) !== 0 || !found[0]) return null;
     const element = Number(found[0]) as Pointer;
     found[0] = 0n;
     try {
-      if ((await onUiaThread(element, FindAllBuildCache, TreeScope_Descendants, condition, cache, ptr(found))) !== 0 || !found[0]) return null;
+      if ((await onUiaThread(element, FindAllBuildCache, ["i32", "ptr", "ptr", "buffer"], TreeScope_Descendants, condition, cache, found)) !== 0 || !found[0]) return null;
     } finally {
       releaseOnUiaThread(element);
     }
@@ -310,7 +292,7 @@ export async function watchExplorerButtons(
 async function watch(changed: () => void, helpChanged: (button: ExplorerButton) => void, root: Pointer): Promise<(() => void) | null> {
   if (!(await start())) return null;
   const found = new BigUint64Array(1);
-  if ((await onUiaThread(automation, ElementFromHandle, root, ptr(found))) !== 0 || !found[0]) return null;
+  if ((await onUiaThread(automation!, ElementFromHandle, ["ptr", "buffer"], root, found)) !== 0 || !found[0]) return null;
   const element = Number(found[0]) as Pointer;
   // HandlePropertyChangedEvent(this, sender, propertyId, newValue).
   const onProperty = threadsafeCallback(
@@ -336,8 +318,8 @@ async function watch(changed: () => void, helpChanged: (button: ExplorerButton) 
     onStructure.close();
     // The sinks stay alive until UIA has let them go: it may still hold them while removing.
     void Promise.allSettled([
-      onUiaThread(automation, RemovePropertyChangedEventHandler, element, propertySink.pointer),
-      onUiaThread(automation, RemoveStructureChangedEventHandler, element, structureSink.pointer),
+      onUiaThread(automation!, RemovePropertyChangedEventHandler, ["ptr", "ptr"], element, propertySink.pointer),
+      onUiaThread(automation!, RemoveStructureChangedEventHandler, ["ptr", "ptr"], element, structureSink.pointer),
     ]).then(() => {
       propertySink.release();
       structureSink.release();
@@ -346,8 +328,8 @@ async function watch(changed: () => void, helpChanged: (button: ExplorerButton) 
   };
   try {
     const hr =
-      (await onUiaThread(automation, AddPropertyChangedEventHandlerNativeArray, element, TreeScope_Subtree, cache, propertySink.pointer, ptr(helpTextProperty), helpTextProperty.length)) ||
-      (await onUiaThread(automation, AddStructureChangedEventHandler, element, TreeScope_Subtree, null, structureSink.pointer));
+      (await onUiaThread(automation!, AddPropertyChangedEventHandlerNativeArray, ["ptr", "i32", "ptr", "ptr", "buffer", "i32"], element, TreeScope_Subtree, cache, propertySink.pointer, helpTextProperty, helpTextProperty.length)) ||
+      (await onUiaThread(automation!, AddStructureChangedEventHandler, ["ptr", "i32", "ptr", "ptr"], element, TreeScope_Subtree, null, structureSink.pointer));
     if (hr === 0) return stop;
   } catch (error) {
     stop();

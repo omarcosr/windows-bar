@@ -2,13 +2,13 @@ import type { AppHandle, ScreenInfo } from "@tarve/core";
 import { dlopen, type Pointer } from "./ffi";
 import {
   monitorOf,
+  ABS_ALWAYSONTOP,
   ABS_AUTOHIDE,
   cursorPos,
   explorerTray,
   fullscreenAppActive,
   isWindowVisible,
   setTaskbarState,
-  setTaskbarStateAsync,
   showWindow,
   showWindowAsync,
   showWindowOffThread,
@@ -18,7 +18,6 @@ import {
   windowPid,
   SW_HIDE,
   SW_SHOWNA,
-  taskbarStateAsync,
   windowRect,
   type HWND,
 } from "./win32";
@@ -108,6 +107,9 @@ function readSnapshot(): number {
   return state;
 }
 
+/** ABS_* bits, as the snapshot and the watchdog keep the state, the way app.setTaskbarState takes them. */
+const stateOf = (bits: number) => ({ autoHide: !!(bits & ABS_AUTOHIDE), alwaysOnTop: !!(bits & ABS_ALWAYSONTOP) });
+
 /** A popup's room: the work area of the dock's screen, physical px. */
 interface Area {
   x: number;
@@ -138,8 +140,8 @@ export class DockWindow {
   /** Hidden taskbars whose restore has not ended: what an exit gives back at once (#restoreTaskbarNow). */
   #unrestored = new Set<HiddenTaskbar>();
   /**
-   * Calls that wait on Explorer (ABM_GETSTATE/SETSTATE, ShowWindow on its taskbar) run on native
-   * workers (win32.ts) instead of holding this thread 90-500 ms each. Queued here, they reach
+   * Calls that wait on Explorer (app.taskbarState/setTaskbarState, ShowWindow on its taskbar) run
+   * on native threads instead of holding this thread 90-500 ms each. Queued here, they reach
    * Explorer one after another in the order the dock asks for them, as when they blocked.
    */
   #explorer: Promise<void> = Promise.resolve();
@@ -149,6 +151,7 @@ export class DockWindow {
   #hiddenForFullscreen = false;
   #offShell: () => void;
   #offScreens: () => void;
+  #offAppBar: () => void;
   #lostChecks = 0;
   #redock: ReturnType<typeof setTimeout> | undefined;
   #watchdog = false;
@@ -165,6 +168,10 @@ export class DockWindow {
     this.#offScreens = app.onScreensChange(() => {
       void this.layout();
       void this.#verifyReservation();
+    });
+    // Explorer tells every AppBar when a full-screen app opens or closes (ABN_FULLSCREENAPP).
+    this.#offAppBar = app.onAppBarChange(({ change }) => {
+      if (change === "fullscreenOpen" || change === "fullscreenClose") this.checkFullscreen();
     });
     if (DockWindow.#hidesTaskbar(options)) this.#hideTaskbar();
     // Exiting without dispose() and settleTaskbar() first leaves no time for the queued calls.
@@ -265,8 +272,7 @@ export class DockWindow {
 
   /**
    * Whether the pointer is on dock node `id` now (physical screen px), across the whole bar where
-   * its HitReach reaches. For a blur that names no target (Tarve leaves WindowFocusChange empty
-   * when it cannot tell where the focus went).
+   * its HitReach reaches.
    */
   static pointerOn(id: string): boolean {
     const dock = DockWindow.#current;
@@ -521,7 +527,7 @@ export class DockWindow {
     this.#taskbar = taskbar;
     this.#unrestored.add(taskbar);
     this.#enqueue(async () => {
-      const current = taskbar.state === null ? await taskbarStateAsync() : null;
+      const current = taskbar.state === null ? await this.#taskbarState() : null;
       if (taskbar.restored) return;
       try {
         // Written here also when it was read above: a restore queued before this hide removes it.
@@ -531,8 +537,7 @@ export class DockWindow {
       }
       taskbar.state = readSnapshot();
       this.#startWatchdog(taskbar.state);
-      const want = this.#hiddenState(taskbar);
-      if ((current ?? (await taskbarStateAsync())) !== want && !taskbar.restored) await setTaskbarStateAsync(want);
+      if (!taskbar.restored) await this.#setTaskbarState(stateOf(this.#hiddenState(taskbar)));
       // Async: a plain ShowWindow on Explorer's window waits for its busy thread (up to ~300 ms).
       if (!taskbar.restored) showWindowAsync(taskbar.hwnd, SW_HIDE);
     });
@@ -571,7 +576,9 @@ export class DockWindow {
       if (taskbar.restored) return;
       // Null: the hide ended before changing anything (see #hideTaskbar).
       if (taskbar.state !== null) {
-        await setTaskbarStateAsync(taskbar.state);
+        // Disposed, the dock is quitting: its window may have closed, and Tarve answers no request then.
+        if (this.#disposed) setTaskbarState(taskbar.state);
+        else await this.#setTaskbarState(stateOf(taskbar.state));
         // A plain ShowWindow, on a worker: the snapshot goes once the taskbar is back.
         await showWindowOffThread(taskbar.hwnd, SW_SHOWNA);
         this.#restored = taskbar.hwnd;
@@ -624,8 +631,9 @@ export class DockWindow {
   /**
    * Gets out of the way of a full-screen window as soon as one takes the screen, and comes back
    * over it while Start, Search, a taskbar flyout or Task View is in front, as Explorer's taskbar
-   * does. Driven by shell events (full-screen notice, foreground change, foreground window resized);
-   * what decides is the window in front (fullscreenAppActive), never the notice itself.
+   * does. Driven by the shell's full-screen notice to the dock's AppBar and by shell events
+   * (foreground change, foreground window resized); what decides is the window in front
+   * (fullscreenAppActive), never the notice itself.
    *
    * Explorer drops its taskbar to the bottom of the z-order and raises it again for Start; raising
    * a window above the app in front takes foreground rights only the shell has (measured: the
@@ -665,7 +673,7 @@ export class DockWindow {
    * Explorer showing its taskbar again (Start menu, notifications) and Explorer restarting. The
    * AppBar itself is docked again by app.appBar on TaskbarCreated (Tarve 0.13.4); a reservation that
    * still went missing is caught by #verifyReservation. Screens and work areas come from
-   * app.onScreensChange, full screen from the shell events in main.tsx.
+   * app.onScreensChange, full screen from app.onAppBarChange and the shell events in main.tsx.
    */
   #onShellEvent(event: ShellEvent) {
           if (this.#disposed) return;
@@ -694,6 +702,19 @@ export class DockWindow {
     return this.#options.edge === "bottom" ? ABS_AUTOHIDE : state & ~ABS_AUTOHIDE;
   }
 
+  /** Explorer's taskbar state as ABS_* bits; with no answer from the shell, both off (as SHAppBarMessage's 0). */
+  async #taskbarState() {
+    const state = await this.#app.taskbarState();
+    if (state.error) console.error("[dock] taskbar state", state.error);
+    return (state.autoHide ? ABS_AUTOHIDE : 0) | (state.alwaysOnTop ? ABS_ALWAYSONTOP : 0);
+  }
+
+  /** Sets Explorer's taskbar state; Tarve leaves it alone when it already is so. */
+  async #setTaskbarState(state: { autoHide: boolean; alwaysOnTop?: boolean }) {
+    const answer = await this.#app.setTaskbarState(state);
+    if (answer.error) console.error("[dock] taskbar state", answer.error);
+  }
+
   /** Explorer shows the taskbar again on its own (Start menu, notifications, Explorer restart). */
   #rehideTaskbar(force = false) {
     const taskbar = this.#taskbar;
@@ -711,11 +732,10 @@ export class DockWindow {
       const tray = explorerTray();
       if (tray && tray !== taskbar.hwnd) taskbar.hwnd = tray;
       if (!tray || !(request.force || isWindowVisible(tray))) return;
-      // ABM_SETSTATE is synchronous (up to ~0.5 s) and makes Explorer lay its taskbar out again,
-      // which shows it once more: set it only when the auto-hide bit differs, or the two keep
-      // answering each other (26 rounds in 30 s while the widgets window opened).
-      const want = this.#hiddenState(taskbar);
-      if (((await taskbarStateAsync()) & ABS_AUTOHIDE) !== (want & ABS_AUTOHIDE) && this.#taskbar === taskbar) await setTaskbarStateAsync(want);
+      // ABM_SETSTATE makes Explorer lay its taskbar out again, which shows it once more: only the
+      // auto-hide bit is given, which Tarve sets only when it differs, or the two keep answering
+      // each other (26 rounds in 30 s while the widgets window opened).
+      await this.#setTaskbarState({ autoHide: !!(this.#hiddenState(taskbar) & ABS_AUTOHIDE) });
       // Async: a plain ShowWindow on Explorer's window waits for its busy thread (up to ~300 ms).
       if (this.#taskbar === taskbar) showWindowAsync(tray, SW_HIDE);
     });
@@ -749,6 +769,7 @@ export class DockWindow {
     this.#disposed = true;
     this.#offShell();
     this.#offScreens();
+    this.#offAppBar();
     clearTimeout(this.#redock);
     clearTimeout(this.#dockSettle);
     try {
