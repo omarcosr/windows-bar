@@ -3,7 +3,7 @@ import appIcon from "../assets/icon.png";
 import { config, followsAppColor, onConfigSaved, reservesSpace, saveConfig } from "./config";
 import { startAutoHide } from "./dock/auto-hide";
 import { DOCK_TITLE, DockView } from "./dock/Dock";
-import { dockUi } from "./dock/state";
+import { dockUi, placeTrayOverDock } from "./dock/state";
 import { surfaceChanged } from "./dock/surfaces";
 import { setGalleryOpener } from "./dock/widget-menu";
 import { GALLERY_TITLE, GalleryView, PREVIEW_PREFIX, setGalleryPage, type GalleryPage } from "./gallery/Gallery";
@@ -25,6 +25,7 @@ import { run } from "./runtime/proc";
 import { watchAppColor } from "./services/app-color";
 import { migrateAutostart, readAutostart, setAutostart } from "./services/autostart";
 import { exitApp } from "./services/exit";
+import { releaseTrayIcon } from "./services/taskbar-host";
 import { watchStalls } from "./services/stall-log";
 import { dockAlign, dockEdge, dockVertical, onTaskbarPrefsChange, watchTaskbarPrefs } from "./services/taskbar-prefs";
 import { checkNow, restartToUpdate, startUpdater, updateNow, updater } from "./services/updater";
@@ -349,6 +350,17 @@ await initChartPanel(app);
 
 onConfigSaved(applyNative);
 onTaskbarPrefsChange(applyNative);
+// The tray host lies over the dock as Explorer's tray over its taskbar (dock/state.ts).
+placeTrayOverDock();
+app.onWindowChange(({ change }) => {
+  if (change === "move") placeTrayOverDock();
+});
+app.onScreensChange(placeTrayOverDock);
+onConfigSaved(placeTrayOverDock);
+// A right click on a tray icon of the dock ends when the button comes up (pointerEvents above).
+app.onEvent((event) => {
+  if (event.type === "pointer" && event.phase === "up" && event.button === 2) releaseTrayIcon();
+});
 // A new edge turns the room along it from the screen's width to its height or back.
 onTaskbarPrefsChange(followScreen);
 

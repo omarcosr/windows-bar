@@ -353,8 +353,8 @@ function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec & { id: 
     onDoubleSelect: () => clickTrayIcon(icon, "double", cell()),
     onContextMenu: () => {
       hideTip();
-      holdDockMenu(windowPidOf(icon.hwnd));
-      clickTrayIcon(icon, "right", cell());
+      // From the release: a hold started on the press could run out while the button is held.
+      clickTrayIcon(icon, "right", cell(), () => holdDockMenu(windowPidOf(icon.hwnd)));
     },
     // Each icon in the flyout has its popup, as in Windows' overflow: the app's own one
     // (NIN_POPUPOPEN / NIN_POPUPCLOSE) or the standard tooltip with its tip text, above the icon.

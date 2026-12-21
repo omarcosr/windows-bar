@@ -20,6 +20,7 @@ import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { raiseDragGhost } from "./drag-ghost";
 import { cursorPos, foregroundWindow, isWindowVisible, popupMenuVisible, windowPid, type HWND } from "../native/win32";
 import { isDoubleClick } from "../native/tray-host";
+import { releaseTrayIcon } from "../services/taskbar-host";
 import { ui } from "../theme";
 import { onShellEvent, watchMenuPopups } from "../native/shell-events";
 
@@ -435,10 +436,11 @@ function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
 
 /** Creates the menu window once, hidden, so right-clicks open it without delay. */
 export async function initDockMenu(app: AppHandle) {
-  handle = app.openWindow(MenuView, { id: "menu", renderer: POPUP_RENDERER, keyboardEvents: true, closeBehavior: "hide" });
+  handle = app.openWindow(MenuView, { id: "menu", renderer: POPUP_RENDERER, keyboardEvents: true, pointerEvents: true, closeBehavior: "hide" });
   await handle.ready;
   handle.onEvent((event) => {
     if (event.type === "keyboard" && (event as { key?: string }).key === "Escape") closeDockMenu();
+    if (event.type === "pointer" && event.phase === "up" && event.button === 2) releaseTrayIcon();
   });
   // Light dismiss: the menu is activated when it opens, so a click anywhere else (another app,
   // the desktop, the dock itself) takes the focus from it. An open still pending ignores the blur

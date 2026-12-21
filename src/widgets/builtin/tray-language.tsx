@@ -1,4 +1,5 @@
 import { Column, Text } from "@tarve/core";
+import { placeTrayOverDock } from "../../dock/state";
 import { showInputSwitcher } from "../../native/input-switcher";
 import { nextKeyboardLayout } from "../../native/status";
 import { foregroundApp, launch } from "../../services/windows";
@@ -19,6 +20,8 @@ function switchLanguage() {
 
 /** Windows' input switcher panel, as the taskbar's language button opens it (native/input-switcher.ts). */
 function openInputSwitcher() {
+  // Windows places the panel against the tray host's notification area: where the dock has it now.
+  placeTrayOverDock();
   showInputSwitcher(switchLanguage);
 }
 

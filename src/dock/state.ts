@@ -4,6 +4,9 @@ import { pruneWidgets } from "../widgets/host";
 import { getWidget } from "../widgets/registry";
 import { inDockGroup } from "../widgets/magnify";
 import { DockWindow } from "../native/dock-window";
+import { placeTrayHost } from "../native/tray-host";
+import { windowRect } from "../native/win32";
+import { dockVertical } from "../services/taskbar-prefs";
 
 /** UI-only state shared by the dock and the gallery window. */
 export const dockUi = store({
@@ -21,6 +24,30 @@ export const dockUi = store({
  */
 export const widgetDrag = store({ source: "", over: "", tile: false });
 export const WIDGET_DRAG = "widget:";
+
+/**
+ * Gives the dock's tray host the dock's bounds and, as its notification area, the box around the
+ * dock's tray widgets (icons, status, language): with none, the dock's far end along its edge.
+ */
+export function placeTrayOverDock() {
+  const hwnd = DockWindow.handle();
+  if (!hwnd) return;
+  const r = windowRect(hwnd);
+  const bar = { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top };
+  const boxes = config.widgets
+    .filter((w) => w.type.startsWith("tray"))
+    .map((w) => DockWindow.nodeScreenRect(WIDGET_DRAG + w.id))
+    .filter((box) => !!box);
+  if (!boxes.length) {
+    const end = dockVertical() ? { x: bar.x, y: bar.y + bar.height, width: bar.width, height: 0 } : { x: bar.x + bar.width, y: bar.y, width: 0, height: bar.height };
+    return placeTrayHost(bar, end);
+  }
+  const left = Math.min(...boxes.map((b) => b.x));
+  const top = Math.min(...boxes.map((b) => b.y));
+  const right = Math.max(...boxes.map((b) => b.x + b.width));
+  const bottom = Math.max(...boxes.map((b) => b.y + b.height));
+  placeTrayHost(bar, { x: left, y: top, width: right - left, height: bottom - top });
+}
 
 /** The widget a drag carries: from its own node's id, or the tile drag in progress. */
 function draggedWidget(source: string, prefix: string): string | null {

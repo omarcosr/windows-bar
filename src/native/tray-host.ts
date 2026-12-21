@@ -53,6 +53,7 @@ const WM_USER = 0x0400;
 const HWND_TOPMOST = -1;
 const SWP_NOSIZE = 0x1;
 const SWP_NOMOVE = 0x2;
+const SWP_NOZORDER = 0x4;
 const SWP_NOACTIVATE = 0x10;
 
 // ---------- Messages the host passes out ----------
@@ -405,6 +406,26 @@ function keepTrayOnTop() {
 }
 const trayClass = wide("Shell_TrayWnd");
 
+/** The last bounds placeTrayHost gave the tray and its notification area. */
+let placed = "";
+
+/**
+ * Lays our Shell_TrayWnd over the dock and its TrayNotifyWnd over the dock's notification area, as
+ * Explorer's lie over its taskbar: Windows' input switcher, and apps that find the tray with
+ * FindWindow, place their popups against these windows (left at 0,0 and empty, the switcher
+ * opened in the screen's top-left corner). Hidden windows, so nothing shows or takes clicks.
+ */
+export function placeTrayHost(bar: IconBox, notify: IconBox) {
+  if (!host) return;
+  const key = `${bar.x},${bar.y},${bar.width},${bar.height}/${notify.x},${notify.y},${notify.width},${notify.height}`;
+  if (key === placed) return;
+  placed = key;
+  U.SetWindowPos(Number(host.hwnd) as HWND, 0, bar.x, bar.y, bar.width, bar.height, SWP_NOZORDER | SWP_NOACTIVATE);
+  const area = host.children.find((c) => c.className === "TrayNotifyWnd");
+  // A child's position is in its parent's client coordinates; the tray has no frame.
+  if (area) U.SetWindowPos(Number(area.hwnd) as HWND, 0, notify.x - bar.x, notify.y - bar.y, notify.width, notify.height, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 let taskbarCreated = 0;
 
 /** Asks every app to (re)add its notification icons; they arrive at whichever tray is on top. */
@@ -438,6 +459,7 @@ export function startTrayHost(h: TrayHostHandlers) {
 export function stopTrayHost() {
   host?.dispose();
   host = undefined;
+  placed = "";
   handlers = null;
 }
 
@@ -530,24 +552,49 @@ export function isDoubleClick(prev: { at: number; x: number; y: number }, next: 
  * WM_LBUTTONDBLCLK takes the place of its button down, as in Explorer's CS_DBLCLKS tray window.
  */
 export function clickIcon(icon: IconOwner, button: "left" | "right" | "double", at: { x: number; y: number }, box?: IconBox | null) {
+  if (button === "right") {
+    pressIcon(icon, at, box);
+    releaseIcon(icon, at, box);
+    return;
+  }
   if (!icon.callback) return;
-  // The app usually brings a window forward in answer; let it (ASFW_ANY also covers helpers
-  // of the owner process). This only works while the dock is the foreground app.
-  U.AllowSetForegroundWindow(windowPidOf(icon.hwnd));
-  U.AllowSetForegroundWindow(-1);
+  allowForeground(icon);
   anchorIcons(at, box);
-  const select = icon.version >= 3;
   const send = (event: number) => notifyIcon(icon, event, at);
   send(WM_MOUSEMOVE);
-  if (button === "right") {
-    send(WM_RBUTTONDOWN);
-    send(WM_RBUTTONUP);
-    if (select) send(WM_CONTEXTMENU);
-  } else {
-    send(button === "double" ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN);
-    send(WM_LBUTTONUP);
-    if (select) send(NIN_SELECT);
-  }
+  send(button === "double" ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN);
+  send(WM_LBUTTONUP);
+  if (icon.version >= 3) send(NIN_SELECT);
+}
+
+/**
+ * The two halves of a right click, played as the secondary button goes down and comes up, as
+ * Explorer does: the app opens its menu on the release, so none of its windows comes under a
+ * button still held.
+ */
+export function pressIcon(icon: IconOwner, at: { x: number; y: number }, box?: IconBox | null) {
+  if (!icon.callback) return;
+  allowForeground(icon);
+  anchorIcons(at, box);
+  notifyIcon(icon, WM_MOUSEMOVE, at);
+  notifyIcon(icon, WM_RBUTTONDOWN, at);
+}
+
+export function releaseIcon(icon: IconOwner, at: { x: number; y: number }, box?: IconBox | null) {
+  if (!icon.callback) return;
+  allowForeground(icon);
+  anchorIcons(at, box);
+  notifyIcon(icon, WM_RBUTTONUP, at);
+  if (icon.version >= 3) notifyIcon(icon, WM_CONTEXTMENU, at);
+}
+
+/**
+ * The app usually brings a window forward in answer to a click; let it (ASFW_ANY also covers
+ * helpers of the owner process). This only works while the dock is the foreground app.
+ */
+function allowForeground(icon: IconOwner) {
+  U.AllowSetForegroundWindow(windowPidOf(icon.hwnd));
+  U.AllowSetForegroundWindow(-1);
 }
 
 /** The pointer came onto an icon: WM_MOUSEMOVE to its owner, as Explorer relays the pointer's moves over it (apps refresh their tip on it). */
@@ -573,8 +620,7 @@ export function popupIcon(icon: IconOwner, open: boolean, at: { x: number; y: nu
   if (!icon.callback || icon.version < 4) return;
   // The popup may take the foreground (some apps activate it): allowed as for a click.
   if (open) {
-    U.AllowSetForegroundWindow(windowPidOf(icon.hwnd));
-    U.AllowSetForegroundWindow(-1);
+    allowForeground(icon);
     anchorIcons(at, box);
   }
   notifyIcon(icon, open ? NIN_POPUPOPEN : NIN_POPUPCLOSE, at);

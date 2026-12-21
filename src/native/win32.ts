@@ -322,6 +322,11 @@ export function mouseButtonDown() {
   return [0x01, 0x02, 0x04].some((vk) => (U.GetAsyncKeyState(vk) & 0x8000) !== 0);
 }
 
+/** Whether the secondary mouse button is held. GetAsyncKeyState reads physical buttons: with the buttons swapped, the left one is the secondary. */
+export function secondaryButtonDown() {
+  return (U.GetAsyncKeyState(U.GetSystemMetrics(23 /* SM_SWAPBUTTON */) ? 0x01 : 0x02) & 0x8000) !== 0;
+}
+
 /**
  * Puts a topmost window above the other topmost ones, without activating, moving or sizing it. On
  * the user32 worker: SetWindowPos waits for the window's thread.

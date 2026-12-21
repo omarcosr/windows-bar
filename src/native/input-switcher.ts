@@ -4,8 +4,9 @@ import { CFunction, dlopen, read, type Pointer } from "./ffi";
  * Windows' input switcher panel, requested the way the Windows 11 taskbar's language button does
  * (SystemTray.dll, LanguageSystemTrayIconDataModel): a ShellViewCoordinator for ShellView 8 and
  * TryShowAsync with ShowShellViewOptions { Context "Mouse", TelemetryId "FromInputIndicatorButton" }.
- * Explorer's InputSwitch.dll shows the panel and places it against its own taskbar's notification
- * area (Shell_TrayWnd\TrayNotifyWnd), not the dock. WindowsUdk.UI.Shell (windowsudk.shellcommon.dll)
+ * Explorer's InputSwitch.dll shows the panel and places it against the notification area of the
+ * Shell_TrayWnd FindWindow finds (Shell_TrayWnd\TrayNotifyWnd): the dock's tray host while that runs
+ * (dock/state.ts placeTrayOverDock). WindowsUdk.UI.Shell (windowsudk.shellcommon.dll)
  * is undocumented: the IIDs and vtable slots are the ones build 26340 answers to.
  */
 

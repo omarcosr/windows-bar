@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { knownFolderPath } from "../native/shell-item";
 import { configDir } from "../config";
-import { cursorPos, exePathOf, listTaskbarWindows, mouseHoverTime } from "../native/win32";
+import { cursorPos, exePathOf, listTaskbarWindows, mouseHoverTime, secondaryButtonDown } from "../native/win32";
 import {
   broadcastTaskbarButtonCreated,
   broadcastTaskbarCreated,
@@ -12,6 +12,8 @@ import {
   encodePng,
   NIF_SHOWTIP,
   popupIcon,
+  pressIcon,
+  releaseIcon,
   startTrayHost,
   stopTrayHost,
   windowAlive,
@@ -35,6 +37,8 @@ export interface TrayIcon {
   guid: string;
   callback: number;
   version: number;
+  /** The tray saw the icon's NIM_ADD or NIM_SETVERSION: `version` is what the app set, not inferred. */
+  versionKnown: boolean;
   tip: string;
   /** PNG of the icon, in the cache folder. */
   image: string;
@@ -250,7 +254,8 @@ const NIS_HIDDEN = 0x1;
 const QUICK_SETTINGS_ICONS = new Set(["73", "74", "75"].map((n) => `7820ae${n}-23e3-4229-82c1-e41cb67d5b9c`));
 const quickSettingsIds = new Set<string>();
 
-function onNotifyIcon(m: NotifyIconMessage) {
+/** Takes one NIM_* call the tray received into `tray.icons`. */
+export function onNotifyIcon(m: NotifyIconMessage) {
   // Later calls may name the icon by hwnd and uid alone: remember the pair.
   if (m.guid && QUICK_SETTINGS_ICONS.has(m.guid.toLowerCase())) quickSettingsIds.add(`${m.hwnd}:${m.uid}`);
   if (quickSettingsIds.has(`${m.hwnd}:${m.uid}`)) return;
@@ -266,21 +271,28 @@ function onNotifyIcon(m: NotifyIconMessage) {
   if (!prev && m.message === 4) return;
   const exe = prev?.exe || exePathOf(windowPidOf(m.hwnd));
   const guid = m.guid || prev?.guid || "";
+  // A behaviour flag, not a "member valid" bit: the add says it, and a modify that sets the tip
+  // says it again (apps pass their whole uFlags); other modifies keep what the icon had.
+  const showTip = m.message === 0 || m.flags & NIF_TIP ? !!(m.flags & NIF_SHOWTIP) : (prev?.showTip ?? false);
+  // The version comes once, in NIM_SETVERSION after NIM_ADD. An icon first seen in a NIM_MODIFY was
+  // added before this tray started, by an app that does not answer TaskbarCreated (NVIDIA's GPU
+  // activity icon): NIF_SHOWTIP, which only NOTIFYICON_VERSION_4 reads, tells a version-4 icon, which
+  // takes the click's point in wParam (sent as a legacy one, its menu opened at the screen's 0,0).
+  const versionKnown = m.message !== 1 || !!prev?.versionKnown;
   const next: TrayIcon = {
     key,
     hwnd: m.hwnd || prev?.hwnd || 0,
     uid: m.uid,
     guid,
     callback: m.flags & 0x1 ? m.callback : (prev?.callback ?? 0),
-    version: m.message === 4 ? m.version : (prev?.version ?? 0),
+    version: m.message === 4 ? m.version : versionKnown ? (prev?.version ?? 0) : showTip ? 4 : 0,
+    versionKnown,
     tip: m.flags & NIF_TIP ? m.tip : (prev?.tip ?? ""),
     image: m.flags & NIF_ICON ? iconFile(m.icon) || prev?.image || "" : (prev?.image ?? ""),
     hidden: m.flags & NIF_STATE && m.stateMask & NIS_HIDDEN ? !!(m.state & NIS_HIDDEN) : (prev?.hidden ?? false),
     exe,
     promoted: isPromoted({ guid, exe, uid: m.uid }),
-    // A behaviour flag, not a "member valid" bit: the add says it, and a modify that sets the tip
-    // says it again (apps pass their whole uFlags); other modifies keep what the icon had.
-    showTip: m.message === 0 || m.flags & NIF_TIP ? !!(m.flags & NIF_SHOWTIP) : (prev?.showTip ?? false),
+    showTip,
   };
   if (prev && JSON.stringify(prev) === JSON.stringify(next)) return;
   tray.icons = prev ? icons.map((i, n) => (n === index ? next : i)) : [...icons, next];
@@ -447,11 +459,34 @@ export function acquireTaskbarHost(): () => void {
   };
 }
 
-/** Plays a click on a tray icon to the app that owns it, anchored at the pointer; `box` is the icon's place on screen. */
-export function clickTrayIcon(icon: TrayIcon, button: "left" | "right" | "double", box: IconBox | null) {
+/** A right click on a tray icon whose secondary button is still held: its release waits for the button (releaseTrayIcon). */
+let heldRight: { icon: TrayIcon; box: IconBox | null; onRelease?: () => void } | null = null;
+
+/**
+ * Plays a click on a tray icon to the app that owns it, anchored at the pointer; `box` is the
+ * icon's place on screen. A right click asked for while the secondary button is held plays its
+ * release once the button comes up, as Explorer does; `onRelease` runs just before the release.
+ */
+export function clickTrayIcon(icon: TrayIcon, button: "left" | "right" | "double", box: IconBox | null, onRelease?: () => void) {
   // A press puts the app's hover popup away first, as the pointer leaving would.
   endTrayPopup();
+  heldRight = null;
+  if (button === "right" && secondaryButtonDown()) {
+    pressIcon(icon, cursorPos(), box);
+    heldRight = { icon, box, onRelease };
+    return;
+  }
+  onRelease?.();
   clickIcon(icon, button, cursorPos(), box);
+}
+
+/** The secondary button came up on the dock or its menu: the right click held on a tray icon ends there. */
+export function releaseTrayIcon() {
+  const held = heldRight;
+  if (!held) return;
+  heldRight = null;
+  held.onRelease?.();
+  releaseIcon(held.icon, cursorPos(), held.box);
 }
 
 /** Whether an icon's owner draws its own hover popup (v4 without NIF_SHOWTIP) instead of the standard tooltip. */
