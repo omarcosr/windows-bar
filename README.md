@@ -2,7 +2,7 @@
 
 Uma barra de tarefas com widgets para o Windows 11, inspirada no [Luma Bar](https://lumabar.xyz/). Substitui a barra do Windows por um dock com seus apps, relógio, clima, música tocando, uso de CPU/RAM, bandeja do sistema e o que mais você quiser montar.
 
-Feito com [Tarve](https://tarve.dev) 0.16.0: interface desenhada nativamente, sem navegador embutido.
+Feito com [Tarve](https://tarve.dev) 0.17.1: interface desenhada nativamente, sem navegador embutido.
 
 ![WindowsBar no lugar da barra de tarefas: música e CPU/RAM à esquerda, apps no centro, bandeja, relógio e cotação à direita](docs/screenshots/bar.png)
 
