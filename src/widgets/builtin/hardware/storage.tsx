@@ -31,7 +31,7 @@ export const storageSpace = defineWidget({
     const total = demo ? 512 * 1024 ** 3 : storage.total;
     const free = demo ? 148 * 1024 ** 3 : storage.free;
     const used = total ? 1 - free / total : 0;
-    const tone = used >= 0.9 ? ui.danger : used >= 0.8 ? amber : ui.blue;
+    const tone = used >= 0.9 ? ui.danger : used >= 0.8 ? amber() : ui.blue;
     const drive = storage.root.replace(/\\$/, "");
     const l = ui.tile.lines;
     return (

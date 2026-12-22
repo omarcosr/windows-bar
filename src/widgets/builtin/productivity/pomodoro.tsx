@@ -10,7 +10,7 @@ import { onClock } from "../../../services/clock";
 import { t } from "../../../i18n";
 type Phase = "focus" | "short" | "long";
 const PHASE_LABEL: Record<Phase, string> = { focus: t("widgets.productivity.pomodoro.focus"), short: t("widgets.productivity.pomodoro.break"), long: t("widgets.productivity.pomodoro.longBreak") };
-const PHASE_COLOR: Record<Phase, string> = { focus: ui.red, short: ui.green, long: ui.blue };
+const phaseColor = (phase: Phase) => ({ focus: ui.red, short: ui.green, long: ui.blue })[phase];
 
 interface Config {
   focus: string;
@@ -152,7 +152,7 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       return (
         <HoverTip id={`tip:${ctx.instanceId}`} tip={tip} disabled={preview}>
           <Tile onClick={a?.toggle} background={flashBackground(state)} padding={{ left: 8, right: 8 }} style={{ minWidth: ui.tile.height >= 46 ? 160 : 150 }}>
-            <Ring value={progress} size={size} color={PHASE_COLOR[state.phase]} label={String(round)} />
+            <Ring value={progress} size={size} color={phaseColor(state.phase)} label={String(round)} />
             <Stack label={state.running || state.left !== state.total ? PHASE_LABEL[state.phase] : t("widgets.productivity.pomodoro.ready", { p0: PHASE_LABEL[state.phase] })} value={clock(left)} />
           <RoundButton size={button} onClick={() => a?.skip()}>
             {glyphs.next(Math.round(button / 2))}

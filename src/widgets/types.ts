@@ -81,7 +81,7 @@ export interface WidgetDefinition<C extends object = Record<string, unknown>, S 
   /** True while the widget has nothing to show: the dock leaves it out (except in edit mode). */
   hidden?(props: { state: S; ctx: WidgetContext<C> }): boolean;
   /**
-   * The widget's own options, drawn for it in the gallery under "Seu dock" (its right-click menu
+   * The widget's own options, drawn for it in the settings window's "Na barra" page (its right-click menu
    * links there). Each edits `config[key]` and saves.
    */
   settings?: WidgetSetting<C>[];

@@ -3,7 +3,7 @@ import { forecastPoller, compass, upcomingDays, upcomingHours } from "../../../s
 import { weatherLabel } from "../../../services/weather";
 import { launch } from "../../../services/windows";
 import { formatTime } from "../../../native/locale-format";
-import { lineBox, numeric, ui } from "../../../theme";
+import { lineBox, numeric, ui, onWhite } from "../../../theme";
 import { Tile } from "../../ui";
 import { defineWidget, type WidgetContext } from "../../types";
 import { every, onClock, type ClockUnit } from "../../../services/clock";
@@ -240,7 +240,7 @@ const weatherHourly = defineWidget({
                 </Small>
                 <Row style={{ align: "center", gap: 2 }}>
                   <WeatherIcon code={h.code} size={12} />
-                  <Small size={10} weight={650} color={ctx.config.showRain ? "#4aa8ff" : ui.text}>
+                  <Small size={10} weight={650} color={ctx.config.showRain ? (onWhite() ? ui.blue : "#4aa8ff") : ui.text}>
                     {ctx.config.showRain ? `${h.rainChance}%` : deg(h.temperature, u)}
                   </Small>
                 </Row>
@@ -296,8 +296,8 @@ const weatherSun = defineWidget({
         <Svg width={w} height={h} viewBox={[0, 0, w, h]}>
           <Path d={`M1 ${cy}H${w - 1}`} fill="none" stroke={ui.faint} stroke-width={1} />
           <Path d={arc} fill="none" stroke={ui.track} stroke-width={1.6} stroke-dasharray="2 2.5" />
-          {done ? <Path d={done} fill="none" stroke="#ffb340" stroke-width={1.8} stroke-linecap="round" /> : null}
-          {sun ? <Circle cx={sun.x} cy={sun.y} r={3.6} fill="#ffcc33" stroke="none" /> : null}
+          {done ? <Path d={done} fill="none" stroke={onWhite() ? "#c77700" : "#ffb340"} stroke-width={1.8} stroke-linecap="round" /> : null}
+          {sun ? <Circle cx={sun.x} cy={sun.y} r={3.6} fill={onWhite() ? "#c77700" : "#ffcc33"} stroke="none" /> : null}
         </Svg>
         <Column style={{ gap: 1, minWidth: 0, justify: "center" }}>
           <Small size={10} color={ui.text} weight={600}>

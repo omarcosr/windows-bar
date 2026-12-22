@@ -4,7 +4,7 @@ import { showInputSwitcher } from "../../native/input-switcher";
 import { nextKeyboardLayout } from "../../native/status";
 import { foregroundApp, launch } from "../../services/windows";
 import { languagePoller, refreshLanguage, status } from "../../services/status";
-import { ui } from "../../theme";
+import { ui, risen } from "../../theme";
 import { Tile } from "../ui";
 import { defineWidget } from "../types";
 
@@ -49,11 +49,11 @@ export default defineWidget({
     const tip = () => [status.languageName || status.language, status.layout ? t("widgets.trayLanguage.keyboard", { layout: status.layout }) : "", t("widgets.trayLanguage.toSwitchPressWindows")];
     return (
       <Tile onClick={openInputSwitcher} preview={preview} side="full" tip={{ id: `tip:${ctx.instanceId}`, lines: tip }}>
-        <Column style={{ align: "center", gap: ui.tile.lines.gap }}>
+        <Column style={{ align: "center", gap: ui.tile.lines.gap, ...risen() }}>
           <Text size={ui.tile.lines.primary} weight={600} color={ui.text} style={{ lineHeight: ui.tile.lines.lineHeight }}>
             {status.language || "–"}
           </Text>
-          <Text size={ui.tile.lines.secondary} weight={500} color={ui.muted} style={{ lineHeight: ui.tile.lines.lineHeight }}>
+          <Text size={ui.tile.lines.secondary} color={ui.muted} style={{ lineHeight: ui.tile.lines.lineHeight }}>
             {status.layout}
           </Text>
         </Column>

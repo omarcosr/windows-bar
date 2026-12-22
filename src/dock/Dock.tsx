@@ -1,18 +1,23 @@
-import { Pressable, Row, Text, View, Window, darkTheme, store, type Child } from "@tarve/core";
-import { config, followsAppColor, reservesSpace, type WidgetInstance } from "../config";
-import { acrylicTint, dockBackground, stripOverlapPx, ui } from "../theme";
+import { Image, Pressable, Row, Text, View, Window, store, type Child } from "@tarve/core";
+import { config, followsAppColor, glassBar, lightBar, pearlBar, reservesSpace, type WidgetInstance } from "../config";
+import { refreshGlass } from "../glass/glass-window";
+import { PearlLayer } from "../glass/pearl";
+import { GLASS_BAR, glassOverApps, glassRims, pearlOverApps, glassUi } from "../glass/state";
+import { acrylicTint, dockBackground, barOverlapPx, takesInk, ui, veil, windowOverlapPx } from "../theme";
 import { mountWidget } from "../widgets/host";
 import { COMPACT_PAD } from "../widgets/ui";
 import { setFullForm } from "../widgets/form";
+import { POPUP_FONT, barTheme } from "../menu/popup";
 import { hidePeek, peekWidget } from "../menu/widget-peek";
 import { dockAlign, dockEdge, dockVertical } from "../services/taskbar-prefs";
 import { appColor } from "../services/app-color";
-import { dockUi, dropSide, removeWidget, widgetDrag, widgetDragProps, sideDropProps } from "./state";
+import { DOCK_GROUP, acrossShift, alongShift, dockUi, dropSide, removeWidget, widgetDrag, widgetDragProps, sideDropProps } from "./state";
 import { dockHovered } from "./auto-hide";
 import { openWidgetMenu, openWidgetSettings } from "./widget-menu";
 import { FluentGlyph } from "../menu/dock-menu";
 import { toggleDesktop } from "../native/desktop";
-import { currentExtra, dockCount, dockMetrics, dockRoom, fixedGroupSlots, inDockGroup, magnifying, magnifyRowProps, maxExtra, noteSlotWidth } from "../widgets/magnify";
+import { currentExtra, dockCount, dockMetrics, dockRoom, fixedGroupSlots, inDockGroup, magnifying, magnifyRowProps, maxExtra, noteSlotWidth, spreading } from "../widgets/magnify";
+import { PointerLight, pointerLightProps } from "../widgets/lights";
 import { t } from "../i18n";
 import { readTransparency } from "../native/actions-native";
 import { onWatchChange } from "../native/shell-events";
@@ -22,6 +27,8 @@ onWatchChange(["personalize"], () => {
   transparency.on = readTransparency();
 });
 export const DOCK_TITLE = "WindowsBar Dock";
+/** The full bar's padding at its two ends, past the show-desktop button at one of them. */
+const BAR_END = 10;
 
 /**
  * The strip's colour change: the new colour wipes down from the top over the old one.
@@ -31,10 +38,11 @@ export const DOCK_TITLE = "WindowsBar Dock";
 const sweep = store({ base: null as string | null, next: null as string | null, n: 0 });
 const SWEEP_MS = 380;
 
-function followColor(color: string | null) {
+/** `inked`: the bar is written on in what reads on its colour, which cannot be half one and half the other. */
+function followColor(color: string | null, inked: boolean) {
   if (color === sweep.next) return;
   // The wipe runs down from the top edge of a bottom strip; on the other edges the colour switches at once.
-  if (!color || !sweep.next || !config.colorTransition || dockEdge() !== "bottom") {
+  if (!color || !sweep.next || !config.colorTransition || dockEdge() !== "bottom" || (inked && takesInk(color) !== takesInk(sweep.next))) {
     // From or to no colour: nothing to wipe over, switch at once.
     Object.assign(sweep, { base: color, next: color, n: sweep.n + 1 });
     return;
@@ -135,7 +143,7 @@ function EditBadge(props: { label: string; background: string; hoverBackground: 
         radius: 9,
         background: props.background,
         borderWidth: 1,
-        borderColor: "rgba(255,255,255,0.18)",
+        borderColor: veil(0.18),
         align: "center",
         justify: "center",
         cursor: "pointer",
@@ -181,10 +189,13 @@ function WidgetSlot(props: { instance: WidgetInstance; editing: boolean }) {
         hidePeek();
         openWidgetMenu(widget);
       }}
-      onSize={({ borderBox }) => noteSlotWidth(instance.id, dockVertical() ? borderBox.height : borderBox.width)}
+      // Not the group's: its icons grow at every frame of the macOS effect, and only the others' room is asked for.
+      onSize={inDockGroup(instance.id) ? undefined : ({ borderBox }) => noteSlotWidth(instance.id, dockVertical() ? borderBox.height : borderBox.width)}
       style={{
         position: "relative",
         shrink: 0,
+        // The light of the app in front falls behind what is beside the apps.
+        zIndex: lightBar() && instance.type !== "apps" ? 1 : undefined,
         // The widget's own buttons show the hand; the rest of it is only draggable.
         cursor: "default",
         opacity: widgetDrag.source === instance.id ? 0.4 : 1,
@@ -205,7 +216,7 @@ function WidgetSlot(props: { instance: WidgetInstance; editing: boolean }) {
             radius: ui.tile.radius,
             cursor: "grab",
             zIndex: 5,
-            hover: { background: "rgba(255,255,255,0.06)" },
+            hover: { background: veil(0.06) },
           }}
         />
       ) : null}
@@ -236,10 +247,14 @@ const measured = { width: 0, height: 0 };
 let reserving = false;
 let report: ((width: number, height: number) => void) | null = null;
 
+/** The group's slots, for a bar of glass (see `still`). */
+const groupSlots = store({ count: 0 });
+
 function reportSize() {
-  if (!report || !measured.width) return;
   // Counted here, not at render: the apps widget reports its icon count when it renders.
   const count = dockCount();
+  if (groupSlots.count !== count) groupSlots.count = count;
+  if (!report || !measured.width) return;
   const m = dockMetrics();
   const reserve = reserving ? maxExtra(count, m) : 0;
   // Along the dock: its width in a row, its height down a side-edge column.
@@ -269,13 +284,20 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
   const strip = inStrip && config.stripFollowsApp;
   // The full bar itself takes the app's colour (followsAppColor); its tiles stay dark.
   const tintedBar = full && docked && followsAppColor();
-  // Not over the app-coloured strip: the blur shows the windows behind the dock, not the strip.
-  const acrylic = config.acrylic && transparency.on && !strip;
+  const glass = glassBar();
   const stripMargin = config.bottomMargin;
   // Read during render, so a new colour renders the dock again.
-  const stripColor = strip || tintedBar ? appColor.color : null;
-  if (strip || tintedBar) queueMicrotask(() => followColor(stripColor));
-  const stripHeight = stripMargin * 2 + stripOverlapPx() + ui.dock.height + 4;
+  const seen = strip || tintedBar ? appColor.color : null;
+  // Glass is a picture made for the colour around it: that one changes when its picture is there.
+  const stripColor = glass ? glassUi.strip : seen;
+  // The full bar painted in a light app's colour is written on in ink; glass keeps such a colour dark.
+  const theme = barTheme(tintedBar && !glass && !!stripColor && takesInk(stripColor));
+  // Not over the app-coloured strip: the blur shows the windows behind the dock, not the strip.
+  const acrylic = config.acrylic && transparency.on && (!strip || (glass && !stripColor));
+  if (strip || tintedBar) queueMicrotask(() => followColor(stripColor, tintedBar && !glass));
+  // The wipe's colour goes a render later: with the picture made for it gone, it would cover the glass for a frame.
+  const painted = glass && !stripColor ? null : sweep.base;
+  const stripHeight = stripMargin * 2 + barOverlapPx() + ui.dock.height + 4;
   const toEdge = (px: number) =>
     ({ bottom: `translateY(${px}px)`, top: `translateY(${-px}px)`, left: `translateX(${-px}px)`, right: `translateX(${px}px)` })[edge];
   const slides = config.autoHideAnimation === "slide" || config.autoHideAnimation === "spring";
@@ -304,7 +326,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
     return [
       <View
         key={`join-${list[0]!.id}`}
-        style={{ direction: dir, align: "center", gap: 0, shrink: 0, radius: ui.tile.radius, background: ui.tile.background }}
+        style={{ direction: dir, align: "center", gap: 0, shrink: 0, radius: ui.tile.radius, background: glass ? undefined : ui.tile.joined }}
       >
         {list.flatMap((w, i) =>
           i === 0
@@ -316,7 +338,8 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
                       width: vertical ? Math.round(ui.tile.height * 0.5) : 1,
                       height: vertical ? 1 : Math.round(ui.tile.height * 0.5),
                     shrink: 0,
-                    background: "rgba(255,255,255,0.1)",
+                    // One slab of glass needs no lines between its widgets.
+                    background: glass ? veil(0) : veil(0.08),
                   }}
                 />,
                 slot(w),
@@ -354,17 +377,20 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
   // sides, a left-aligned one to the right only.
   const magnify =
     magnifying() && !editing
-      ? magnifyRowProps("dock", () => ({ count: dockCount(), slot: ui.app.slot, inset: 0, anchor: left ? 0 : 0.5 }), reportSize)
+      ? magnifyRowProps("dock", () => ({ count: dockCount(), slot: ui.app.slot, inset: 0, anchor: left && !glass ? 0 : 0.5 }), reportSize)
       : {};
+  // Glass keeps its size and its picture while the icons grow: their group always has the room they can take.
+  const still = glass && spreading();
+  const stillRoom = still ? maxExtra(groupSlots.count, dockMetrics()) : 0;
   // Only a window that hugs the dock needs the room; the strip and the full bar already span the screen.
   // Read at render (effect, intensity, bar height), so changing them sizes the window again.
-  reserving = magnifying() && !editing && !docked && !full;
+  reserving = spreading() && !editing && !docked && !full && !still;
   if (reserving) maxExtra(1, dockMetrics());
   // Room past the widgets' edge facing away from the screen edge, for the edit controls.
   // The full bar's window is exactly the bar's thickness (DockWindow.layout): no room past it, as when docked.
   const windowRoom = editing && !docked && !full ? ({ bottom: 9, top: 0, left: full ? 0 : 2, right: full ? 0 : 9 })[edge] : 0;
   const barRoom = vertical ? COMPACT_PAD : ui.dock.padding;
-  badgeOut = Math.max(0, Math.min(9, barRoom + (inStrip ? stripMargin : windowRoom) - 1));
+  badgeOut = Math.max(0, Math.min(14, barRoom + (inStrip ? stripMargin : windowRoom) - 1));
   report = props.onSize;
   queueMicrotask(reportSize);
   // Room left for the group's app icons; the rest go behind the apps widget's "•••" button.
@@ -373,19 +399,36 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
     const used = others.reduce((sum, w) => sum + (dockRoom.widths[w.id] ?? 0) + ui.dock.gap, 0);
     const m = dockMetrics();
     const chrome =
-      (full ? 16 : ui.dock.padding * 2) +
-      (config.showDesktop && !editing ? 8 : 0) +
+      (full ? 2 * BAR_END : ui.dock.padding * 2) +
+      (config.showDesktop && !editing && !full ? 8 : 0) +
       (full ? 0 : 2 * (Number(config.bottomMargin) || 0)) +
       (editing ? 11 : 0) +
-      (reserving ? maxExtra(7, m) : 0);
+      (full ? 0 : (before.length ? 1 + ui.dock.gap : 0) + (after.length ? 1 + ui.dock.gap : 0)) +
+      (reserving || still ? maxExtra(7, m) : 0);
     const slots = Math.max(1, Math.floor((dockRoom.screen - chrome - used) / m.slot) - fixedGroupSlots());
     if (slots !== dockRoom.appSlots) queueMicrotask(() => (dockRoom.appSlots = slots));
   }
-  const groupRow = group.length ? (
-    <View key="group" {...magnify} style={{ direction: dir, align: "center", gap: 0, shrink: 0 }}>
+  const icons = group.length ? (
+    <View key="group" id={DOCK_GROUP} {...magnify} style={{ direction: dir, align: "center", gap: 0, shrink: 0, ...alongShift() }}>
       {group.map(slot)}
     </View>
   ) : null;
+  const groupRow =
+    icons && still ? (
+      <View key="still" style={{ direction: dir, align: "center", justify: "center", shrink: 0, [vertical ? "height" : "width"]: groupSlots.count * ui.app.slot + stillRoom }}>
+        {icons}
+      </View>
+    ) : (
+      icons
+    );
+  // A floating bar of glass is one piece: a thin line tells the apps from what is beside them. The
+  // others keep its room, so a bar is as long in any material.
+  const line = (key: string) =>
+    !full && groupRow ? (
+      <View key={key} style={{ width: vertical ? ui.tile.height * 0.5 : 1, height: vertical ? 1 : ui.tile.height * 0.5, shrink: 0, background: !glass ? undefined : `linear-gradient(${vertical ? 90 : 180}deg, ${veil(0)}, ${veil(0.25)}, ${veil(0)})` }} />
+    ) : null;
+  // The bar may have changed with this render.
+  queueMicrotask(() => refreshGlass());
   const showDesktop = config.showDesktop && !editing;
   const desktopButton = (place: Record<string, unknown>) => (
     <Pressable
@@ -394,13 +437,20 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
       onContextMenu={props.onContextMenu}
       // Square, as on the taskbar: a Pressable's default radius also rounds the area it takes the
       // pointer in, and its corner is the screen's, where a pushed pointer rests.
-      style={{ ...place, radius: 0, justify: "center", align: "center", cursor: "default", hover: { background: ui.tile.hover } }}
+      style={{ ...place, radius: 0, justify: "center", align: "center", cursor: "default", group: true }}
     >
-      <View style={{ width: vertical ? 16 : 1, height: vertical ? 1 : 16, background: ui.text, opacity: 0.2 }} />
+      {/* The line Windows 11 shows there while the pointer is on it. */}
+      <View style={{ width: vertical ? 16 : 1, height: vertical ? 1 : 16, background: ui.text, opacity: 0, groupHover: { opacity: 0.45 }, transition: { opacity: { duration: 120, easing: "easeOut" } } }} />
     </Pressable>
   );
   const content = !full
-    ? [...(left ? [groupRow] : []), ...run(before), ...(left ? [] : [groupRow]), ...run(after)]
+    ? [
+        ...(left ? [groupRow, before.length ? line("line-before") : null] : []),
+        ...run(before),
+        ...(left ? [] : [before.length ? line("line-before") : null, groupRow]),
+        after.length ? line("line-after") : null,
+        ...run(after),
+      ]
     : left
       ? [groupRow, ...run(before), side(after, "end")]
       : [side(before, "start"), groupRow, side(after, "end")];
@@ -421,7 +471,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
       level="alwaysOnTop"
       backdrop="transparent"
       position={edge}
-      theme={darkTheme}
+      theme={theme}
     >
       {/* The whole window answers a right-click with the bar menu: the strip around a floating
           dock and any empty space, not only the dock itself. */}
@@ -429,6 +479,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
         onContextMenu={props.onContextMenu}
         onHover={config.autoHide ? dockHovered : undefined}
         style={{
+          fontFamily: POPUP_FONT,
           // Invisible while the dock starts (sizes, place and icons still settling), then one
           // native fade and rise, run by the renderer: no intermediate frame is seen.
           // Auto-hide (dock/auto-hide.ts) slides it out past the screen edge or fades it.
@@ -451,9 +502,9 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
                   left: stripMargin,
                   right: stripMargin,
                   bottom: stripMargin,
-                  top: stripMargin + (strip && edge === "bottom" ? stripOverlapPx() : 0),
+                  top: stripMargin + (strip && edge === "bottom" ? barOverlapPx() : 0),
                 },
-                background: strip ? (sweep.base ?? "rgba(0,0,0,0)") : undefined,
+                background: strip ? (painted ?? "rgba(0,0,0,0)") : undefined,
                 overflow: "hidden",
                 // Square: a Pressable gets a default radius, which rounded the strip's corners at the screen edges.
                 radius: 0,
@@ -465,13 +516,17 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
                 direction: dir,
                 cursor: "default",
                 // The window reaches over the app above (stripOverlap) to hide its frame line; the bar stays below.
-                ...(tintedBar
-                  ? { background: sweep.base ?? "rgba(0,0,0,0)", overflow: "hidden", radius: 0, padding: { top: edge === "bottom" ? stripOverlapPx() : 0 } }
-                  : {}),
+                ...(full ? { padding: { top: windowOverlapPx() } } : {}),
+                ...(tintedBar ? { overflow: "hidden", radius: 0 } : {}),
               }),
         }}
       >
-        {(strip || tintedBar) && edge === "bottom" ? <Sweep height={strip ? stripHeight : ui.dock.height + stripOverlapPx() + 4} /> : null}
+        {strip && edge === "bottom" ? <Sweep height={stripHeight} /> : null}
+        {tintedBar ? (
+          <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, top: windowOverlapPx() - (edge === "bottom" ? barOverlapPx() : 0), overflow: "hidden", radius: 0, background: painted ?? "rgba(0,0,0,0)", pointerEvents: "none" }}>
+            {edge === "bottom" ? <Sweep height={ui.dock.height + barOverlapPx() + 4} /> : null}
+          </View>
+        ) : null}
         {/* A free dock's window hugs this box; the edit-mode room for the remove badges is its padding. */}
         <View
           onSize={({ borderBox }) => {
@@ -481,6 +536,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
           }}
           style={{
             ...(full ? { flex: 1, ...(vertical ? { width: "100%" } : {}) } : { shrink: 0 }),
+            ...(full ? {} : acrossShift()),
             padding: {
               top: editing && !docked && !full ? 9 : 0,
               left: editing && !full && !docked ? 9 : 0,
@@ -489,9 +545,16 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
           }}
         >
           <Pressable
+            id={GLASS_BAR}
+            // A widget that grows resizes the bar without the dock rendering.
+            onSize={() => refreshGlass()}
             onContextMenu={props.onContextMenu}
+            {...pointerLightProps()}
             style={{
+              position: "relative",
               cursor: "default",
+              // The lights end at the bar's rounded corners; the edit controls and the macOS effect's icons reach past it.
+              overflow: lightBar() && !editing && !spreading() ? "hidden" : undefined,
               direction: dir,
               align: "center",
               // The bar's thickness across its edge: its height, or its width on a side edge.
@@ -500,30 +563,54 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
               gap: 0,
               padding: 0,
               radius: full ? 0 : ui.dock.radius,
-              ...(tintedBar && sweep.base
+              // Glass: its own window behind this one draws the bar, or the picture below does.
+              ...((tintedBar && painted) || (glass && (glassUi.refracting || glassUi.strip))
                 ? { background: "rgba(0,0,0,0)" }
-                : acrylic
+                : glass
+                  ? { background: pearlBar() ? pearlOverApps(acrylic) : glassOverApps(config.opacity), ...(acrylic ? { windowBackdrop: "blur" as const } : {}) }
+                  : acrylic
                   ? { background: acrylicTint(config.opacity), windowBackdrop: "blur" as const }
                   : { background: dockBackground(config.opacity) }),
               boxSizing: "border-box",
               shrink: 0,
             }}
           >
+            {glass && glassUi.rims && glassRims.image ? (
+              <Image
+                src={glassRims.image}
+                width={glassUi.rims.width}
+                height={glassUi.rims.height}
+                fit="fill"
+                style={{ position: "absolute", left: glassUi.rims.x, top: glassUi.rims.y, radius: 0, pointerEvents: "none" }}
+              />
+            ) : null}
+            {glassUi.rims ? <PearlLayer /> : null}
+            <PointerLight />
             <View style={{
-              ...(full ? { flex: 1, basis: 0 } : { shrink: 0 }),
+              // The full bar stays on its edge: what it holds moves alone.
+              ...(full ? { flex: 1, basis: 0, ...acrossShift() } : { shrink: 0 }),
               direction: dir,
               align: "center",
               gap: ui.dock.gap,
               // A side-edge column keeps 3 px across (COMPACT_PAD) so its compact tiles get the room.
               padding: vertical
-                ? { top: full ? 8 : ui.dock.padding, bottom: full ? 8 : ui.dock.padding, left: COMPACT_PAD, right: COMPACT_PAD }
+                ? { top: full ? BAR_END : ui.dock.padding, bottom: full ? BAR_END : ui.dock.padding, left: COMPACT_PAD, right: COMPACT_PAD }
                 : full
-                  ? { left: 8, right: 8, top: ui.dock.padding, bottom: ui.dock.padding }
+                  ? { left: BAR_END, right: BAR_END, top: ui.dock.padding, bottom: ui.dock.padding }
                   : ui.dock.padding,
             }}>
               {content}
             </View>
-            {showDesktop && !inStrip ? desktopButton({ width: vertical ? ui.dock.height : 8, height: vertical ? 8 : ui.dock.height, shrink: 0 }) : null}
+            {/* The full bar's lies over its end, so the group stays at the middle of the screen. */}
+            {showDesktop && !inStrip
+              ? desktopButton(
+                  full
+                    ? vertical
+                      ? { position: "absolute", left: 0, right: 0, bottom: 0, height: 8 }
+                      : { position: "absolute", top: 0, bottom: 0, right: 0, width: 8 }
+                    : { width: vertical ? ui.dock.height : 8, height: vertical ? 8 : ui.dock.height, shrink: 0 },
+                )
+              : null}
           </Pressable>
         </View>
         {/* A floating dock in its strip keeps the button at the screen's corner, where the full bar

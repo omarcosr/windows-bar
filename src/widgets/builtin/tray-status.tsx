@@ -4,7 +4,7 @@ import { DockWindow } from "../../native/dock-window";
 import { stepVolume, wheelNotchDelta } from "../../native/status";
 import { launch } from "../../services/windows";
 import { status, statusPoller } from "../../services/status";
-import { ui } from "../../theme";
+import { ui, veil } from "../../theme";
 import { Tile } from "../ui";
 import { HoverTip } from "../../menu/hover-tip";
 import { defineWidget } from "../types";
@@ -16,7 +16,6 @@ import { t } from "../../i18n";
  */
 const FONT = "Segoe Fluent Icons, Segoe MDL2 Assets";
 const SIZE = 16;
-const dim = "rgba(245,245,247,0.3)";
 
 function Glyph(props: { code: number; color?: string; under?: number }) {
   const glyph = (code: number, color: string) => (
@@ -25,10 +24,10 @@ function Glyph(props: { code: number; color?: string; under?: number }) {
     </Text>
   );
   if (props.under === undefined) return glyph(props.code, props.color ?? ui.text);
-  // Wi-Fi: the full set of arcs dimmed under the lit ones, as Windows 11 draws signal strength.
+  // The full set of arcs dimmed under the lit ones, as Windows 11 draws signal strength and volume.
   return (
     <View style={{ position: "relative", width: SIZE, height: SIZE }}>
-      <View style={{ position: "absolute", left: 0, top: 0 }}>{glyph(props.under, dim)}</View>
+      <View style={{ position: "absolute", left: 0, top: 0 }}>{glyph(props.under, veil(0.3))}</View>
       <View style={{ position: "absolute", left: 0, top: 0 }}>{glyph(props.code, props.color ?? ui.text)}</View>
     </View>
   );
@@ -46,11 +45,11 @@ function NetworkGlyph() {
   return <Glyph code={status.internet ? 0xe839 /* Ethernet */ : 0xeb55 /* EthernetError */} />;
 }
 
-/** Mute (E74F) or Volume0-3 (E992-E995) by level, as the taskbar's speaker. */
+/** Mute (E74F) or Volume0-3 (E992-E995) by level over the dimmed full set of waves, as the taskbar's speaker. */
 function VolumeGlyph() {
   if (!status.hasAudio || status.muted) return <Glyph code={0xe74f} />;
   const v = status.volume;
-  return <Glyph code={v === 0 ? 0xe992 : v <= 33 ? 0xe993 : v <= 66 ? 0xe994 : 0xe995} />;
+  return <Glyph code={v === 0 ? 0xe992 : v <= 33 ? 0xe993 : v <= 66 ? 0xe994 : 0xe995} under={0xe995} />;
 }
 
 /** Battery0-10 (E850-E859, E83F) and BatteryCharging0-10 (E85A-E862, E83E, EA93) in 10 % steps. */

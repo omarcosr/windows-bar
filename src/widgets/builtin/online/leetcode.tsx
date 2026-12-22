@@ -1,7 +1,7 @@
 import { Column, Row, Text, store } from "@tarve/core";
 import { launch } from "../../../services/windows";
 import { graphql } from "../../../services/online-http";
-import { numeric, ui } from "../../../theme";
+import { numeric, ui, onWhite } from "../../../theme";
 import { Tile } from "../../ui";
 import { BrandIcon } from "../../brand-icons";
 import { defineWidget } from "../../types";
@@ -120,9 +120,9 @@ export default defineWidget({
             </Text>
           </Row>
           <Row style={{ align: "center", gap: 5 }}>
-            <Text size={10} weight={600} color="#00b8a3" style={numeric}>{String(state.easy)}</Text>
-            <Text size={10} weight={600} color="#ffc01e" style={numeric}>{String(state.medium)}</Text>
-            <Text size={10} weight={600} color="#ef4743" style={numeric}>{String(state.hard)}</Text>
+            <Text size={10} weight={600} color={onWhite() ? "#00695e" : "#00b8a3"} style={numeric}>{String(state.easy)}</Text>
+            <Text size={10} weight={600} color={onWhite() ? "#805300" : "#ffc01e"} style={numeric}>{String(state.medium)}</Text>
+            <Text size={10} weight={600} color={onWhite() ? ui.danger : "#ef4743"} style={numeric}>{String(state.hard)}</Text>
             <Text size={10} weight={700} color={state.streak ? ui.orange : ui.faint} style={{ ...numeric, flex: 1, textAlign: "right" }}>
               {`🔥 ${state.streak}`}
             </Text>

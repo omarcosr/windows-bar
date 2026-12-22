@@ -6,7 +6,9 @@ import { DOCK_TITLE, DockView } from "./dock/Dock";
 import { dockUi, placeTrayOverDock } from "./dock/state";
 import { surfaceChanged } from "./dock/surfaces";
 import { setGalleryOpener } from "./dock/widget-menu";
-import { GALLERY_TITLE, GalleryView, PREVIEW_PREFIX, setGalleryPage, type GalleryPage } from "./gallery/Gallery";
+import { initGlass } from "./glass/glass-window";
+import { initCover } from "./glass/cover";
+import { GALLERY_TITLE, GalleryView, PREVIEW_PREFIX, prepareGallery, releaseGallery, setGalleryPage, type GalleryPage } from "./gallery/Gallery";
 import { setRestarter, t } from "./i18n";
 import { chartPanelOpen, initChartPanel } from "./menu/chart-panel";
 import { glyph, initDockMenu, menuOpen, showDockMenu } from "./menu/dock-menu";
@@ -19,7 +21,7 @@ import { DockWindow } from "./native/dock-window";
 import { waitForProcessExit, windowProcess } from "./native/process-wait";
 import { HSHELL, onShellEvent, startShellEvents } from "./native/shell-events";
 import { setDockScale } from "./native/shell-icon";
-import { explorerTray, showOwnWindowOnTaskbar } from "./native/win32";
+import { explorerTray, refreshRate, showOwnWindowOnTaskbar } from "./native/win32";
 import { probeEvents } from "./runtime/perf-probe";
 import { run } from "./runtime/proc";
 import { watchAppColor } from "./services/app-color";
@@ -30,7 +32,7 @@ import { watchStalls } from "./services/stall-log";
 import { dockAlign, dockEdge, dockVertical, onTaskbarPrefsChange, watchTaskbarPrefs } from "./services/taskbar-prefs";
 import { checkNow, restartToUpdate, startUpdater, updateNow, updater } from "./services/updater";
 import { clearFlashing, launch, markFlashing, noteForeground, scheduleRefresh, windowGone, windowShown } from "./services/windows";
-import { stripOverlapPx, ui } from "./theme";
+import { ui, windowOverlapPx } from "./theme";
 import "./widgets/builtin";
 import { disposeWidget, setWidgetApp } from "./widgets/host";
 import { dockRoom } from "./widgets/magnify";
@@ -88,31 +90,34 @@ function settleEntrance() {
   clearTimeout(entranceTimer);
   entranceTimer = setTimeout(() => (dockUi.shown = true), 160);
 }
+/** Samples per pixel of the GPU windows: without them the corners of gradient fills, borders and clips come out as steps. */
+const MSAA = 8;
 let gallery: AppHandle | undefined;
 
 // The settings/widgets window is listed on the dock while it is open, like any app.
 showOwnWindowOnTaskbar(GALLERY_TITLE);
 
-function openGallery(page: GalleryPage = "widgets") {
+function openGallery(page: GalleryPage = "placed") {
   setGalleryPage(page);
   if (gallery) {
     gallery.activate();
     return;
   }
-  dockUi.editing = true;
   surfaceChanged();
-  gallery = app.openWindow(GalleryView, { id: "gallery", closeBehavior: "exit" });
+  prepareGallery();
+  gallery = app.openWindow(GalleryView, { id: "gallery", msaa: MSAA, closeBehavior: "exit" });
   gallery.ready.then(() => gallery?.activate());
   gallery.closed.then(() => {
     gallery = undefined;
     dockUi.editing = false;
     surfaceChanged();
     for (const w of allWidgets()) disposeWidget(PREVIEW_PREFIX + w.type);
+    releaseGallery();
   });
 }
 
 function openSettings() {
-  openGallery("settings");
+  openGallery("appearance");
 }
 
 /**
@@ -146,6 +151,7 @@ const app = createApp(
   {
     // GPU (D3D11): the CPU renderer cost ~4x more CPU while animating; see docs/performance.md.
     renderer: "auto",
+    msaa: MSAA,
     // Frames at the display's refresh rate, as Windows draws its own UI; Tarve's default of 60 fps
     // stepped every hover, press and slide on a 120/240 Hz screen (docs/performance.md). The popups
     // opened with app.openWindow inherit it.
@@ -162,6 +168,17 @@ const app = createApp(
   },
 );
 setWidgetApp(app);
+/**
+ * Every window of the process is drawn on one thread, and Windows asks the front one first: a dock
+ * that draws each frame of a 240 Hz display leaves none to its popups, its glass and the settings
+ * window until its animation ends. Every other frame is theirs.
+ */
+function pace() {
+  const hz = refreshRate();
+  app.setMaxFps(hz > 120 ? hz / 2 : null);
+}
+pace();
+app.onScreensChange(pace);
 /**
  * Closing: a launch that reaches this dock before its app has closed is still answered, so the new
  * process exits as handed over, yet this dock can no longer open anything and the user is left with
@@ -220,12 +237,6 @@ void app.screens().then(({ screens }) => followScale(screens));
 app.onScreensChange(followScale);
 
 const taskbarMeasured = watchTaskbarPrefs();
-/**
- * Covers the 1–2 px frame line of the app above the strip. Constant while the strip is on, also
- * while no colour is known yet, so the dock never shifts when the colour comes and goes.
- */
-export const stripOverlap = () => (followsAppColor() && dockEdge() === "bottom" ? stripOverlapPx() : 0);
-
 const nativeOptions = () => ({
   mode: config.mode,
   align: dockAlign(),
@@ -233,7 +244,8 @@ const nativeOptions = () => ({
   hideNativeTaskbar: config.hideNativeTaskbar,
   bottomMargin: config.bottomMargin,
   barHeight: ui.dock.height,
-  stripOverlap: stripOverlap(),
+  // Covers the 1–2 px frame line of the app above the strip.
+  stripOverlap: windowOverlapPx(),
   edge: dockEdge(),
 });
 // The foreground window's moves, coalesced: at most one check per 50 ms, and always one after the
@@ -340,6 +352,8 @@ watchAppColor(
   () => previewOpen() || menuOpen() || mediaFlyoutOpen(),
 );
 startAutoHide(app, () => dockWindow, () => previewOpen() || menuOpen() || mediaFlyoutOpen() || peekOpen() || chartPanelOpen());
+await initGlass(app);
+await initCover(app);
 await initDockMenu(app);
 await initWindowPreview(app);
 await initHoverTip(app);

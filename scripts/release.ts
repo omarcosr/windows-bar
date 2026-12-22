@@ -11,6 +11,7 @@
 //   --runtime bun|node|txiki         runtime for build, pack and installer (default: bun; see docs/performance.md)
 //   --notes "..."                    release notes (manifest and GitHub)
 //   --out dir                        output folder instead of dist (e.g. while dist\WindowsBar.exe runs)
+//   --full-exe                       no pack: installed copies download the whole executable (needed once for a change to the exe itself)
 //   --base-url url                   where the files will be served (default: the GitHub release)
 //
 // Installed copies built with --packs download only the pack (a few hundred KB) when the new
@@ -20,6 +21,7 @@
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { lowerStackCommit } from "./stack-commit";
 
 const REPO = "omarcosr/windows-bar";
 const PUBLIC_KEY = "vE8Xw8cUxDOZnioS0ka0KelRK+2HT7wy2Aou4RDce6Q=";
@@ -88,13 +90,14 @@ function run(cmd: string[]) {
 for (const dir of [releaseDir, updatesDir]) rmSync(dir, { recursive: true, force: true });
 
 run(["bunx", "tarve", "build", "src/main.tsx", "--runtime", runtime, "--version", version, "--packs", ...(runtime === "bun" ? ["--trim"] : []), ...keyArgs, "--outfile", exe]);
+if (runtime === "bun") lowerStackCommit(exe);
 run(["bunx", "tarve", "pack", "src/main.tsx", "--runtime", runtime, "--version", version, ...keyArgs, "--outfile", pack]);
 run(["bunx", "tarve", "package", exe, "--runtime", runtime, "--entry", "src/main.tsx", "--version", version, "--format", "setup,zip", "--out", releaseDir]);
 run([
   "bunx", "tarve", "release", ...keyArgs,
   "--version", version,
   "--artifact", `win32-x64=${exe}`,
-  "--pack", pack,
+  ...(flag("--full-exe") ? [] : ["--pack", pack]),
   "--out", updatesDir,
   "--base-url", baseUrl,
   "--public-key", PUBLIC_KEY,

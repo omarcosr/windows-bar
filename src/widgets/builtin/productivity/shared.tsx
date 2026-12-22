@@ -1,6 +1,6 @@
 import { Path, Svg, Circle, Text, View, Column } from "@tarve/core";
 import { systemSound } from "../../../native/productivity-sound";
-import { numeric, ui } from "../../../theme";
+import { numeric, ui, onWhite } from "../../../theme";
 import { formatTime } from "../../../native/locale-format";
 
 export const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -67,7 +67,9 @@ export function ring(state: { flashUntil: number }, sound: boolean) {
 /** The tile background while it flashes (alternating every half second), else undefined. */
 export function flashBackground(state: { flashUntil: number; now: number }, color = "#5a3a12") {
   if (state.now >= state.flashUntil) return undefined;
-  return Math.floor(state.now / 500) % 2 ? color : "#3a2a12";
+  const lit = Math.floor(state.now / 500) % 2;
+  if (onWhite()) return lit ? "#ffd9a0" : "#ffecc9";
+  return lit ? color : "#3a2a12";
 }
 
 export const minuteOptions = (values: number[]) => values.map((v) => ({ value: String(v), label: `${v} min` }));

@@ -14,6 +14,7 @@ import {
 } from "../native/win32";
 import { foregroundApp } from "./windows";
 import { onConfigSaved } from "../config";
+import { dockEdge } from "./taskbar-prefs";
 import { dockCovered, onDockCoveredChange } from "./poller";
 import { HSHELL, onShellEvent, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA, watchScrolled } from "../native/shell-events";
 
@@ -103,7 +104,8 @@ export function watchAppColor(dock: () => HWND | null, enabled: () => boolean, p
   };
   const sample = async () => {
     const hwnd = dock();
-    if (!enabled() || !hwnd) return clear();
+    // Only a strip at the bottom has an app above it to continue.
+    if (!enabled() || !hwnd || dockEdge() !== "bottom") return clear();
     if (paused() || shellFlyoutInFront()) return;
     const { work } = monitorOf(hwnd);
     // Without a reserved strip the rows above it are the dock itself: nothing to read. (The

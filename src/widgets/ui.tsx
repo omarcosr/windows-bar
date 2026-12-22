@@ -1,7 +1,8 @@
 import { Circle, Image, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, type Child, type DraggableProps, type DropTargetProps, type Style } from "@tarve/core";
 import { Fragment } from "@tarve/core/jsx-runtime";
-import { COMPACT_PAD, devicePx, hoverShade, numeric, ui } from "../theme";
-import { config, type GlowColor, type HoverEffect } from "../config";
+import { COMPACT_PAD, devicePx, litPlate, numeric, ui, veil, onWhite } from "../theme";
+import { elastic, move } from "../motion";
+import { config, glassBar, type GlowColor, type HoverEffect } from "../config";
 import { dockEdge, dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
 import { hideTip, hoverTip } from "../menu/hover-tip";
 import { hidePeek } from "../menu/widget-peek";
@@ -47,7 +48,9 @@ export function Tile(props: {
   children?: Child;
 }) {
   // Joined widgets sit on one shared card (the dock draws it); a tile with its own colour keeps it.
-  const joined = config.joinWidgets === true;
+  // On a bar of glass the glass is the card.
+  const inDock = !props.preview && !fullForm();
+  const joined = config.joinWidgets === true || (inDock && glassBar());
   // On a side edge the dock's own tiles take their compact form (see compactTile); the gallery's
   // previews and the hover peek keep the full one.
   const compact = compactView(!!props.preview);
@@ -105,7 +108,6 @@ export function Tile(props: {
       </View>
     );
   const clickable = !!props.onClick;
-  const inDock = !props.preview && !fullForm();
   // In the dock the tile carries its widget when dragged, as the widget's slot does elsewhere.
   const drag = inDock ? tileDragProps() : {};
   const onClick = props.onClick
@@ -115,7 +117,7 @@ export function Tile(props: {
         props.onClick!();
       }
     : undefined;
-  const hover = { background: props.background ? hoverShade(props.background) : joined ? ui.tile.hoverJoined : ui.tile.hover };
+  const lit = clickable ? <HoverLight radius={ui.tile.radius} over={props.background} /> : null;
   if (clickable && inDock) {
     // As the taskbar's clock: the bar's whole height (HitReach) and the tile's square corners take the
     // pointer. The rounded, clipping card is a child, so its corners and clip do not cut them away.
@@ -143,7 +145,11 @@ export function Tile(props: {
           onHover={tip ? (hovered) => hoverTip(tip.id, tip.lines, hovered) : undefined}
           drag={drag}
         />
-        <View style={{ ...style, groupHover: hover, transition: { background: { duration: 140, easing: "easeOut" } }, ...own }}>{children}</View>
+        <HoverGlow radius={ui.tile.radius} />
+        <View style={{ ...style, ...own }}>
+          {lit}
+          {children}
+        </View>
       </Pressable>
     );
   }
@@ -159,13 +165,15 @@ export function Tile(props: {
         ...style,
         // The hand and the press feedback only where a left click does something.
         cursor: clickable ? "pointer" : "default",
-        hover: clickable ? hover : undefined,
+        group: true,
         active: clickable ? { opacity: 0.8 } : undefined,
-        transition: { background: { duration: 140, easing: "easeOut" }, opacity: { duration: 90, easing: "easeOut" } },
+        transition: { opacity: { duration: 90, easing: "easeOut" } },
         // A widget's own hover/active (style) wins over the defaults above.
         ...own,
       }}
     >
+      {clickable ? <HoverGlow radius={ui.tile.radius} /> : null}
+      {lit}
       {children}
     </Pressable>
   );
@@ -425,10 +433,11 @@ export function Meter(props: { value: number; width: number; color?: string; hei
   );
 }
 
-/** Round icon button used by media controls. */
-export function RoundButton(props: { size?: number; background?: string; onClick: () => void; children: Child }) {
+/** Round icon button used by media controls; `quiet` has no disc until the pointer is on it. */
+export function RoundButton(props: { size?: number; background?: string; quiet?: boolean; onClick: () => void; children: Child }) {
   const size = props.size ?? ui.tile.control;
-  const bg = props.background ?? "#2a2a2e";
+  // On glass a lighter spot of it, not a disc laid over it.
+  const bg = props.quiet ? veil(0) : props.background ?? (glassBar() || onWhite() ? veil(0.13) : "#2a2a2e");
   return (
     <Pressable
       onClick={props.onClick}
@@ -441,39 +450,57 @@ export function RoundButton(props: { size?: number; background?: string; onClick
         justify: "center",
         cursor: "pointer",
         shrink: 0,
-        hover: { transform: "scale(1.06)" },
-        active: { opacity: 0.8 },
+        position: "relative",
+        group: true,
+        ...(elastic() ? { transition: { transform: move(0, 300) } } : {}),
+        hover: props.quiet ? (elastic() ? { transform: "scale(1.08)" } : {}) : { transform: "scale(1.06)" },
+        active: elastic() ? { transform: "scale(0.82)" } : { opacity: 0.8 },
       }}
     >
+      {props.quiet ? <HoverGlow radius={size / 2} /> : null}
+      {props.quiet ? <HoverLight radius={size / 2} /> : null}
       {props.children}
     </Pressable>
   );
 }
 
+/** A media button's mark on a 14 unit grid; `px` gives a length of it that is whole device pixels at this size. */
+function mediaMark(size: number, draw: (px: (units: number, even?: boolean) => number) => Child) {
+  const side = devicePx(size, true);
+  return (
+    <Svg width={side} height={side} viewBox="0 0 14 14">
+      {draw((units, even) => (devicePx((units * side) / 14, even) * 14) / side)}
+    </Svg>
+  );
+}
 export const glyphs = {
-  play: (size: number, color = "#fff") => (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
-      <Path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.6-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill={color} stroke="none" />
-    </Svg>
-  ),
-  pause: (size: number, color = "#fff") => (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
-      <SvgRect x={6} y={5} width={4} height={14} rx={1.2} fill={color} stroke="none" />
-      <SvgRect x={14} y={5} width={4} height={14} rx={1.2} fill={color} stroke="none" />
-    </Svg>
-  ),
-  next: (size: number, color = "#fff") => (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
-      <Path d="M5 6.2v11.6a.8.8 0 0 0 1.2.7l8.6-5.8a.8.8 0 0 0 0-1.4L6.2 5.5a.8.8 0 0 0-1.2.7Z" fill={color} stroke="none" />
-      <SvgRect x={16.5} y={5.5} width={2.6} height={13} rx={1} fill={color} stroke="none" />
-    </Svg>
-  ),
-  previous: (size: number, color = "#fff") => (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
-      <Path d="M19 6.2v11.6a.8.8 0 0 1-1.2.7L9.2 12.7a.8.8 0 0 1 0-1.4l8.6-5.8a.8.8 0 0 1 1.2.7Z" fill={color} stroke="none" />
-      <SvgRect x={4.9} y={5.5} width={2.6} height={13} rx={1} fill={color} stroke="none" />
-    </Svg>
-  ),
+  play: (size: number, color: string = ui.text) =>
+    mediaMark(size, () => <Path d="M4 2.6v8.8a.9.9 0 0 0 1.37.77l7.04-4.4a.9.9 0 0 0 0-1.54L5.37 1.83A.9.9 0 0 0 4 2.6Z" fill={color} stroke="none" />),
+  pause: (size: number, color: string = ui.text) =>
+    mediaMark(size, (px) => {
+      const bar = { y: px(2), width: px(3), height: 14 - 2 * px(2), rx: 0.8, fill: color, stroke: "none" };
+      const gap = px(2, true);
+      return (
+        <>
+          <SvgRect x={7 - gap / 2 - bar.width} {...bar} />
+          <SvgRect x={7 + gap / 2} {...bar} />
+        </>
+      );
+    }),
+  next: (size: number, color: string = ui.text) =>
+    mediaMark(size, (px) => (
+      <>
+        <Path d="M2 3.2v7.6a.7.7 0 0 0 1.09.58l5.6-3.8a.7.7 0 0 0 0-1.16l-5.6-3.8A.7.7 0 0 0 2 3.2Z" fill={color} stroke="none" />
+        <SvgRect x={14 - 2 * px(2)} y={px(2)} width={px(2)} height={14 - 2 * px(2)} rx={0.6} fill={color} stroke="none" />
+      </>
+    )),
+  previous: (size: number, color: string = ui.text) =>
+    mediaMark(size, (px) => (
+      <>
+        <Path d="M12 3.2v7.6a.7.7 0 0 1-1.09.58l-5.6-3.8a.7.7 0 0 1 0-1.16l5.6-3.8A.7.7 0 0 1 12 3.2Z" fill={color} stroke="none" />
+        <SvgRect x={px(2)} y={px(2)} width={px(2)} height={14 - 2 * px(2)} rx={0.6} fill={color} stroke="none" />
+      </>
+    )),
 };
 
 /**
@@ -481,7 +508,8 @@ export const glyphs = {
  * bottom-right) one gradient runs across all four, as on the Windows 11 Start button; that one is
  * drawn as SVG bytes, since the Svg nodes take only plain fills.
  */
-export function WindowsLogo(props: { size: number; color?: string; gradient?: readonly [string, string] }) {
+/** `fills`: it takes the size of the View around it, for a logo that View grows. */
+export function WindowsLogo(props: { size: number; color?: string; gradient?: readonly [string, string]; fills?: boolean }) {
   const s = props.size;
   const fill = props.color ?? "#e9e9ee";
   const q = s * 0.44;
@@ -494,7 +522,18 @@ export function WindowsLogo(props: { size: number; color?: string; gradient?: re
       `<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${s}" y2="${s}"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs>` +
       rect(0, 0) + rect(q + g, 0) + rect(0, q + g) + rect(q + g, q + g) +
       "</svg>";
-    return <Image src={{ bytes: new TextEncoder().encode(svg), mediaType: "image/svg+xml", cacheKey: `winlogo:${s}:${from}:${to}` }} width={s} height={s} fit="fill" style={{ radius: 0 }} />;
+    return <Image src={{ bytes: new TextEncoder().encode(svg), mediaType: "image/svg+xml", cacheKey: `winlogo:${s}:${from}:${to}` }} width={s} height={s} fit="fill" style={{ radius: 0, ...(props.fills ? { width: "100%", height: "100%" } : {}) }} />;
+  }
+  if (props.fills) {
+    const pane = { position: "absolute", width: "44%", height: "44%", radius: s * 0.05, background: fill } as const;
+    return (
+      <View style={{ position: "relative", width: "100%", height: "100%" }}>
+        <View style={{ ...pane, left: 0, top: 0 }} />
+        <View style={{ ...pane, right: 0, top: 0 }} />
+        <View style={{ ...pane, left: 0, bottom: 0 }} />
+        <View style={{ ...pane, right: 0, bottom: 0 }} />
+      </View>
+    );
   }
   const square = (x: number, y: number) => <SvgRect x={x} y={y} width={q} height={q} rx={s * 0.05} fill={fill} stroke="none" />;
   return (
@@ -529,6 +568,7 @@ export function Spacer() {
 export const hoverEffects: { value: HoverEffect; label: string }[] = [
   { value: "zoom", label: t("widgets.ui.zoom") },
   { value: "macos", label: "macOS" },
+  { value: "wave", label: t("widgets.ui.wave") },
   { value: "lift", label: t("widgets.ui.lift") },
   { value: "glow", label: t("widgets.ui.glow") },
   { value: "highlight", label: t("widgets.ui.windowsHighlight") },
@@ -551,6 +591,64 @@ export const glowColors: { value: GlowColor; label: string; color: string | null
 
 export function glowColor(): string {
   return glowColors.find((g) => g.value === config.glowColor)?.color ?? taskbarPrefs.accent;
+}
+
+const channels = (hex: string) => hex.slice(1).match(/../g)!.map((h) => parseInt(h, 16));
+
+/** The hover of a widget, a tray icon or a media button (config.blockHover): its colour as "r,g,b", and how strong it is there. */
+function blockHover(over?: string) {
+  const strength = Math.max(0.25, Math.min(2, Number(config.blockHoverIntensity ?? 100) / 100));
+  const chosen = config.blockHoverColor === "auto" ? undefined : (glowColors.find((g) => g.value === config.blockHoverColor)?.color ?? taskbarPrefs.accent);
+  // On a light colour of its own a lighter wash would not show.
+  const [r, g, b] = over && /^#[0-9a-f]{6}$/i.test(over) ? channels(over) : [0, 0, 0];
+  const dark = !chosen && r! * 0.2126 + g! * 0.7152 + b! * 0.0722 > 150;
+  const colour = chosen ? channels(chosen).join(",") : dark ? "22,26,43" : "255,255,255";
+  const base = chosen ? 0.18 : dark ? 0.08 : onWhite() ? 0.55 : 0.08;
+  return { a: (k: number) => `rgba(${colour},${Math.min(1, k * strength).toFixed(3)})`, base, plain: !chosen && !dark };
+}
+
+/** Fades in whole over the button (a `group`) it lies in: a colour fading in from none would pass through grey. */
+const fadesIn = (): Style => {
+  const duration = Math.max(0, Math.min(600, Number(config.blockHoverSpeed ?? 140)));
+  return {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    pointerEvents: "none",
+    opacity: 0,
+    transition: { opacity: { duration, easing: "easeOut" }, ...(elastic() ? { transform: move(duration, Math.max(260, duration * 2)) } : {}) },
+    ...(elastic() ? { transform: "scale(0.9)" } : {}),
+    groupHover: { opacity: 1, ...(elastic() ? { transform: "scale(1)" } : {}) },
+  };
+};
+
+/** The hover's plate, behind what the button shows; `over` is the button's own colour. */
+export function HoverLight(props: { radius: number; over?: string }) {
+  const style = config.blockHover;
+  if (style === "none" || style === "glow") return null;
+  const { a, base, plain } = blockHover(props.over);
+  const line = plain && onWhite() ? "rgba(96,110,160,0.35)" : a(plain ? 0.22 : 0.6);
+  return (
+    <View
+      style={{
+        ...fadesIn(),
+        radius: props.radius,
+        ...(style === "outline" ? {} : { background: a(base) }),
+        ...(style === "soft" ? {} : { borderWidth: 1, borderColor: line }),
+      }}
+    />
+  );
+}
+
+/** "glow": light around the button, behind it. */
+export function HoverGlow(props: { radius: number }) {
+  if (config.blockHover !== "glow") return null;
+  const { a, plain } = blockHover();
+  // White light would not show on white pearl: there it is a bright plate in a soft halo.
+  const [plate, halo] = plain && onWhite() ? [a(0.8), veil(0.3)] : plain ? [a(0.1), a(0.3)] : [a(0.2), a(0.6)];
+  return <View style={{ ...fadesIn(), radius: props.radius, background: plate, boxShadow: { blur: 12, color: halo } }} />;
 }
 
 /** Two-digit hex alpha for 0..1. */
@@ -612,18 +710,26 @@ export function HitReach(props: {
 export function windowsHoverPlate(): Style {
   const k = Math.max(0.25, Math.min(2, Number(config.hoverIntensity ?? 100) / 100));
   const ms = Math.max(0, Math.min(600, Number(config.hoverSpeed ?? 120)));
-  const white = (a: number) => `rgba(255,255,255,${Math.min(0.3, a * k).toFixed(3)})`;
+  const small = elastic() ? { transform: "scale(0.7)" } : {};
+  const full = elastic() ? { transform: "scale(1)" } : {};
+  const grows = elastic() ? { transform: move(ms, Math.max(260, ms * 2)) } : {};
+  if (glassBar()) return { ...litPlate(Math.min(1, 0.6 * k)), ...small, opacity: 0, transition: { opacity: { duration: ms, easing: "easeOut" }, ...grows }, groupHover: { opacity: 1, ...full } };
+  const white = (a: number) => veil(Number(Math.min(0.3, a * k).toFixed(3)));
   return {
-    background: "rgba(255,255,255,0)",
+    background: veil(0),
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0)",
-    transition: { background: { duration: ms, easing: "easeOut" }, borderColor: { duration: ms, easing: "easeOut" } },
-    groupHover: { background: white(0.06), borderColor: white(0.04) },
+    borderColor: veil(0),
+    ...small,
+    transition: { background: { duration: ms, easing: "easeOut" }, borderColor: { duration: ms, easing: "easeOut" }, ...grows },
+    groupHover: { background: white(0.06), borderColor: white(0.04), ...full },
   };
 }
 
 /** "highlight" draws the Windows 11 plate: buttons that have one (apps, Start) draw it themselves. */
 export const windowsHighlight = () => config.hoverEffect === "highlight";
+
+/** Away from the screen edge the dock sits on: up from the bottom, right from the left edge… */
+const inward = (n: number) => ({ bottom: `translateY(-${n}px)`, top: `translateY(${n}px)`, left: `translateX(${n}px)`, right: `translateX(-${n}px)` })[dockEdge()];
 
 export function iconHover(options?: { magnified?: boolean; plate?: boolean }): Style {
   const effect = config.hoverEffect ?? "zoom";
@@ -631,26 +737,30 @@ export function iconHover(options?: { magnified?: boolean; plate?: boolean }): S
   const k = Math.max(0.25, Math.min(2, Number(config.hoverIntensity ?? 100) / 100));
   const ms = Math.max(0, Math.min(600, Number(config.hoverSpeed ?? 170)));
   const transition: Style["transition"] = {
-    transform: { duration: ms, easing: "easeOut" },
+    transform: move(ms, Math.max(260, ms * 2)),
     background: { duration: ms, easing: "easeOut" },
     boxShadow: { duration: Math.round(ms * 1.2), easing: "easeOut" },
   };
   const active = config.pressEffect === false ? undefined : { transform: "scale(0.9)" };
   const px = (n: number) => Math.round(n * k * 10) / 10;
-  // Away from the screen edge the dock sits on: up from the bottom, right from the left edge…
-  const inward = (n: number) => ({ bottom: `translateY(-${n}px)`, top: `translateY(${n}px)`, left: `translateX(${n}px)`, right: `translateX(-${n}px)` })[dockEdge()];
-  if (effect === "macos" && options?.magnified) return { active };
+  // On glass the icon stays in the middle of its plate, whatever the effect.
+  const centred = glassBar() && !!options?.plate;
+  if ((effect === "macos" || effect === "wave") && options?.magnified) return { active };
   if (effect === "highlight" && options?.plate) return { active };
   switch (effect) {
     case "macos":
+    case "wave":
     case "zoom":
-      return { transition, hover: { transform: `${inward(px(2))} scale(${(1 + 0.14 * k).toFixed(3)})` }, active };
+      return { transition, hover: { transform: `${centred ? "" : `${inward(px(2))} `}scale(${(1 + 0.14 * k).toFixed(3)})` }, active };
+    // Resting at the same colour, clear: from no background at all it would fade through black.
     case "lift":
       return {
         transition,
+        background: veil(0),
+        boxShadow: { y: px(6), blur: px(12), color: "#00000000" },
         hover: {
-          transform: inward(px(4)),
-          background: `rgba(255,255,255,${(0.05 * k).toFixed(3)})`,
+          transform: centred ? `scale(${(1 + 0.08 * k).toFixed(3)})` : inward(px(4)),
+          background: veil(Number((0.05 * k).toFixed(3))),
           boxShadow: { y: px(6), blur: px(12), color: `#000000${alpha(0.5 * k)}` },
         },
         active,
@@ -658,15 +768,17 @@ export function iconHover(options?: { magnified?: boolean; plate?: boolean }): S
     case "glow":
       return {
         transition,
+        background: veil(0),
+        boxShadow: { blur: px(16), spread: -2, color: `${glowColor()}00` },
         hover: {
-          background: `rgba(255,255,255,${(0.08 * Math.min(k, 1.5)).toFixed(3)})`,
+          background: veil(Number((0.08 * Math.min(k, 1.5)).toFixed(3))),
           boxShadow: { blur: px(16), spread: -2, color: `${glowColor()}${alpha(0.53 * Math.min(k, 1.8))}` },
         },
         active,
       };
     case "highlight":
       // Buttons without a plate of their own: the Windows 11 plate's tint over the whole button.
-      return { transition, radius: devicePx(8), hover: { background: `rgba(255,255,255,${Math.min(0.2, 0.06 * k).toFixed(3)})` }, active };
+      return { transition, radius: devicePx(8), background: veil(0), hover: { background: veil(Number(Math.min(0.2, 0.06 * k).toFixed(3))) }, active };
     default:
       return { active };
   }
@@ -689,5 +801,66 @@ export function iconLook(options?: { magnified?: boolean; plate?: boolean }): St
  */
 export function pressLook(): Style {
   const press = iconHover().active;
-  return press ? { groupActive: press } : {};
+  if (!elastic()) return press ? { groupActive: press } : {};
+  // It squashes and springs back; "highlight", which moves only the plate, lifts it a little too.
+  return {
+    transform: { scale: 1 },
+    transition: { transform: move(0, 300) },
+    ...(windowsHighlight() ? { groupHover: { transform: { scale: 1 + 0.16 * Math.min(1.5, (Number(config.hoverIntensity) || 100) / 100) } } } : {}),
+    ...(press ? { groupActive: { transform: { scaleX: 1.02, scaleY: 0.82 } } } : {}),
+  };
+}
+
+/** Where each sliding plate is, and which way it last went; `jump`: it appears there instead of going. */
+const plates = new Map<string, { key: string; at: number; forward: boolean; jump: boolean; hiddenAt: number }>();
+/** Room past any row, which the plate's far side is measured from: it stays put when the row grows. */
+const PLATE_FIELD = 6000;
+
+/**
+ * The plate behind the selected icon of a row, one for all of them: on another icon it goes there
+ * on springs, the side ahead first, so it stretches on the way. `selected` is that icon's key and
+ * its slot, or null while none is.
+ */
+export function SlidingPlate(props: { id: string; selected: { key: string; at: number } | null; slot: number; plate: number; height: number; out?: number; look: Style; children?: Child }) {
+  const now = performance.now();
+  let state = plates.get(props.id);
+  const { selected } = props;
+  if (!selected) {
+    if (!state) return null;
+    state.hiddenAt ||= now;
+  } else if (!state || state.key !== selected.key || state.at !== selected.at) {
+    // Not when the same icon got another place (an app closed before it): the icons jump there too.
+    // A moment without any (Alt+Tab's window in front) does not count as gone.
+    const gone = !state || (state.hiddenAt > 0 && now - state.hiddenAt > 400);
+    state = { key: selected.key, at: selected.at, forward: selected.at > (state?.at ?? 0), jump: gone || state!.key === selected.key, hiddenAt: 0 };
+    plates.set(props.id, state);
+  } else state.hiddenAt = 0;
+  const left = state.at * props.slot + (props.slot - props.plate) / 2;
+  // No bounce: past its place it would lie crooked around the icon.
+  const ahead = move(0, 260, 0);
+  const behind = move(0, 400, 0);
+  const transition: Style["transition"] = {
+    opacity: { duration: 120, easing: "easeOut" },
+    ...(state.jump || !elastic() ? {} : { background: { duration: 260, easing: "easeOut" }, borderColor: { duration: 260, easing: "easeOut" } }),
+    ...(state.jump ? {} : { left: state.forward ? behind : ahead, right: state.forward ? ahead : behind }),
+  };
+  return (
+    <View style={{ position: "absolute", left: 0, top: 0, width: PLATE_FIELD, height: props.height, pointerEvents: "none" }}>
+      <View
+        style={{
+          position: "absolute",
+          top: -(props.out ?? 0),
+          bottom: -(props.out ?? 0),
+          left,
+          right: PLATE_FIELD - left - props.plate,
+          radius: devicePx(8),
+          ...props.look,
+          opacity: selected ? 1 : 0,
+          transition,
+        }}
+      >
+        {props.children}
+      </View>
+    </View>
+  );
 }

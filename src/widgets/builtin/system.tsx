@@ -6,7 +6,7 @@ import { Meter, Tile } from "../ui";
 import { defineWidget } from "../types";
 
 import { t } from "../../i18n";
-const tone = (v: number) => (v >= 85 ? ui.danger : v >= 65 ? "#ff9f0a" : ui.green);
+const tone = (v: number) => (v >= 85 ? ui.danger : v >= 65 ? ui.amber : ui.green);
 
 function Line(props: { label: string; value: number }) {
   const l = ui.tile.lines;

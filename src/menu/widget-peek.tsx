@@ -1,4 +1,4 @@
-import { View, Window, darkTheme, store, type AppHandle, type ScreenInfo } from "@tarve/core";
+import { View, Window, store, type AppHandle, type ScreenInfo } from "@tarve/core";
 import { config } from "../config";
 import { WIDGET_DRAG, dockUi, widgetDrag } from "../dock/state";
 import { DockWindow } from "../native/dock-window";
@@ -6,8 +6,10 @@ import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { mountWidget } from "../widgets/host";
 import { setFullForm } from "../widgets/form";
 import { onShellEvent, watchPointerLeave } from "../native/shell-events";
+import { cursorPos } from "../native/win32";
 import { dockVertical, onTaskbarPrefsChange } from "../services/taskbar-prefs";
 import { menuOpen } from "./dock-menu";
+import { barTheme, createPopup, popupFrame, popupSurface } from "./popup";
 import { previewOpen } from "./window-preview";
 
 /**
@@ -22,6 +24,7 @@ const GAP = 8;
 
 const peek = store({ id: "" });
 
+const popup = createPopup();
 let handle: AppHandle | undefined;
 let shown = false;
 let overPeek = false;
@@ -52,8 +55,8 @@ function PeekView() {
       backdrop="transparent"
       visible={false}
       chrome="none"
-      theme={darkTheme}
-      style={{ background: "rgba(0,0,0,0)" }}
+      theme={barTheme()}
+      style={popupFrame}
     >
       <View
         onPointerMove={() => {
@@ -69,15 +72,11 @@ function PeekView() {
           size = { width: borderBox.width, height: borderBox.height };
           if (shown) place();
         }}
-        style={{
+        style={popupSurface({
           alignSelf: "start",
           shrink: 0,
           padding: 6,
-          radius: 14,
-          background: "#0c0c0e",
-          borderWidth: 1,
-          borderColor: "rgba(255,255,255,0.09)",
-        }}
+        })}
       >
         {widget && WidgetView ? <WidgetView state={widget.state} ctx={widget.ctx} preview={false} /> : null}
       </View>
@@ -90,8 +89,9 @@ function place() {
   if (!handle || !size.width || !peek.id) return;
   const width = Math.ceil(size.width * scale);
   const height = Math.ceil(size.height * scale);
-  const { x, y } = DockWindow.placePopup(width, height, Math.round(GAP * scale), area, DockWindow.nodeCenter(WIDGET_DRAG + peek.id));
-  handle.setBounds({ x, y, width, height, physical: true });
+  const center = DockWindow.nodeCenter(WIDGET_DRAG + peek.id) ?? DockWindow.along(cursorPos(), area);
+  const { x, y } = DockWindow.placePopup(width, height, Math.round(GAP * scale), area, center);
+  popup.place({ x, y, width, height }, scale);
 }
 
 function blocked() {
@@ -120,7 +120,7 @@ async function open(id: string) {
     shown = true;
     surfaceChanged();
     place();
-    handle?.show();
+    popup.show();
   }, switching ? 40 : 0);
 }
 
@@ -171,7 +171,7 @@ export function hidePeek() {
   overPeek = false;
   if (!shown) return;
   shown = false;
-  handle?.hide();
+  popup.hide();
   surfaceChanged();
 }
 
@@ -199,6 +199,7 @@ export function peekWidget(id: string, over: boolean) {
 export async function initWidgetPeek(app: AppHandle) {
   handle = app.openWindow(PeekView, { id: "peek", renderer: POPUP_RENDERER, closeBehavior: "hide" });
   await handle.ready;
+  popup.attach(handle);
   // The peek belongs to a side-edge dock: the bar moving to the top or bottom puts it away.
   onTaskbarPrefsChange(() => {
     if (!dockVertical()) hidePeek();

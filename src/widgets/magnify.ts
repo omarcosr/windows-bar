@@ -1,6 +1,7 @@
 import { store, type Style } from "@tarve/core";
 import { config, reservesSpace, type WidgetInstance } from "../config";
 import { dockEdge, dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
+import { elastic, springOf } from "../motion";
 import { devicePx, ui } from "../theme";
 import { systemScale } from "../native/shell-icon";
 import { cursorPos, topWindowAt } from "../native/win32";
@@ -11,6 +12,8 @@ import { onShellEvent, watchPointerLeave } from "../native/shell-events";
  * bell curve centred on it, and their slots widen so the neighbours make room. Everything is
  * computed from the pointer's position in the row's *unmagnified* layout, so the layout is a pure
  * function of where the pointer is and never chases itself.
+ *
+ * "wave" is a small one that leaves the slots alone: the icons grow where they are, over their plates.
  */
 export type MagnifyRowId = "dock" | "preview";
 
@@ -29,28 +32,31 @@ function release(id: MagnifyRowId) {
   const u = pointer[id];
   if (u === null) return;
   pointer[id] = null;
-  // The shrink back takes speed() ms (magnifyStyles).
   leaving[id] = u;
   clearTimeout(leaveTimers[id]);
-  leaveTimers[id] = setTimeout(() => (leaving[id] = null), speed());
+  // By then a spring moves by less than a pixel: the icons get their own bitmap back.
+  leaveTimers[id] = setTimeout(() => (leaving[id] = null), springs() ? 1.35 * SPRING_MS : speed());
 }
 
+/** "wave" with elastic movement: the icons rise under a pointer that comes, and return once it left, on a spring. */
+const springs = () => waving() && elastic();
+const SPRING_MS = 340;
+
 /**
- * A pointer that leaves the window fast (off the screen edge, onto another window) may not
- * deliver the row's hover-out, which would leave the icons magnified. While a row is magnified,
- * the shell-events worker follows the cursor (EVENT_OBJECT_LOCATIONCHANGE on OBJID_CURSOR, hooked
- * only meanwhile): once it is over another window, the row lets go.
+ * Calls `gone` once the pointer is over another window than the one it is on now; gives what stops
+ * watching. A pointer that leaves the window fast (off the screen edge, onto another window) may not
+ * deliver a hover-out, which would leave the icons magnified. Meanwhile the shell-events worker
+ * follows the cursor (EVENT_OBJECT_LOCATIONCHANGE on OBJID_CURSOR, hooked only then).
  */
-function watch(id: MagnifyRowId) {
-  if (watchers[id]) return;
+export function whenPointerGone(gone: () => void): (() => void) | undefined {
   const p = cursorPos();
   const owner = Number(topWindowAt(p.x, p.y) ?? 0);
-  if (!owner) return;
+  if (!owner) return undefined;
   const stop = watchPointerLeave(owner);
   const off = onShellEvent((event) => {
-    if (event.type === "pointerLeft" && event.owner === owner) release(id);
+    if (event.type === "pointerLeft" && event.owner === owner) gone();
   });
-  watchers[id] = () => {
+  return () => {
     off();
     stop();
   };
@@ -77,13 +83,18 @@ export interface MagnifyRow {
   anchor: number;
 }
 
-export const magnifying = () => config.hoverEffect === "macos";
+/** The macOS effect: the slots widen, so nothing can lie behind the icons at their resting place. */
+export const spreading = () => config.hoverEffect === "macos";
+export const waving = () => config.hoverEffect === "wave";
+/** The icons grow after the pointer. */
+export const magnifying = () => spreading() || waving();
 
 /** The dock row runs down a column on a side edge: the effect works along y and grows across x. */
 const columnRow = (id: MagnifyRowId) => id === "dock" && dockVertical();
 
-/** Radius of the bell, in slots: like the Dock, about three icons each side react. */
+/** Radius of the bell, in slots: like the Dock, about three icons each side react; in a wave, the neighbours. */
 const RANGE = 3;
+const WAVE_RANGE = 1.9;
 
 function speed() {
   return Math.max(0, Math.min(600, Number(config.hoverSpeed ?? 170)));
@@ -92,10 +103,12 @@ function speed() {
 /** Peak scale: from the intensity slider, but never taller than the window can show. */
 function maxScale(m: MagnifyMetrics) {
   const k = Math.max(0.25, Math.min(2, Number(config.hoverIntensity ?? 100) / 100));
-  const wanted = 1 + 0.6 * k;
-  // The icon grows up from its bottom edge, which stays put.
+  const wanted = 1 + (waving() ? 0.16 : 0.6) * k;
+  // The icon grows up from its bottom edge, which stays put; in a wave, around its middle: there it
+  // stays inside its plate, and on glass clear of the mark on that.
   // 2 px spare against rounding on scaled screens.
-  const cap = ((m.height + m.icon) / 2 + m.headroom - 2) / m.icon;
+  const room = waving() ? m.height + (dockVertical() ? 0 : 2 * ui.app.plateOut) - 10 : (m.height + m.icon) / 2 + m.headroom - 2;
+  const cap = room / m.icon;
   return Math.max(1, Math.min(wanted, cap));
 }
 
@@ -131,18 +144,16 @@ export function magnifyRowProps(id: MagnifyRowId, row: () => MagnifyRow, onResiz
       const u = Math.max(-r.slot, Math.min(base + r.slot, x - r.inset - r.anchor * extra));
       if (pointer[id] === null) enteredAt[id] = Date.now();
       pointer[id] = u;
-      watch(id);
+      watchers[id] ??= whenPointerGone(() => release(id));
     },
-    onHover: (inside: boolean) => {
-      if (!inside) release(id);
-    },
+    onPointerLeave: () => release(id),
   };
 }
 
 /** The bell: scale of slot `index` with the pointer at unmagnified position `u`. */
 function bell(u: number, index: number, m: MagnifyMetrics, peak: number) {
   const d = Math.abs(u - (index + 0.5) * m.slot);
-  const range = RANGE * m.slot;
+  const range = (waving() ? WAVE_RANGE : RANGE) * m.slot;
   if (d >= range) return 1;
   return 1 + (peak - 1) * ((1 + Math.cos((Math.PI * d) / range)) / 2);
 }
@@ -164,13 +175,19 @@ export function magnifyBitmap(id: MagnifyRowId, index: number, m: MagnifyMetrics
   const peak = maxScale(m);
   const u = pointer[id];
   const left = leaving[id];
+  // A wave has two or three sizes, where its icons rest under a still pointer: each its own bitmap,
+  // drawn 1:1, and kept while the icon shrinks back.
+  if (waving()) {
+    const at = u ?? left;
+    return at === null ? m.icon : grown(m.icon, bell(at, index, m, peak));
+  }
   const grows = (u !== null && bell(u, index, m, peak) > 1) || (left !== null && bell(left, index, m, peak) > 1);
   return grows ? peakSize(m) : m.icon;
 }
 
 /** The most width `count` slots can gain, wherever the pointer is. */
 export function maxExtra(count: number, m: MagnifyMetrics) {
-  if (!magnifying() || count <= 0) return 0;
+  if (!spreading() || count <= 0) return 0;
   const peak = maxScale(m);
   const scale = systemScale();
   // Asked several times per render (window room, app slots, reportSize) with the same inputs;
@@ -209,14 +226,24 @@ export interface Magnified {
   slot: Style;
   /** An absolute box in the slot holding the icon: bottom edge fixed, grows upward, centred. */
   box: Style;
-  /** On the icon (Image or View) inside `box`: its animated width and height. */
+  /**
+   * On the View inside `box` that is the icon: its animated size. An Image there takes MAGNIFIED: a
+   * size of its own is not animated. Not together with a press (pressLook), whose transform and
+   * transitions would replace these: that goes on a View inside or around it.
+   */
   icon: Style;
+  /** The size it is laid out at. */
   size: number;
+  /** How much larger than that it is drawn (a wave). */
+  scale: number;
   /** Half the width the slot gained, to keep slot decorations at their own size. */
   grow: number;
   /** A slot-sized absolute box that follows the icon's top-right corner, for the badge. */
   corner: Style;
 }
+
+/** What the picture of a magnified icon wears: the size of the View around it at every frame. */
+export const MAGNIFIED: Style = { width: "100%", height: "100%", radius: 0 };
 
 /** Styles for the icon in slot `index` (0-based), magnified for the current pointer. */
 export function magnifyStyles(id: MagnifyRowId, index: number, m: MagnifyMetrics): Magnified {
@@ -226,11 +253,25 @@ export function magnifyStyles(id: MagnifyRowId, index: number, m: MagnifyMetrics
   // closely, as on macOS.
   const following = pointer[id] !== null && Date.now() - enteredAt[id] > ms;
   const duration = following ? Math.min(ms, 60) : ms;
-  const t = { duration, easing: "easeOut" as const };
+  const t = !following && springs() ? { duration: SPRING_MS, easing: springOf(SPRING_MS) } : { duration, easing: "easeOut" as const };
   const size = grown(m.icon, s);
-  const along = grown(m.slot, s);
+  const along = waving() ? m.slot : grown(m.slot, s);
   const grow = (along - m.slot) / 2;
   const rise = size - m.icon;
+  // In a wave the icon grows around its middle, which stays the middle of its plate. The few pixels
+  // it grows by are drawn, not laid out: a layout goes through them in whole steps.
+  if (waving()) {
+    const scale = size / m.icon;
+    return {
+      slot: {},
+      box: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, align: "center", justify: "center" },
+      icon: { width: m.icon, height: m.icon, transform: `scale(${scale})`, transition: { transform: t } },
+      size: m.icon,
+      scale,
+      grow,
+      corner: { position: "absolute", top: -rise / 2, left: rise / 2, ...(columnRow(id) ? { width: m.height, height: m.slot } : { width: m.slot, height: m.height }), transition: { top: t, left: t } },
+    };
+  }
   if (columnRow(id)) {
     // Down a side-edge column: the slot grows in height, the icon grows away from the screen edge
     // (its outer side stays put, as its bottom does in a row), centred along the column.
@@ -241,6 +282,7 @@ export function magnifyStyles(id: MagnifyRowId, index: number, m: MagnifyMetrics
       box: { position: "absolute", top: 0, bottom: 0, [right ? "right" : "left"]: outer, width: size, justify: "center", transition: { width: t } },
       icon: { width: size, height: size, transition: { width: t, height: t } },
       size,
+      scale: 1,
       grow,
       // The badge follows the icon's top-right corner.
       corner: { position: "absolute", top: (along - size) / 2 - (m.slot - m.icon) / 2, left: right ? 0 : rise, width: m.height, height: m.slot, transition: { top: t, left: t } },
@@ -259,6 +301,7 @@ export function magnifyStyles(id: MagnifyRowId, index: number, m: MagnifyMetrics
     },
     icon: { width: size, height: size, transition: { width: t, height: t } },
     size,
+    scale: 1,
     grow,
     corner: { position: "absolute", top: -rise, left: grow + rise / 2, width: m.slot, height: m.height, transition: { top: t, left: t } },
   };

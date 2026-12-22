@@ -186,11 +186,11 @@ export const yearProgress = defineWidget({
     const r = cell * 0.36;
     const w = cols * cell;
     const h = 7 * cell;
-    const color = ctx.config.color === "green" ? ui.green : ctx.config.color === "orange" ? "#ff9f0a" : ui.blue;
+    const color = ctx.config.color === "green" ? ui.green : ctx.config.color === "orange" ? ui.amber : ui.blue;
     const dots = [];
     for (let i = 0; i < days; i++) {
       const k = i + offset;
-      const fill = i < today ? color : i === today ? "#ffffff" : "#38383d";
+      const fill = i < today ? color : i === today ? ui.text : ui.track;
       dots.push(<Circle cx={Math.floor(k / 7) * cell + cell / 2} cy={(k % 7) * cell + cell / 2} r={r} fill={fill} stroke="none" />);
     }
     const left = days - today - 1;

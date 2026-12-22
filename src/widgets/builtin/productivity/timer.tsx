@@ -138,7 +138,7 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       return (
         <HoverTip id={`tip:${ctx.instanceId}`} tip={tip} disabled={preview}>
           <Tile onClick={a?.click} background={flashBackground(state)} style={{ minWidth: 124 }}>
-            <Ring value={flashing ? 1 : progress} size={Math.min(26, ui.tile.control)} color={flashing ? "#ff9f0a" : ui.blue} />
+            <Ring value={flashing ? 1 : progress} size={Math.min(26, ui.tile.control)} color={flashing ? ui.amber : ui.blue} />
             <Stack
               label={flashing ? t("widgets.productivity.timer.timesUp") : idle && !preview ? "Timer" : state.running || preview ? t("widgets.productivity.timer.left") : t("widgets.productivity.timer.paused")}
             value={flashing ? "0:00" : clock(left)}

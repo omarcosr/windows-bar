@@ -344,6 +344,22 @@ export class DockWindow {
     this.layout();
   }
 
+  /** Its thickness in physical px as last asked for. */
+  #asked = 0;
+
+  /** Done once the window is as its settings make it: Explorer docks it a moment after it is asked to, and at most every 0.4 s (#dock). */
+  static async placed() {
+    const dock = DockWindow.#current;
+    if (!dock) return;
+    await dock.layout();
+    const until = performance.now() + 1000;
+    while (!dock.#disposed && performance.now() < until) {
+      const r = windowRect(dock.#hwnd);
+      if (Math.abs((DockWindow.#vertical(dock) ? r.right - r.left : r.bottom - r.top) - dock.#asked) <= 1) return;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+  }
+
   /** Border-box size in logical px, as reported by the dock view's onSize. */
   setContentSize(width: number, height: number) {
     if (width <= 0 || height <= 0) return;
@@ -417,6 +433,7 @@ export class DockWindow {
    * without touching its z-order (behind a full-screen app it stays behind).
    */
   #dock(edge: TaskbarEdge, thickness: number, overlap: number) {
+    this.#asked = (thickness + overlap) * this.#scale;
     if (thickness === this.#reserved && overlap === this.#overlap && edge === this.#reservedEdge) return;
     this.#reserved = thickness;
     this.#overlap = overlap;
@@ -483,6 +500,7 @@ export class DockWindow {
   }
 
   #setBounds(bounds: { x: number; y: number; width: number; height: number; physical: true }) {
+    this.#asked = DockWindow.#vertical(this) ? bounds.width : bounds.height;
     this.#place(() => this.#app.setBounds(bounds), false);
   }
 
@@ -666,7 +684,24 @@ export class DockWindow {
   }
 
   #applyCloak() {
-    cloak(this.#hwnd, this.#hiddenForFullscreen || this.#autoHidden);
+    const on = this.#hiddenForFullscreen || this.#autoHidden;
+    cloak(this.#hwnd, on);
+    DockWindow.#cloakListener?.(on);
+  }
+
+  static #cloakListener: ((on: boolean) => void) | null = null;
+
+  /** Tells `fn` whether the dock is cloaked, now and at each change: its glass window goes with it. */
+  static onCloak(fn: (on: boolean) => void) {
+    DockWindow.#cloakListener = fn;
+    const dock = DockWindow.#current;
+    if (dock) fn(dock.#hiddenForFullscreen || dock.#autoHidden);
+  }
+
+  /** Physical px per logical px on the dock's screen. */
+  static scale(): number {
+    const dock = DockWindow.#current;
+    return dock ? dock.#scale : 1;
   }
 
   /**

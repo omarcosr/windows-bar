@@ -1,15 +1,18 @@
-import { Image, Pressable, View, store, type Style } from "@tarve/core";
+import { glassBar } from "../../config";
+import { elastic } from "../../motion";
+import { Image, Pressable, View, store, type ImageRgbaSource, type Style } from "@tarve/core";
+import { systemScale } from "../../native/shell-icon";
 import { showDockMenu, updateDockMenu, type DockMenuItem, type DockMenuSpec } from "../../menu/dock-menu";
 import { openStartMenu, openUri, signOut, sleep } from "../../native/desktop";
 import { readWinX, type WinXEntry } from "../../native/winx";
 import { iconFor, withIcons } from "../../services/icons";
 import { exePathOf, foregroundWindow, windowPid } from "../../native/win32";
 import { launch } from "../../services/windows";
-import { darken, devicePx, ui } from "../../theme";
+import { accentMark, darken, devicePx, litPlate, ui, veil, onWhite } from "../../theme";
 import { dockVertical, taskbarPrefs } from "../../services/taskbar-prefs";
 import { WindowsLogo, axisBox, iconLook, pressLook, windowsHighlight } from "../ui";
 import { defineWidget } from "../types";
-import { dockIndex, dockMetrics, magnifying, magnifyStyles } from "../magnify";
+import { MAGNIFIED, dockIndex, dockMetrics, magnifyBitmap, magnifying, magnifyStyles, spreading, waving } from "../magnify";
 import { run as runProcess } from "../../runtime/proc";
 import { followForeground } from "../../native/shell-events";
 
@@ -101,6 +104,44 @@ export function showStartMenu() {
     }, () => updateDockMenu(WINX_MENU, spec));
   showDockMenu(spec());
 }
+
+const logos = new Map<string, ImageRgbaSource>();
+
+/**
+ * The Windows logo as a bitmap of `box` device px, filling `share` of it: four panes on whole pixels.
+ * A wave draws the logo larger than it is laid out, which softens the edges of anything but a bitmap
+ * made for that size.
+ */
+function logoPicture(box: number, share: number, from: string, to: string): ImageRgbaSource {
+  const key = `winlogo:${box}:${share}:${from}:${to}`;
+  let made = logos.get(key);
+  if (made) return made;
+  const size = Math.round((box * share) / 2) * 2;
+  const gap = Math.max(1, Math.round(size * 0.05)) * 2;
+  const pane = (size - gap) / 2;
+  const at = (box - size) / 2;
+  const radius = size * 0.05;
+  const [a, b] = [channels(from), channels(to)];
+  const rgba = new Uint8Array(box * box * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const [px, py] = [x, y].map((v) => (v < pane ? v : v - pane - gap)) as [number, number];
+      if (px < 0 || py < 0) continue;
+      // How far into a rounded corner the pixel's middle lies.
+      const [cx, cy] = [px, py].map((v) => Math.max(0, radius - Math.min(v + 0.5, pane - v - 0.5))) as [number, number];
+      const cover = Math.max(0, Math.min(1, radius - Math.hypot(cx, cy) + 0.5));
+      const i = ((y + at) * box + x + at) * 4;
+      const along = (x + y) / (2 * size - 2);
+      for (let c = 0; c < 3; c++) rgba[i + c] = Math.round(a[c]! + (b[c]! - a[c]!) * along);
+      rgba[i + 3] = Math.round(cover * 255);
+    }
+  made = { rgba, width: box, height: box, cacheKey: key };
+  logos.set(key, made);
+  return made;
+}
+
+/** #rrggbb or rgb(r,g,b) as numbers. */
+const channels = (colour: string) => (colour.startsWith("#") ? colour.slice(1).match(/../g)!.map((h) => parseInt(h, 16)) : colour.match(/\d+/g)!.map(Number));
 
 export default defineWidget({
   type: "start",
@@ -236,10 +277,10 @@ export default defineWidget({
     // Share of the icon box the logo fills; on the card it keeps a margin to the card's edge.
     const sizes = tile ? { small: 0.47, medium: 0.6, large: 0.72, max: 0.82 } : { small: 0.6, medium: 0.75, large: 0.88, max: 1 };
     const share = sizes[c.logoSize as keyof typeof sizes] ?? sizes.medium;
-    const px = devicePx(magnify.size * share, true);
+    const px = devicePx(ui.app.icon * share, true);
     const accent = taskbarPrefs.accent;
     const color =
-      c.logoColor === "blue" ? "#4cc2ff" : c.logoColor === "accent" ? accent : c.logoColor === "custom" ? hexColor(c.logoHex, "#e9e9ee") : "#e9e9ee";
+      c.logoColor === "blue" ? "#4cc2ff" : c.logoColor === "accent" ? (tile ? accent : accentMark()) : c.logoColor === "custom" ? hexColor(c.logoHex, "#e9e9ee") : tile || !onWhite() ? "#e9e9ee" : ui.text;
     const card = !tile
       ? undefined
       : c.cardColor === "accent"
@@ -247,7 +288,7 @@ export default defineWidget({
         : c.cardColor === "blue"
           ? "linear-gradient(160deg, #2b88e0, #0d4a99)"
           : c.cardColor === "glass"
-            ? "rgba(255,255,255,0.1)"
+            ? veil(0.1)
             : c.cardColor === "custom"
               ? hexColor(c.cardHex, "#2a2a2f")
               : "linear-gradient(160deg, #3a3a40, #1b1b1f)";
@@ -266,36 +307,51 @@ export default defineWidget({
     const inset = (ui.app.slot - ui.app.plate) / 2;
     const plate = dockVertical()
       ? { left: 0, top: inset, width: ui.tile.height, height: ui.app.plate }
-      : { top: 0, left: inset, width: ui.app.plate, height: ui.tile.height };
+      : { top: -ui.app.plateOut, left: inset, width: ui.app.plate, height: ui.tile.height + 2 * ui.app.plateOut };
     const open = c.openHighlight !== false && startUi.open;
     const reach = Math.max(0, (ui.dock.height - ui.tile.height) / 2);
-    const glyph = image ? (
-      <Image src={image} width={px} height={px} fit="contain" style={{ radius: 0 }} />
+    const mark = image ? (
+      <Image src={image} width={px} height={px} fit="contain" style={magnifying() ? MAGNIFIED : { radius: 0 }} />
     ) : (
-      <WindowsLogo size={px} color={color} gradient={c.logoColor === "gradient" ? WIN11_GRADIENT : undefined} />
+      <WindowsLogo size={px} color={color} gradient={c.logoColor === "gradient" ? WIN11_GRADIENT : undefined} fills={magnifying()} />
     );
+    const part = `${(px / ui.app.icon) * 100}%` as const;
+    const [from, to] = c.logoColor === "gradient" ? WIN11_GRADIENT : [color, color];
+    const bitmap = magnifyBitmap("dock", dockIndex(ctx.instanceId, 0), dockMetrics());
+    const glyph = waving() && !image ? (
+      <Image src={logoPicture(Math.round(bitmap * systemScale()), px / ui.app.icon, from, to)} width={ui.app.icon} height={ui.app.icon} fit="fill" style={MAGNIFIED} />
+    ) : magnifying() ? <View style={{ width: part, height: part }}>{mark}</View> : mark;
     // Inside the box that takes the pointer and outside the plate: a press shrinks the logo, never
     // that box, and leaves the plate in place.
     const press: Style =
-      effect === "windows"
+      effect === "windows" && !elastic()
         ? { transition: { transform: { duration: 280, easing: "spring" } }, groupActive: { transform: "scale(0.85)" } }
-        : effect === "dock"
+        : effect !== "none"
           ? pressLook()
           : {};
     const fill = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
     return (
       <View style={{ position: "relative", ...axisBox(ui.app.slot, ui.tile.height), shrink: 0, group: true, ...magnify.slot }}>
-        {magnifying() ? null : (
+        {spreading() ? null : (
           <View
             style={{
               position: "absolute",
               ...plate,
               radius: devicePx(8),
-              background: open ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0)",
-              borderWidth: 1,
-              borderColor: open ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0)",
-              transition: { background: { duration: 120, easing: "easeOut" }, borderColor: { duration: 120, easing: "easeOut" } },
-              ...(plateHover && !open ? { groupHover: { background: "rgba(255,255,255,0.06)", borderColor: "rgba(255,255,255,0.04)" } } : {}),
+              ...(glassBar()
+                ? {
+                    ...litPlate(open ? 0.85 : 0.6),
+                    opacity: open ? 1 : 0,
+                    transition: { opacity: { duration: 120, easing: "easeOut" } },
+                    ...(plateHover && !open ? { groupHover: { opacity: 1 } } : {}),
+                  }
+                : {
+                    background: open ? veil(0.08) : veil(0),
+                    borderWidth: 1,
+                    borderColor: open ? veil(0.06) : veil(0),
+                    transition: { background: { duration: 120, easing: "easeOut" }, borderColor: { duration: 120, easing: "easeOut" } },
+                    ...(plateHover && !open ? { groupHover: { background: veil(0.06), borderColor: veil(0.04) } } : {}),
+                  }),
             }}
           />
         )}

@@ -1,3 +1,4 @@
+import { onWhite } from "../../../theme";
 import { Circle, Path, Svg } from "@tarve/core";
 import { forecast, type DayForecast, type HourForecast } from "../../../services/weather-media-forecast";
 import { formatDatePicture, formatTime } from "../../../native/locale-format";
@@ -70,6 +71,11 @@ export function weekday(d: Date) {
 const CLOUD_UP = "M7 15h10.5a3.6 3.6 0 0 0 .5-7.17A5.2 5.2 0 0 0 8 6.3 4.4 4.4 0 0 0 7 15Z";
 const CLOUD = "M7 19h10.5a3.6 3.6 0 0 0 .5-7.17A5.2 5.2 0 0 0 8 10.3 4.4 4.4 0 0 0 7 19Z";
 
+/** The drawing's own colour, or on a white bar one that stands out from it. */
+const drawn = (hex: string, dark: string) => (onWhite() ? dark : hex);
+const SUN = ["#ffcc33", "#c77700"] as const;
+const GREY = "#76839f";
+
 function sun(cx: number, cy: number, r: number) {
   const rays = Array.from({ length: 8 }, (_, i) => {
     const a = (i * Math.PI) / 4;
@@ -81,14 +87,14 @@ function sun(cx: number, cy: number, r: number) {
   }).join("");
   return (
     <>
-      <Circle cx={cx} cy={cy} r={r} fill="#ffcc33" stroke="none" />
-      <Path d={rays} fill="none" stroke="#ffcc33" stroke-width={1.6} stroke-linecap="round" />
+      <Circle cx={cx} cy={cy} r={r} fill={drawn(...SUN)} stroke="none" />
+      <Path d={rays} fill="none" stroke={drawn(...SUN)} stroke-width={1.6} stroke-linecap="round" />
     </>
   );
 }
 
 function moon(cx: number, cy: number, r: number) {
-  return <Path d={`M${cx + r * 0.3} ${cy - r}a${r} ${r} 0 1 0 ${r * 0.7} ${r * 1.55}A${r * 0.8} ${r * 0.8} 0 0 1 ${cx + r * 0.3} ${cy - r}Z`} fill="#d6dcef" stroke="none" />;
+  return <Path d={`M${cx + r * 0.3} ${cy - r}a${r} ${r} 0 1 0 ${r * 0.7} ${r * 1.55}A${r * 0.8} ${r * 0.8} 0 0 1 ${cx + r * 0.3} ${cy - r}Z`} fill={drawn("#d6dcef", "#5a678c")} stroke="none" />;
 }
 
 /** A small drawn icon for a WMO weather code, as the Windows weather widget shows beside the temperature. */
@@ -102,36 +108,36 @@ export function WeatherIcon(props: { code: number; isDay?: boolean; size: number
     body = (
       <>
         {sky(9, 9, 4)}
-        <Path d={CLOUD} fill="#e6e8ee" stroke="none" />
+        <Path d={CLOUD} fill={drawn("#e6e8ee", GREY)} stroke="none" />
       </>
     );
   else if (code <= 48)
     body = (
       <>
-        <Path d={CLOUD} fill="#b8bcc6" stroke="none" />
-        {code >= 45 ? <Path d="M5 21.5h14" fill="none" stroke="#b8bcc6" stroke-width={1.4} stroke-linecap="round" /> : null}
+        <Path d={CLOUD} fill={drawn("#b8bcc6", GREY)} stroke="none" />
+        {code >= 45 ? <Path d="M5 21.5h14" fill="none" stroke={drawn("#b8bcc6", GREY)} stroke-width={1.4} stroke-linecap="round" /> : null}
       </>
     );
   else if (code >= 95)
     body = (
       <>
-        <Path d={CLOUD_UP} fill="#9ea3ae" stroke="none" />
-        <Path d="M12.5 15l-2.5 4h3l-1.5 4 4-5.5h-3l1.5-2.5Z" fill="#ffcc33" stroke="none" />
+        <Path d={CLOUD_UP} fill={drawn("#9ea3ae", GREY)} stroke="none" />
+        <Path d="M12.5 15l-2.5 4h3l-1.5 4 4-5.5h-3l1.5-2.5Z" fill={drawn(...SUN)} stroke="none" />
       </>
     );
   else {
     const snow = (code >= 71 && code <= 77) || code === 85 || code === 86;
     body = (
       <>
-        <Path d={CLOUD_UP} fill="#c9ccd4" stroke="none" />
+        <Path d={CLOUD_UP} fill={drawn("#c9ccd4", GREY)} stroke="none" />
         {snow ? (
           <>
-            <Circle cx={8.5} cy={19} r={1.2} fill="#fff" stroke="none" />
-            <Circle cx={12.5} cy={21} r={1.2} fill="#fff" stroke="none" />
-            <Circle cx={16.5} cy={19} r={1.2} fill="#fff" stroke="none" />
+            <Circle cx={8.5} cy={19} r={1.2} fill={drawn("#ffffff", GREY)} stroke="none" />
+            <Circle cx={12.5} cy={21} r={1.2} fill={drawn("#ffffff", GREY)} stroke="none" />
+            <Circle cx={16.5} cy={19} r={1.2} fill={drawn("#ffffff", GREY)} stroke="none" />
           </>
         ) : (
-          <Path d="M9 17l-1 3M13 17l-1 3M17 17l-1 3" fill="none" stroke="#4aa8ff" stroke-width={1.6} stroke-linecap="round" />
+          <Path d="M9 17l-1 3M13 17l-1 3M17 17l-1 3" fill="none" stroke={drawn("#4aa8ff", "#0b57c4")} stroke-width={1.6} stroke-linecap="round" />
         )}
       </>
     );

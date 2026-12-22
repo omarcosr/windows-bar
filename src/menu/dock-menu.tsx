@@ -6,9 +6,7 @@ import {
   Row,
   Text,
   View,
-  Window,
-  darkTheme,
-  store,
+  Window,store,
   type AppHandle,
   type IconName,
   type ImageSource,
@@ -18,10 +16,11 @@ import {
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { raiseDragGhost } from "./drag-ghost";
+import { barTheme, createPopup, popupFrame, popupHover, popupSurface } from "./popup";
 import { cursorPos, foregroundWindow, isWindowVisible, popupMenuVisible, windowPid, type HWND } from "../native/win32";
 import { isDoubleClick } from "../native/tray-host";
 import { releaseTrayIcon } from "../services/taskbar-host";
-import { ui } from "../theme";
+import { ui, veil, onWhite } from "../theme";
 import { onShellEvent, watchMenuPopups } from "../native/shell-events";
 
 export interface DockMenuItem {
@@ -72,12 +71,14 @@ export interface DockMenuSpec {
 
 const MENU_TITLE = "WindowsBar Menu";
 const PANEL_WIDTH = 288;
+const ROW_HEIGHT = 36;
 /** The node holding the menu's content: its box is the window's size. */
 const PANEL_ID = "menu-panel";
 
 /** `scale`: the menu's monitor's, which the grid's icons are drawn at. */
 const menu = store({ spec: null as DockMenuSpec | null, scale: 1 });
 
+const popup = createPopup();
 let handle: AppHandle | undefined;
 let size = { width: PANEL_WIDTH, height: 200 };
 /** Where the menu opens, in physical screen px: the pointer's x and the monitor under it. */
@@ -170,7 +171,7 @@ function ItemIcon(props: { icon: DockMenuItem["icon"]; color: string; size?: num
 
 function MenuRow(props: { item: DockMenuItem }) {
   const { item } = props;
-  const color = item.danger ? "#ff6961" : ui.text;
+  const color = item.danger ? (onWhite() ? ui.danger : "#ff8a80") : ui.text;
   const trailing = item.trailing;
   if (trailing) {
     // The jump list's pin button: beside the row, not inside it, so its click is its own.
@@ -183,16 +184,15 @@ function MenuRow(props: { item: DockMenuItem }) {
           onClick={trailing.onSelect}
           style={{
             width: 30,
-            height: 34,
+            height: ROW_HEIGHT,
             align: "center",
             justify: "center",
-            radius: 8,
+            radius: 9,
             cursor: "pointer",
-            hover: { background: "rgba(255,255,255,0.08)" },
-            active: { background: "rgba(255,255,255,0.12)" },
+            ...popupHover(),
           }}
         >
-          <FluentGlyph code={trailing.icon.fluent} size={14} color="#c7c7cc" />
+          <FluentGlyph code={trailing.icon.fluent} size={14} color={ui.muted} />
         </Pressable>
       </Row>
     );
@@ -216,17 +216,17 @@ function MenuRow(props: { item: DockMenuItem }) {
       style={{
         direction: "row",
         align: "center",
-        gap: 10,
-        height: 34,
-        padding: { left: 10, right: 10 },
-        radius: 8,
+        gap: 12,
+        height: ROW_HEIGHT,
+        padding: { left: 11, right: 14 },
+        radius: 9,
         cursor: "pointer",
-        hover: { background: item.danger ? "rgba(255,105,97,0.14)" : "rgba(255,255,255,0.08)" },
-        active: { background: "rgba(255,255,255,0.12)" },
+        ...popupHover(),
+        ...(item.danger ? { hover: { background: "linear-gradient(180deg, rgba(255,105,97,0.2), rgba(255,105,97,0.12))" } } : {}),
       }}
     >
-      <ItemIcon icon={item.icon} color={item.danger ? color : "#c7c7cc"} />
-      <Text size={13} color={color} style={{ flex: 1, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+      <ItemIcon icon={item.icon} color={item.danger ? color : veil(0.78)} />
+      <Text size={13} color={color} style={{ grow: 1, minWidth: 0, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
         {item.label}
       </Text>
     </Pressable>
@@ -274,15 +274,14 @@ function GridCell(props: { item: DockMenuItem; iconSize: number; index: number }
       style={{
         width: GRID.cell,
         height: GRID.cell,
-        radius: 8,
+        radius: 9,
         align: "center",
         justify: "center",
         cursor: "pointer",
-        hover: { background: "rgba(255,255,255,0.08)" },
-        active: { background: "rgba(255,255,255,0.12)", transform: "scale(0.94)" },
+        ...popupHover(),
       }}
     >
-      <ItemIcon icon={item.icon} color="#c7c7cc" size={props.iconSize} />
+      <ItemIcon icon={item.icon} color={onWhite() ? ui.text : "#c7c7cc"} size={props.iconSize} />
     </Pressable>
   );
 }
@@ -292,7 +291,7 @@ function GridPanel(props: { items: DockMenuItem[]; iconSize?: number }) {
   const rows: DockMenuItem[][] = [];
   for (let i = 0; i < props.items.length; i += GRID.columns) rows.push(props.items.slice(i, i + GRID.columns));
   return (
-    <Column style={{ padding: GRID.padding, gap: GRID.gap, radius: 14, background: "#1c1c1f" }}>
+    <Column style={popupSurface({ padding: GRID.padding, gap: GRID.gap })}>
       {rows.map((row, i) => (
         <Row key={i} style={{ gap: GRID.gap }}>
           {row.map((item, j) => (
@@ -318,25 +317,23 @@ function MenuView() {
       backdrop="transparent"
       visible={false}
       chrome="none"
-      theme={darkTheme}
-      style={{ background: "rgba(0,0,0,0)" }}
+      theme={barTheme()}
+      style={popupFrame}
     >
-      <View style={{ flex: 1, align: "start", justify: "start" }}>
+      <View style={{ width: PANEL_WIDTH, shrink: 0, align: "start", justify: "start" }}>
         <View id={PANEL_ID} onSize={({ width, height }) => resize(width, height)} style={{ shrink: 0 }}>
           {spec?.grid ? (
             <GridPanel items={spec.sections.flat()} iconSize={spec.gridIconSize} />
           ) : spec ? (
             <Column
-              style={{
-                width: PANEL_WIDTH,
-                padding: 6,
-                gap: 2,
-                radius: 14,
-                background: "#1c1c1f",
-              }}
+              style={popupSurface({
+                // A bare list of commands is as wide as its longest one, like Windows' own menus.
+                ...(spec.title ? { width: PANEL_WIDTH } : { minWidth: 200, maxWidth: PANEL_WIDTH }),
+                padding: 5,
+              })}
             >
               {spec.title ? (
-                <Row style={{ align: "center", gap: 10, padding: { left: 10, right: 10, top: 8, bottom: 8 } }}>
+                <Row style={{ align: "center", gap: 12, padding: { left: 11, right: 11, top: 8, bottom: 8 } }}>
                   {spec.image ? <Image src={spec.image} width={28} height={28} fit="contain" style={{ radius: 0 }} /> : null}
                   <Column style={{ flex: 1, gap: 1, minWidth: 0 }}>
                     <Text
@@ -361,10 +358,10 @@ function MenuView() {
                 .map(({ section, title }, index) => (
                   <Column key={index} style={{ gap: 0 }}>
                     {spec.title || index > 0 ? (
-                      <View style={{ height: 1, margin: { left: 8, right: 8, top: 3, bottom: 3 }, background: "rgba(255,255,255,0.07)" }} />
+                      <View style={{ height: 1, margin: { left: 11, right: 11, top: 5, bottom: 5 }, background: veil(0.09) }} />
                     ) : null}
                     {title ? (
-                      <Text size={11} weight={600} color={ui.muted} style={{ padding: { left: 10, right: 10, top: 4, bottom: 2 } }}>
+                      <Text size={11} weight={600} color={ui.muted} style={{ padding: { left: 11, right: 11, top: 4, bottom: 4 } }}>
                         {title}
                       </Text>
                     ) : null}
@@ -388,7 +385,7 @@ function place() {
   const height = Math.ceil(size.height * scale);
   const gap = Math.round(8 * scale);
   const { x, y } = DockWindow.placePopup(width, height, gap, area, anchorX, 80);
-  handle.setBounds({ x, y, width, height, physical: true });
+  popup.place({ x, y, width, height }, scale);
   bounds = { x, y, width, height };
 }
 
@@ -397,7 +394,7 @@ let bounds = { x: 0, y: 0, width: 0, height: 0 };
 let shown = false;
 
 /** GridPanel's layout: padding, cell size and gap, five cells per row (logical px). */
-const GRID = { padding: 8, cell: 40, gap: 4, columns: 5 };
+const GRID = { padding: 9, cell: 40, gap: 4, columns: 5 };
 
 /**
  * The physical screen box of item `index` of open grid menu `id` (a hidden-icons flyout icon), for
@@ -438,6 +435,7 @@ function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
 export async function initDockMenu(app: AppHandle) {
   handle = app.openWindow(MenuView, { id: "menu", renderer: POPUP_RENDERER, keyboardEvents: true, pointerEvents: true, closeBehavior: "hide" });
   await handle.ready;
+  popup.attach(handle);
   handle.onEvent((event) => {
     if (event.type === "keyboard" && (event as { key?: string }).key === "Escape") closeDockMenu();
     if (event.type === "pointer" && event.phase === "up" && event.button === 2) releaseTrayIcon();
@@ -568,10 +566,10 @@ export function showDockMenu(spec: DockMenuSpec, options: { activate?: boolean }
     // window coming to the front ends the drag's mouse capture; activateDockMenu() hands it the
     // focus after the drop. The dragged icon's copy stays above it.
     if (options.activate === false) {
-      h.show({ activate: false });
+      popup.show({ activate: false });
       return void raiseDragGhost();
     }
-    h.show();
+    popup.show();
   })();
 }
 
@@ -623,6 +621,6 @@ export function closeDockMenu() {
   leaveGridCell();
   menu.spec = null;
   shown = false;
-  handle?.hide();
+  popup.hide();
   surfaceChanged();
 }

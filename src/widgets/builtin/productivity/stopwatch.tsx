@@ -12,7 +12,7 @@ import { t as tr } from "../../../i18n";
 const actions = new WeakMap<object, { toggle(): void; lap(): void; reset(): void; showLaps(): void }>();
 
 /** Segoe Fluent Icons glyphs, as the Windows Clock app's stopwatch draws its lap and reset buttons. */
-const fluent = (code: number) => (size: number, color = "#fff") => (
+const fluent = (code: number) => (size: number, color: string = ui.text) => (
   <Text size={size} color={color} style={{ fontFamily: "Segoe Fluent Icons, Segoe MDL2 Assets", lineHeight: 1 }}>
     {String.fromCharCode(code)}
   </Text>
@@ -119,8 +119,8 @@ export default defineWidget({
                   {resetGlyph(Math.round(b / 2))}
                 </RoundButton>
             ) : null}
-            <RoundButton size={b} background={state.running ? "#2a2a2e" : ui.green} onClick={() => a?.toggle()}>
-              {state.running ? glyphs.pause(Math.round(b * 0.45)) : glyphs.play(Math.round(b * 0.45))}
+            <RoundButton size={b} background={state.running ? undefined : ui.green} onClick={() => a?.toggle()}>
+              {state.running ? glyphs.pause(Math.round(b * 0.45)) : glyphs.play(Math.round(b * 0.45), "#fff")}
             </RoundButton>
           </Row>
         </Tile>

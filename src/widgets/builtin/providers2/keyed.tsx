@@ -40,7 +40,7 @@ function keyed<C extends object, T>(ctx: WidgetContext<C>, demo: () => T, load: 
   return state;
 }
 
-const tone = (used: number) => (used >= 90 ? ui.danger : used >= 70 ? "#ff9f0a" : ui.green);
+const tone = (used: number) => (used >= 90 ? ui.danger : used >= 70 ? ui.amber : ui.green);
 
 function Title(props: { color: string; letter: string; title: string; demo: boolean; error: string; right?: string; value?: { text: string; color: string } }) {
   return (

@@ -3,7 +3,7 @@ import { formatDatePicture, formatTime } from "../../../native/locale-format";
 import { openNotificationCenter } from "../../../native/desktop";
 import { zoneOptions } from "../../../native/clocks-zones";
 import { launch } from "../../../services/windows";
-import { numeric, ui } from "../../../theme";
+import { numeric, ui, veil, LIGHT_TEXT } from "../../../theme";
 import type { DockMenuItem } from "../../../menu/dock-menu";
 import type { WidgetContext } from "../../types";
 import { every, onClock, type ClockUnit } from "../../../services/clock";
@@ -115,7 +115,7 @@ export function AnalogFace(props: { size: number; now: Date; utc?: boolean; seco
     if (props.ticks === "quarters" && !major) continue;
     const p1 = at(i * 30, r - 2);
     const p2 = at(i * 30, r - (major ? s * 0.16 : s * 0.09));
-    ticks.push(<Line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={major ? ui.text : ui.faint} stroke-width={major ? Math.max(1.2, s * 0.045) : 1} stroke-linecap="round" />);
+    ticks.push(<Line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={major ? LIGHT_TEXT : "#5a5a60"} stroke-width={major ? Math.max(1.2, s * 0.045) : 1} stroke-linecap="round" />);
   }
   const hour = at(a.hour, r * 0.5);
   const minute = at(a.minute, r * 0.78);
@@ -125,10 +125,10 @@ export function AnalogFace(props: { size: number; now: Date; utc?: boolean; seco
     <Svg width={s} height={s} viewBox={[0, 0, s, s]}>
       <Circle cx={c} cy={c} r={r} fill="#0a0a0c" stroke="rgba(255,255,255,0.12)" stroke-width={1} />
       {ticks}
-      <Line x1={c} y1={c} x2={hour.x} y2={hour.y} stroke={ui.text} stroke-width={Math.max(1.6, s * 0.07)} stroke-linecap="round" />
-      <Line x1={c} y1={c} x2={minute.x} y2={minute.y} stroke={ui.text} stroke-width={Math.max(1.2, s * 0.045)} stroke-linecap="round" />
-      {props.seconds ? <Line x1={tail.x} y1={tail.y} x2={second.x} y2={second.y} stroke={ui.orange} stroke-width={1} stroke-linecap="round" /> : null}
-      <Circle cx={c} cy={c} r={Math.max(1.4, s * 0.05)} fill={props.seconds ? ui.orange : ui.text} stroke="none" />
+      <Line x1={c} y1={c} x2={hour.x} y2={hour.y} stroke={LIGHT_TEXT} stroke-width={Math.max(1.6, s * 0.07)} stroke-linecap="round" />
+      <Line x1={c} y1={c} x2={minute.x} y2={minute.y} stroke={LIGHT_TEXT} stroke-width={Math.max(1.2, s * 0.045)} stroke-linecap="round" />
+      {props.seconds ? <Line x1={tail.x} y1={tail.y} x2={second.x} y2={second.y} stroke="#d97757" stroke-width={1} stroke-linecap="round" /> : null}
+      <Circle cx={c} cy={c} r={Math.max(1.4, s * 0.05)} fill={props.seconds ? "#d97757" : LIGHT_TEXT} stroke="none" />
     </Svg>
   );
 }
@@ -181,7 +181,7 @@ export function SegmentDigit(props: { digit: string; h: number; color: string })
   return (
     <Svg width={w} height={h} viewBox={[0, 0, w, h]}>
       {shapesFor(h).map(([k, pts]) => (
-        <Polygon points={pts} fill={lit.includes(k) ? props.color : "rgba(255,255,255,0.06)"} stroke="none" />
+        <Polygon points={pts} fill={lit.includes(k) ? props.color : veil(0.06)} stroke="none" />
       ))}
     </Svg>
   );

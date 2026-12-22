@@ -4,15 +4,18 @@ import { iconFor, withIcons } from "../../services/icons";
 import { glyph, showDockMenu, type DockMenuItem, updateDockMenu, type DockMenuSpec } from "../../menu/dock-menu";
 import { clickApp, hidePreview, hoverApp, dragOverApp } from "../../menu/window-preview";
 import { activateApp, closeApp, desktop, endTask, focusWindow, launch, openFileLocation, prettyName, windowsPoller, cycleApp, launchAsAdmin, minimizeApp, restoreApp, showWindowSystemMenu, activateWindowButton, type AppWindow, type RunningApp } from "../../services/windows";
-import { config } from "../../config";
-import { devicePx, ui } from "../../theme";
+import { config, glassBar, lightBar } from "../../config";
+import { accentMark, devicePx, litPlate, ui, veil, onWhite } from "../../theme";
 import { dockVertical, taskbarPrefs } from "../../services/taskbar-prefs";
 import { taskbarPins, unpinFromTaskbar, watchTaskbarPins, type TaskbarPin } from "../../services/taskbar-pins";
 import { progress, type ButtonProgress } from "../../services/taskbar-host";
 import { explorerStateFor } from "../../services/explorer-buttons";
 import { widgetDragProps } from "../../dock/state";
-import { HitReach, axisBox, iconLook, pressLook, windowsHighlight, windowsHoverPlate } from "../ui";
-import { appRoom, dockIndex, dockMetrics, magnifyBitmap, magnifying, magnifyStyles, setAppCount } from "../magnify";
+import { stirPearl } from "../../glass/pearl";
+import { elastic, move } from "../../motion";
+import { AppLights, appLight, litAppPlate, markLook } from "../lights";
+import { HitReach, SlidingPlate, axisBox, iconLook, pressLook, windowsHighlight, windowsHoverPlate } from "../ui";
+import { MAGNIFIED, appRoom, dockIndex, dockMetrics, magnifyBitmap, magnifying, magnifyStyles, setAppCount, spreading } from "../magnify";
 import { defineWidget } from "../types";
 import { dropFilesOn } from "../../native/drop-target";
 import { cursorPos, mouseHoverTime, windowRect } from "../../native/win32";
@@ -137,7 +140,7 @@ function appProgress(key: string, windows: readonly number[]): ButtonProgress | 
 function AppProgress(props: { appKey: string; windows: readonly number[] }) {
   const p = appProgress(props.appKey, props.windows);
   if (!p) return null;
-  const color = p.state & 4 ? ui.red : p.state & 8 ? "#fce100" : taskbarPrefs.accent;
+  const color = p.state & 4 ? ui.red : p.state & 8 ? onWhite() ? ui.amber : "#fce100" : accentMark();
   const indeterminate = !!(p.state & 1);
   // Along the plate's bottom edge, where the running indicator sits, on whole device pixels.
   const inset = devicePx(5);
@@ -155,7 +158,7 @@ function AppProgress(props: { appKey: string; windows: readonly number[] }) {
         width: track,
         height,
         radius: height / 2,
-        background: "rgba(255,255,255,0.18)",
+        background: veil(0.18),
       }}
     >
       <View
@@ -241,6 +244,21 @@ interface AttentionLook {
  * asks, no border, and a #FF99A4 pill 31 px long under its 40 px plate.
  */
 export function attentionLook(): AttentionLook {
+  const look = plainAttentionLook();
+  if (onWhite() && config.attentionStyle === "windows") Object.assign(look, { pill: "#c4314b", glyph: "#c4314b" });
+  if (!glassBar() || !look.plate) return look;
+  // On glass the plate is a light of that colour, which breathes a few times and stays lit.
+  const [r, g, b] = (parseHexColor(look.pill) ?? "#ff99a4").slice(1).match(/../g)!.map((h) => parseInt(h, 16));
+  const plate: Style = {
+    ...litPlate(1.4, `${r},${g},${b}`),
+    ...(look.plate.animation
+      ? { animation: { from: { opacity: 0.25 }, duration: Math.max(600, Number(config.attentionSpeed) || 840), iterations: 5, direction: "alternate" as const, easing: "easeInOut" as const } }
+      : {}),
+  };
+  return { ...look, plate, rowPlate: plate };
+}
+
+function plainAttentionLook(): AttentionLook {
   if (config.attentionStyle === "custom") return customAttentionLook();
   if (config.attentionStyle === "orange") {
     const rowPlate: Style = { background: "rgba(247,99,12,0.32)", borderWidth: 1, borderColor: "rgba(247,99,12,0.55)" };
@@ -264,10 +282,10 @@ export function attentionLook(): AttentionLook {
 export function attentionMotion(attention: boolean): Style {
   if (!attention || config.attentionStyle !== "custom") return {};
   if (config.attentionMotion === "bounce") {
-    return { animation: { from: { transform: { y: -devicePx(4) } }, to: { transform: { y: 0 } }, duration: 420, iterations: "infinite", direction: "alternate", easing: "easeInOut" } };
+    return { animation: { from: { transform: { y: -devicePx(4) } }, to: { transform: { y: 0 } }, duration: 420, iterations: 6, direction: "alternate", easing: "easeInOut" } };
   }
   if (config.attentionMotion === "shake") {
-    return { animation: { from: { transform: { rotate: -8 } }, to: { transform: { rotate: 8 } }, duration: 110, iterations: "infinite", direction: "alternate", easing: "easeInOut" } };
+    return { animation: { from: { transform: { rotate: -5 } }, to: { transform: { rotate: 5 } }, duration: 130, iterations: 7, direction: "alternate", easing: "easeInOut" } };
   }
   return {};
 }
@@ -275,6 +293,42 @@ export function attentionMotion(attention: boolean): Style {
 /** Length of the running indicator: short while running, longer in front, the attention one while asking. */
 function pillLength(active: boolean, attention: boolean) {
   return attention ? attentionLook().pillLength : devicePx(active ? 16 : 6, true);
+}
+
+/** Apps started from the bar whose window has not come yet: with elastic movement their icon hops until it does. */
+const starting = store<Record<string, boolean>>({});
+/** An app that opens no window (or one already in the tray) stops hopping. */
+const STARTING_MS = 6000;
+
+function start(item: Item) {
+  if (elastic() && !item.running && !starting[item.key]) {
+    starting[item.key] = true;
+    setTimeout(() => delete starting[item.key], STARTING_MS);
+  }
+  activateApp(item.key, item.launch);
+}
+
+/** The app last in front, per Apps widget. */
+const fronts = new Map<string, { key: string; at: number }>();
+/** Another app in front sends the pearl's colours its way. */
+function noteFront(id: string, key: string, at: number) {
+  const was = fronts.get(id);
+  fronts.set(id, { key, at });
+  if (was && was.key !== key) stirPearl(at > was.at ? 0.35 : -0.35);
+}
+
+const iconPath = (item: Item) => item.pin?.path ?? item.exe;
+
+/** The lights on the plate of the app in front. */
+function frontLights(item: Item) {
+  const colour = appLight(iconPath(item));
+  if (!colour) return null;
+  return <AppLights colour={colour} mark={config.runningIndicator && !appProgress(item.key, item.hwnds)} opened={!!starting[item.key]} />;
+}
+
+function hop(item: Item): Style {
+  if (item.running || !starting[item.key]) return {};
+  return { animation: { from: { transform: { y: 0 } }, to: { transform: { y: -devicePx(6) } }, duration: 270, iterations: "infinite", direction: "alternate", easing: "easeOut" } };
 }
 
 /** Unread count (or the app's own overlay picture) on the icon's top-right corner. */
@@ -296,7 +350,7 @@ function AppBadge(props: { item: Item }) {
         radius: 8,
         background: ui.red,
         borderWidth: 1.5,
-        borderColor: ui.dock.background,
+        borderColor: onWhite() ? "#ffffff" : ui.dock.background,
         align: "center",
         justify: "center",
       }}
@@ -320,7 +374,14 @@ function plateBox() {
   // Narrower along the dock: across a row, down a side-edge column.
   return dockVertical()
     ? { position: "absolute" as const, left: 0, top: inset, width: ui.tile.height, height: plate, radius: devicePx(8) }
-    : { position: "absolute" as const, top: 0, left: inset, width: plate, height: ui.tile.height, radius: devicePx(8) };
+    : { position: "absolute" as const, top: -ui.app.plateOut, left: inset, width: plate, height: ui.tile.height + 2 * ui.app.plateOut, radius: devicePx(8) };
+}
+
+/** The plate of the app in front (whose icon is at `icon`), as the taskbar's. */
+export function activePlate(icon = ""): Style {
+  const colour = icon ? appLight(icon) : null;
+  if (colour) return litAppPlate(colour);
+  return glassBar() ? litPlate(0.85) : { background: veil(0.1), borderWidth: 1, borderColor: veil(0.07) };
 }
 
 /**
@@ -339,6 +400,8 @@ function indicatorBox(): Record<string, unknown> {
  * the Windows 11 taskbar; on a short bar it keeps at least 1 px from the edge.
  */
 function indicatorBottom() {
+  // On the foot of the plate.
+  if (!dockVertical()) return devicePx(1) - ui.app.plateOut;
   const below = (ui.tile.height - ui.app.icon) / 2;
   return Math.max(devicePx(1), devicePx(below - devicePx(3) - devicePx(3)));
 }
@@ -353,12 +416,14 @@ function AppIcon(props: {
   drag: ReturnType<typeof appDragProps>;
       /** How far this button's look slides along the bar while another is dragged (appShifts). */
     shift: number;
+  /** The row's own plate marks the app in front (SlidingPlate). */
+  slides: boolean;
 }) {
   const { item } = props;
   // 1:1 at rest; while magnified, the bitmap of the largest size the icon reaches, only scaled down.
   // A pin shows its shortcut's icon, as the taskbar does (it can differ from the program's).
   const magnified = magnifying();
-  const icon = iconFor(item.pin?.path ?? item.exe, magnifyBitmap("dock", props.dockIndex, dockMetrics()), magnified);
+  const icon = iconFor(iconPath(item), magnifyBitmap("dock", props.dockIndex, dockMetrics()), magnified);
   const magnify = magnifyStyles("dock", props.dockIndex, dockMetrics());
   // Several windows: the list of them opens, as on the Windows taskbar.
   const onClick = () => {
@@ -369,10 +434,49 @@ function AppIcon(props: {
     hidePreview(true);
     props.onContextMenu();
   };
+  const id = "app:" + item.key;
   // No preview while a button is being dragged to a new place.
   const onHover = (hovered: boolean) => hoverApp(item.key, hovered && !appDrag.source);
-  const id = "app:" + item.key;
   const attentionPlate = item.attention ? attentionLook().plate : null;
+  const inFront = item.active && item.running;
+  const light = inFront && !item.attention ? appLight(iconPath(item)) : null;
+  // Down a column the mark lies beside the icon, not on the plate.
+  const markOnPlate = !!light && !dockVertical() && !spreading();
+  // Out of the flow, so the icon stays centred like the Start button.
+  // Running: a short grey pill; in front: a longer one in the accent colour.
+  const indicator = (
+    <View style={{ ...indicatorBox(), opacity: config.runningIndicator && !markOnPlate && !appProgress(item.key, item.hwnds) ? 1 : 0 }}>
+      <View
+        style={{
+          ...(dockVertical()
+            ? { height: pillLength(item.active, item.attention), width: devicePx(3) }
+            : { width: pillLength(item.active && !markOnPlate, item.attention), height: devicePx(3) }),
+          radius: devicePx(3) / 2,
+          background: !item.running
+            ? "transparent"
+            : item.attention
+              ? attentionLook().pill
+              : item.active
+                ? accentMark()
+                : veil(0.55),
+          ...(light ? markLook(light) : {}),
+          transition: { width: move(180, 380), height: move(180, 380) },
+        }}
+      />
+      </View>
+  );
+  const plate = spreading() ? null : item.attention && attentionPlate ? (
+    <View style={{ ...plateBox(), ...attentionPlate }} />
+  ) : inFront && !props.slides ? (
+    <View
+      style={{
+        ...plateBox(),
+        ...activePlate(iconPath(item)),
+      }}
+    >
+      {frontLights(item)}
+    </View>
+  ) : null;
   return (
     <Pressable
       // The window preview anchors above the icon by this id.
@@ -402,30 +506,26 @@ function AppIcon(props: {
       <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={onContextMenu} onHover={onHover} drag={props.drag} />
       {/* The look slides while a button is dragged and takes the hover effect; the slot (and its hit area) stays put. */}
       <View style={shiftStyle(props.shift)}>
+      {/* On glass the plate stays put, with the icon in its middle. */}
+      {glassBar() ? plate : null}
       <View style={lookBox(iconLook({ magnified: true, plate: true }))}>
-      {/* The app in front sits on a plate tinted with the Windows accent colour, as on the taskbar;
+      {/* The app in front sits on a light plate, as on the taskbar;
           an app asking for attention gets the attention plate (attentionLook) until its window is activated. */}
       {/* The macOS effect draws no plate, as on the Dock: the grown icon would spill over it. The
           indicator below still marks the app in front (accent) and one asking for attention. */}
       {/* "Realce do Windows": the taskbar's hover plate, under the front/attention plate's tint. */}
       {windowsHighlight() ? <View style={{ ...plateBox(), ...windowsHoverPlate() }} /> : null}
-      {magnifying() ? null : item.attention && attentionPlate ? (
-        <View style={{ ...plateBox(), ...attentionPlate }} />
-      ) : item.active && item.running ? (
-        <View
-          style={{
-            ...plateBox(),
-            background: `${taskbarPrefs.accent}2e`,
-            borderWidth: 1,
-            borderColor: "rgba(255,255,255,0.06)",
-          }}
-        />
-      ) : null}
+      {glassBar() ? null : plate}
       {/* The icon grows up from its bottom edge (macOS magnification), with its stacked copy, and
           the badge follows its corner; the plate and the indicators keep the slot's size. */}
       <View style={magnify.box}>
-        <View style={attentionMotion(item.attention)}>
-        <View style={{ position: "relative", ...magnify.icon, ...iconPress(item) }}>
+        <View
+          // A new icon springs up in its place.
+          motionFrom={elastic() ? { transform: "scale(0.3)", opacity: 0 } : undefined}
+          style={{ ...(elastic() ? { transform: "scale(1)", opacity: 1, transition: { transform: move(0, 420), opacity: { duration: 120, easing: "easeOut" } } } : {}), ...attentionMotion(item.attention), ...hop(item) }}
+        >
+        <View style={magnify.icon}>
+        <View style={{ position: "relative", ...MAGNIFIED, ...iconPress(item) }}>
           {/* Two or more windows: a faded copy of the icon sits just behind it, as Windows does. */}
           {item.windows > 1 && icon && config.stackedIcons ? (
             <Image
@@ -434,13 +534,13 @@ function AppIcon(props: {
               height={ui.app.icon}
               fit="contain"
               // 3 px up and right of the icon, whatever the bar height.
-              style={{ position: "absolute", top: -3, left: 3, opacity: 0.4, radius: 0, ...magnify.icon }}
+              style={{ position: "absolute", top: -3, left: 3, opacity: 0.4, ...MAGNIFIED }}
             />
           ) : null}
           {icon ? (
-            <Image src={icon} width={ui.app.icon} height={ui.app.icon} fit="contain" style={{ radius: 0, ...magnify.icon }} />
+            <Image src={icon} width={ui.app.icon} height={ui.app.icon} fit="contain" style={MAGNIFIED} />
           ) : (
-            <View style={{ radius: 8, background: "#3a3a40", align: "center", justify: "center", ...magnify.icon }}>
+            <View style={{ ...MAGNIFIED, radius: 8, background: "#3a3a40", align: "center", justify: "center" }}>
               <Text size={14} weight={700} color="#fff">
                 {item.name.charAt(0)}
               </Text>
@@ -448,32 +548,15 @@ function AppIcon(props: {
           )}
         </View>
         </View>
+        </View>
       </View>
       <View style={magnify.corner}>
         <AppBadge item={item} />
       </View>
       <AppProgress appKey={item.key} windows={item.hwnds} />
-      {/* Out of the flow, so the icon stays centred like the Start button. */}
-      {/* Running: a short grey pill; in front: a longer one in the accent colour. */}
-      <View style={{ ...indicatorBox(), opacity: config.runningIndicator && !appProgress(item.key, item.hwnds) ? 1 : 0 }}>
-        <View
-          style={{
-            ...(dockVertical()
-              ? { height: pillLength(item.active, item.attention), width: devicePx(3) }
-              : { width: pillLength(item.active, item.attention), height: devicePx(3) }),
-            radius: devicePx(3) / 2,
-            background: !item.running
-              ? "transparent"
-              : item.attention
-                ? attentionLook().pill
-                : item.active
-                  ? taskbarPrefs.accent
-                  : "rgba(255,255,255,0.55)",
-            transition: { width: { duration: 180, easing: "easeOut" }, height: { duration: 180, easing: "easeOut" } },
-          }}
-        />
-        </View>
+      {glassBar() ? null : indicator}
       </View>
+      {glassBar() ? indicator : null}
       </View>
       </Pressable>
   );
@@ -635,10 +718,13 @@ function WindowButton(props: {
     }
     props.onContextMenu();
   };
+  const id = "win:" + hwnd;
   // It previews its window alone; none while a button is being dragged to a new place.
   const onHover = (hovered: boolean) => hoverApp(item.key, hovered && !appDrag.source, hwnd);
-  const id = "win:" + hwnd;
   const look = iconPress(item);
+  const light = active && !attention ? appLight(iconPath(item)) : null;
+  const box = { position: "absolute", top: -ui.app.plateOut, left: inset, width: width - inset * 2, height: ui.tile.height + 2 * ui.app.plateOut, radius: devicePx(8) } as const;
+  const plate = attentionPlate || active ? <View style={{ ...box, ...(attentionPlate ?? activePlate(iconPath(item))) }} /> : null;
   return (
     <Pressable
       id={id}
@@ -651,20 +737,10 @@ function WindowButton(props: {
       >
       <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={onContextMenu} onHover={onHover} drag={props.drag} />
       <View style={shiftStyle(props.shift)}>
-      <View style={lookBox(iconLook({ magnified: true }))}>
-      {attentionPlate || active ? (
-        <View
-          style={{
-            position: "absolute",
-            top: 0,
-            left: inset,
-            width: width - inset * 2,
-            height: ui.tile.height,
-            radius: devicePx(8),
-            ...(attentionPlate ?? { background: `${taskbarPrefs.accent}2e`, borderWidth: 1, borderColor: "rgba(255,255,255,0.06)" }),
-          }}
-        />
-      ) : null}
+      {glassBar() ? plate : null}
+      <View style={lookBox(iconLook({ magnified: true, plate: glassBar() }))}>
+      {glassBar() && windowsHighlight() ? <View style={{ ...box, ...windowsHoverPlate() }} /> : null}
+      {glassBar() ? null : plate}
       <Row style={{ position: "absolute", top: 0, bottom: 0, left: (ui.app.slot - ui.app.icon) / 2, right: inset + devicePx(6), align: "center", gap: devicePx(8) }}>
         <View style={{ shrink: 0, ...attentionMotion(attention) }}>
           {icon ? (
@@ -683,8 +759,10 @@ function WindowButton(props: {
           style={{
             width: pillLength(active, attention),
             height: devicePx(3),
-            radius: devicePx(3) / 2,
-            background: attention ? attentionLook().pill : active ? taskbarPrefs.accent : "rgba(255,255,255,0.55)",
+            // Full round ends leave a 3 px mark no whole pixel at its corners.
+            radius: devicePx(1),
+            background: attention ? attentionLook().pill : active ? accentMark() : veil(0.55),
+            ...(light ? markLook(light) : {}),
             transition: { width: { duration: 180, easing: "easeOut" } },
           }}
         />
@@ -1095,8 +1173,26 @@ export default defineWidget({
         }, () => updateDockMenu(menuId, spec));
       showDockMenu(spec());
     };
+    // One plate for the row: with every button an icon in its own slot, in a row, and none of them being dragged.
+    // The bar of light always has it: its light lies behind the other icons.
+    const slides = (elastic() || lightBar()) && !dockVertical() && !spreading() && !appDrag.source && visible.every((b) => !b.win);
+    const front = visible.findIndex(({ item }) => item.active && item.running && !item.attention);
+    if (front >= 0) noteFront(ctx.instanceId, visible[front]!.item.key, front);
     return (
-      <View style={{ direction: dockVertical() ? "column" : "row", ...(dockVertical() ? { width: ui.tile.height } : { height: ui.tile.height }), align: "center", gap: 0, shrink: 0 }}>
+      <View style={{ position: "relative", direction: dockVertical() ? "column" : "row", ...(dockVertical() ? { width: ui.tile.height } : { height: ui.tile.height }), align: "center", gap: 0, shrink: 0 }}>
+        {slides ? (
+          <SlidingPlate
+            id={ctx.instanceId}
+            selected={front < 0 ? null : { key: visible[front]!.item.key, at: front }}
+            slot={ui.app.slot}
+            plate={ui.app.plate}
+            height={ui.tile.height}
+            out={ui.app.plateOut}
+            look={activePlate(front < 0 ? "" : iconPath(visible[front]!.item))}
+          >
+            {front < 0 ? null : frontLights(visible[front]!.item)}
+          </SlidingPlate>
+        ) : null}
         {visible.map(({ item, win }, index) =>
           win ? (
             <WindowButton key={"win:" + Number(win.hwnd)} item={item} win={win} slots={slots[index]!} onContextMenu={() => showMenu(item)} drag={appDragProps(ctx.instanceId, item, moveApp)} shift={shifts[index]!} />
@@ -1105,10 +1201,11 @@ export default defineWidget({
             key={item.key}
             item={item}
             dockIndex={dockIndex(ctx.instanceId, offsets[index]!)}
-            onClick={() => activateApp(item.key, item.launch)}
+            onClick={() => start(item)}
             onContextMenu={() => showMenu(item)}
               drag={appDragProps(ctx.instanceId, item, moveApp)}
             shift={shifts[index]!}
+            slides={slides}
           />
           ),
         )}

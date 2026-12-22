@@ -17,7 +17,7 @@ const perfMenu = (): DockMenuItem[][] => [
   ],
 ];
 
-function RingTile(props: { label: string; percent: number; detail: string; tipId: string; tip: () => string[]; preview: boolean }) {
+function RingTile(props: { label: string; percent: number; detail: string; widest: string; tipId: string; tip: () => string[]; preview: boolean }) {
   const tone = loadTone(props.percent);
   return (
     <Tile lead="round" onClick={taskManager} preview={props.preview} tip={{ id: props.tipId, lines: props.tip }}>
@@ -26,7 +26,7 @@ function RingTile(props: { label: string; percent: number; detail: string; tipId
           {String(props.percent)}
         </Text>
       </Ring>
-      <Metric label={props.label} value={props.detail} />
+      <Metric label={props.label} value={props.detail} widest={props.widest} />
     </Tile>
   );
 }
@@ -45,7 +45,7 @@ export const cpuRing = defineWidget({
   View({ ctx, preview }) {
     const cpu = preview && !system.cpuHistory.length ? 23 : system.cpu;
     const tip = () => [t("widgets.hardware.rings.processorInUseAll", { cpu: system.cpu }), t("widgets.hardware.rings.clickTaskManager")];
-    return <RingTile label="CPU" percent={cpu} detail={`${cpu}%`} tipId={`tip:${ctx.instanceId}`} tip={tip} preview={preview} />;
+    return <RingTile label="CPU" percent={cpu} detail={`${cpu}%`} widest="100%" tipId={`tip:${ctx.instanceId}`} tip={tip} preview={preview} />;
   },
 });
 
@@ -67,6 +67,6 @@ export const ramRing = defineWidget({
     const total = demo ? 16 : system.ramTotalGb;
     const fmt = (n: number) => n.toLocaleString(language, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
     const tip = () => [t("widgets.hardware.rings.memoryOfGbIn", { p0: fmt(system.ramUsedGb), p1: fmt(system.ramTotalGb), ram: system.ram }), t("widgets.hardware.rings.clickTaskManager")];
-    return <RingTile label="RAM" percent={load} detail={`${fmt(used)}/${Math.round(total)} GB`} tipId={`tip:${ctx.instanceId}`} tip={tip} preview={preview} />;
+    return <RingTile label="RAM" percent={load} detail={`${fmt(used)}/${Math.round(total)} GB`} widest={`${fmt(total)}/${Math.round(total)} GB`} tipId={`tip:${ctx.instanceId}`} tip={tip} preview={preview} />;
   },
 });

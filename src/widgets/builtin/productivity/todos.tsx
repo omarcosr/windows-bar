@@ -23,7 +23,7 @@ const DEMO: Task[] = [
 ];
 
 /** Segoe Fluent Icons' CheckMark, as the Windows To Do and quick settings draw it. */
-const check = (size: number, color = "#fff") => (
+const check = (size: number, color: string = ui.text) => (
   <Text size={size} color={color} style={{ fontFamily: "Segoe Fluent Icons, Segoe MDL2 Assets", lineHeight: 1 }}>
     {String.fromCharCode(0xe73e)}
   </Text>
@@ -135,7 +135,7 @@ export default defineWidget<Config, object>({
             numericValue={false}
           />
           {next && !preview ? (
-            <RoundButton size={b} background="#2a2a2e" onClick={() => tickNext(ctx)}>
+            <RoundButton size={b} onClick={() => tickNext(ctx)}>
               {check(Math.round(b * 0.55), ui.green)}
             </RoundButton>
           ) : null}

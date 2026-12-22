@@ -1,11 +1,12 @@
-import { Circle, Input, Line, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, Window, darkTheme, store, type AppHandle, type ScreenInfo } from "@tarve/core";
+import { Circle, Input, Line, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, Window, store, type AppHandle, type ScreenInfo } from "@tarve/core";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
-import { numeric, ui } from "../theme";
+import { numeric, onWhite, ui, veil } from "../theme";
 import type { History } from "../services/finance-providers";
 import { launch } from "../services/windows";
 import { FluentGlyph } from "./dock-menu";
 import { hideTip } from "./hover-tip";
+import { barTheme, createPopup, popupFrame, popupSurface } from "./popup";
 
 import { t as tr, language, formatDecimal } from "../i18n";
 /**
@@ -58,8 +59,9 @@ const PLOT_W = 296;
 const PLOT_H = 150;
 const AXIS_W = WIDTH - PAD * 2 - PLOT_W - 8;
 const GAP = 8;
-const SURFACE = "#202020";
-const CHIP_ON = "rgba(255,255,255,0.09)";
+/** The ring around the hovered point, in the colour of the surface under it. */
+const surface = () => (onWhite() ? "#ffffff" : "#202020");
+const chipOn = () => veil(0.09);
 
 const panel = store({
   key: "",
@@ -81,6 +83,7 @@ let main: (History & { demo?: boolean }) | null = null;
 let other: History | null = null;
 let seq = 0;
 
+const popup = createPopup();
 let handle: AppHandle | undefined;
 /** The app whose window draws the panel (the flyout, or a test harness): for layout queries. */
 let host: AppHandle | undefined;
@@ -261,8 +264,8 @@ function Chip(props: { label: string; on: boolean; onClick: () => void; id?: str
         align: "center",
         justify: "center",
         cursor: "pointer",
-        background: props.on ? CHIP_ON : "rgba(255,255,255,0)",
-        hover: { background: props.on ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.06)" },
+        background: props.on ? chipOn() : veil(0),
+        hover: { background: props.on ? veil(0.12) : veil(0.06) },
       }}
     >
       <Text size={12} weight={props.on ? 600 : 400} color={props.on ? ui.text : ui.muted} style={{ whiteSpace: "nowrap" }}>
@@ -288,10 +291,10 @@ function Button(props: { label: string; accent?: boolean; disabled?: boolean; gl
         justify: "center",
         cursor: props.disabled ? "default" : "pointer",
         opacity: props.disabled ? 0.55 : 1,
-        background: props.accent && !props.disabled ? ui.blue : "rgba(255,255,255,0.06)",
+        background: props.accent && !props.disabled ? ui.blue : veil(0.06),
         borderWidth: 1,
-        borderColor: props.accent && !props.disabled ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.07)",
-        hover: props.disabled ? undefined : { background: props.accent ? "#3b9cff" : "rgba(255,255,255,0.1)" },
+        borderColor: props.accent && !props.disabled ? veil(0.12) : veil(0.07),
+        hover: props.disabled ? undefined : { background: props.accent ? "#3b9cff" : veil(0.1) },
       }}
     >
       {props.glyph ? <FluentGlyph code={props.glyph} size={12} color={props.accent && !props.disabled ? "#fff" : ui.text} /> : null}
@@ -433,7 +436,7 @@ function Readout(props: { data: NonNullable<ReturnType<typeof series>> }) {
           onClick={() => {
             panel.a = panel.b = -1;
           }}
-          style={{ width: 22, height: 22, radius: 4, align: "center", justify: "center", cursor: "pointer", hover: { background: "rgba(255,255,255,0.08)" } }}
+          style={{ width: 22, height: 22, radius: 4, align: "center", justify: "center", cursor: "pointer", hover: { background: veil(0.08) } }}
         >
           <FluentGlyph code={0xe711 /* Cancel */} size={10} color={ui.muted} />
         </Pressable>
@@ -469,20 +472,20 @@ function Plot(props: { data: NonNullable<ReturnType<typeof series>> }) {
   return (
     <Svg width={PLOT_W} height={PLOT_H} viewBox={[0, 0, PLOT_W, PLOT_H]}>
       {grid.map((gy) => (
-        <Line x1={0} y1={gy} x2={PLOT_W} y2={gy} stroke="rgba(255,255,255,0.06)" stroke-width={1} />
+        <Line x1={0} y1={gy} x2={PLOT_W} y2={gy} stroke={veil(0.06)} stroke-width={1} />
       ))}
-      <Line x1={0} y1={bottom + 0.5} x2={PLOT_W} y2={bottom + 0.5} stroke="rgba(255,255,255,0.14)" stroke-width={1} />
+      <Line x1={0} y1={bottom + 0.5} x2={PLOT_W} y2={bottom + 0.5} stroke={veil(0.14)} stroke-width={1} />
       {a >= 0 ? <SvgRect x={x(a)} y={0} width={Math.max(1, x(b) - x(a))} height={PLOT_H} fill={ui.blue} fill-opacity={0.16} stroke="none" /> : null}
       <Path d={area} fill={color} fill-opacity={0.1} stroke="none" />
-      {cmp ? <Polyline points={cmp} fill="none" stroke="rgba(255,255,255,0.45)" stroke-width={1.4} stroke-dasharray="4 3" stroke-linejoin="round" /> : null}
+      {cmp ? <Polyline points={cmp} fill="none" stroke={veil(0.45)} stroke-width={1.4} stroke-dasharray="4 3" stroke-linejoin="round" /> : null}
       <Polyline points={line} fill="none" stroke={color} stroke-width={1.8} stroke-linejoin="round" stroke-linecap="round" />
       {a >= 0 ? <Line x1={x(a)} y1={0} x2={x(a)} y2={PLOT_H} stroke={ui.blue} stroke-width={1} /> : null}
       {b >= 0 && b !== a ? <Line x1={x(b)} y1={0} x2={x(b)} y2={PLOT_H} stroke={ui.blue} stroke-width={1} /> : null}
       {a >= 0 ? <Circle cx={x(a)} cy={y(src!.mode === "sum" ? d.values[a]! - d.raw[a]! : d.values[a]!)} r={3} fill={ui.blue} stroke="none" /> : null}
       {b >= 0 && b !== a ? <Circle cx={x(b)} cy={y(d.values[b]!)} r={3} fill={ui.blue} stroke="none" /> : null}
-      {h >= 0 ? <Line x1={x(h)} y1={0} x2={x(h)} y2={PLOT_H} stroke="rgba(255,255,255,0.35)" stroke-width={1} /> : null}
-      {hj >= 0 ? <Circle cx={x(h)} cy={y(d.compare![hj]!)} r={2.5} fill="rgba(255,255,255,0.7)" stroke="none" /> : null}
-      {h >= 0 ? <Circle cx={x(h)} cy={y(d.values[h]!)} r={3.5} fill={color} stroke={SURFACE} stroke-width={1.5} /> : null}
+      {h >= 0 ? <Line x1={x(h)} y1={0} x2={x(h)} y2={PLOT_H} stroke={veil(0.35)} stroke-width={1} /> : null}
+      {hj >= 0 ? <Circle cx={x(h)} cy={y(d.compare![hj]!)} r={2.5} fill={veil(0.7)} stroke="none" /> : null}
+      {h >= 0 ? <Circle cx={x(h)} cy={y(d.values[h]!)} r={3.5} fill={color} stroke={surface()} stroke-width={1.5} /> : null}
       {h < 0 ? <Circle cx={x(n - 1)} cy={y(d.values[n - 1]!)} r={3} fill={color} stroke="none" /> : null}
     </Svg>
   );
@@ -590,9 +593,9 @@ function Compare() {
             fontSize: 12,
             radius: 4,
             padding: { left: 8, right: 8 },
-            background: typedOn ? CHIP_ON : "rgba(255,255,255,0.05)",
+            background: typedOn ? chipOn() : veil(0.05),
             borderWidth: 1,
-            borderColor: typedOn ? ui.blue : "rgba(255,255,255,0.08)",
+            borderColor: typedOn ? ui.blue : veil(0.08),
           }}
         />
       ) : null}
@@ -613,7 +616,7 @@ function Footer() {
   const stamp = main?.demo ? tr("menu.chartPanel.sampleData") : main ? tr("menu.chartPanel.dataFrom", { p0: when(main.asOf, true) }) : "";
   return (
     <View style={{ gap: 8 }}>
-      <View style={{ height: 1, background: "rgba(255,255,255,0.07)" }} />
+      <View style={{ height: 1, background: veil(0.07) }} />
       <Row style={{ align: "center", gap: 8 }}>
         <Text size={11} color={ui.muted} style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
           {`${s.source}${stamp ? ` · ${stamp}` : ""}`}
@@ -651,17 +654,13 @@ export function ChartPanel() {
         size = { width: borderBox.width, height: borderBox.height };
         if (shown) place();
       }}
-      style={{
+      style={popupSurface({
         alignSelf: "start",
         shrink: 0,
         width: WIDTH,
         gap: 12,
         padding: PAD,
-        radius: 8,
-        background: SURFACE,
-        borderWidth: 1,
-        borderColor: "rgba(255,255,255,0.08)",
-      }}
+      })}
     >
       <Header data={series()} />
       <Row style={{ gap: 2, wrap: true }}>
@@ -691,8 +690,8 @@ function FlyoutView() {
       backdrop="transparent"
       visible={false}
       chrome="none"
-      theme={darkTheme}
-      style={{ background: "rgba(0,0,0,0)" }}
+      theme={barTheme()}
+      style={popupFrame}
     >
       <ChartPanel />
     </Window>
@@ -705,11 +704,12 @@ function place() {
   const width = Math.ceil(size.width * scale);
   const height = Math.ceil(size.height * scale);
   const gap = Math.round(GAP * scale);
-  const { x, y } = DockWindow.placePopup(width, height, gap, area, (src && DockWindow.nodeCenter(src.anchor)) ?? cursorX);
+  const center = (src && DockWindow.nodeCenter(src.anchor)) ?? cursorX;
+  const { x, y } = DockWindow.placePopup(width, height, gap, area, center);
   const key = `${x},${y},${width},${height}`;
   if (key === lastBounds) return;
   lastBounds = key;
-  handle.setBounds({ x, y, width, height, physical: true });
+  popup.place({ x, y, width, height }, scale);
 }
 
 function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
@@ -740,7 +740,7 @@ export async function openChartPanel(source: ChartSource) {
     surfaceChanged();
     lastBounds = "";
     place();
-    h.show();
+    popup.show();
     h.activate();
   }, 40);
 }
@@ -751,7 +751,7 @@ export function closeChartPanel() {
   shown = false;
   lastBounds = "";
   panel.key = "";
-  handle?.hide();
+  popup.hide();
   surfaceChanged();
 }
 
@@ -774,6 +774,7 @@ export async function initChartPanel(app: AppHandle) {
   handle = app.openWindow(FlyoutView, { id: "chart-panel", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true });
   host = handle;
   await handle.ready;
+  popup.attach(handle);
   handle.onEvent((event) => {
     if (event.type === "keyboard" && (event as { key?: string }).key === "Escape") closeChartPanel();
   });

@@ -1,7 +1,7 @@
 import { Circle, Column, Line, Path, Pressable, Row, Svg, Text, View, store } from "@tarve/core";
 import { batteryWatch, system } from "../../../services/system";
 import { onShellEvent } from "../../../native/shell-events";
-import { numeric, ui } from "../../../theme";
+import { numeric, ui, veil } from "../../../theme";
 import { Tile, compactView } from "../../ui";
 import { hideTip, hoverTip } from "../../../menu/hover-tip";
 import { defineWidget, type WidgetContext } from "../../types";
@@ -80,7 +80,7 @@ function BatteryShape(props: { b: BatteryReading; width: number; height: number 
           height,
           radius: 4,
           borderWidth: 1.5,
-          borderColor: "rgba(255,255,255,0.45)",
+          borderColor: veil(0.45),
           padding: 1,
           direction: "row",
           align: "center",
@@ -97,11 +97,11 @@ function BatteryShape(props: { b: BatteryReading; width: number; height: number 
         />
         {b.plugged ? (
           <View style={{ position: "absolute", left: 0, top: 0, width: width - 3, height: height - 3, align: "center", justify: "center" }}>
-            <Bolt size={height - 3} color="#ffffff" />
+            <Bolt size={height - 3} color={ui.text} />
           </View>
         ) : null}
       </View>
-      <View style={{ width: 2, height: height / 2.4, radius: 1, background: "rgba(255,255,255,0.45)" }} />
+      <View style={{ width: 2, height: height / 2.4, radius: 1, background: veil(0.45) }} />
     </Row>
   );
 }

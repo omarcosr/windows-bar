@@ -19,6 +19,7 @@ const user32 = dlopen("user32.dll", {
   GetSystemMetrics: { args: ["i32"], returns: "i32" },
   GetWindow: { args: ["ptr", "u32"], returns: "ptr" },
   GetWindowLongPtrW: { args: ["ptr", "i32"], returns: "i64" },
+  SetWindowLongPtrW: { args: ["ptr", "i32", "i64"], returns: "i64" },
   GetWindowRect: { args: ["ptr", "ptr"], returns: "i32" },
   GetCursorPos: { args: ["ptr"], returns: "i32" },
   GetDC: { args: ["ptr"], returns: "ptr" },
@@ -65,6 +66,7 @@ const gdi32 = dlopen("gdi32.dll", {
   GetDIBits: { args: ["ptr", "ptr", "u32", "u32", "ptr", "ptr", "u32"], returns: "i32" },
   DeleteObject: { args: ["ptr"], returns: "i32" },
   DeleteDC: { args: ["ptr"], returns: "i32" },
+  GetDeviceCaps: { args: ["ptr", "i32"], returns: "i32" },
 });
 
 const shell32 = dlopen("shell32.dll", {
@@ -245,6 +247,48 @@ export async function screenPixels(points: { x: number; y: number }[]): Promise<
   return out;
 }
 
+/** What the screen shows in `rect` (physical px), as RGBA; null where it cannot be read. */
+export async function screenPicture(rect: Rect): Promise<{ width: number; height: number; data: Uint8ClampedArray<ArrayBuffer> } | null> {
+  const width = rect.right - rect.left;
+  const height = rect.bottom - rect.top;
+  const screen = width > 0 && height > 0 ? U.GetDC(null) : null;
+  if (!screen) return null;
+  const G = gdi32.symbols;
+  const mem = G.CreateCompatibleDC(screen);
+  const bitmap = G.CreateCompatibleBitmap(screen, width, height);
+  try {
+    const previous = G.SelectObject(mem, bitmap);
+    const copied = await gdiWorker().BitBlt(mem, 0, 0, width, height, screen, rect.left, rect.top, 0x00cc0020 /* SRCCOPY */);
+    G.SelectObject(mem, previous);
+    if (!copied) return null;
+    const info = pixelInfo.slice();
+    const v = new DataView(info.buffer);
+    v.setInt32(4, width, true);
+    v.setInt32(8, -height, true);
+    const data = new Uint8ClampedArray(width * height * 4);
+    if (!G.GetDIBits(mem, bitmap, 0, height, new Uint8Array(data.buffer), info, 0 /* DIB_RGB_COLORS */)) return null;
+    const px = new Uint32Array(data.buffer);
+    for (let i = 0; i < px.length; i++) {
+      const bgr = px[i]!;
+      px[i] = (0xff000000 | (bgr & 0xff00) | ((bgr & 0xff) << 16) | ((bgr >>> 16) & 0xff)) >>> 0;
+    }
+    return { width, height, data };
+  } finally {
+    G.DeleteObject(bitmap);
+    G.DeleteDC(mem);
+    U.ReleaseDC(null, screen);
+  }
+}
+
+/** The primary display's refresh rate, in Hz; 0 when it tells none. */
+export function refreshRate(): number {
+  const screen = U.GetDC(null);
+  if (!screen) return 0;
+  const hz = gdi32.symbols.GetDeviceCaps(screen, 116 /* VREFRESH */);
+  U.ReleaseDC(null, screen);
+  return hz > 1 ? hz : 0;
+}
+
 export function isWindowVisible(hwnd: HWND) {
   return !!U.IsWindowVisible(hwnd);
 }
@@ -362,6 +406,11 @@ export interface TopWindow {
 
 const GW_OWNER = 4;
 const GWL_EXSTYLE = -20;
+
+/** Windows moves every window off a strip that is reserved anew, except tool windows (measured). */
+export function stayOnStrip(hwnd: HWND) {
+  U.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, BigInt(U.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)) | 0x80n /* WS_EX_TOOLWINDOW */);
+}
 const WS_EX_TOOLWINDOW = 0x80;
 const WS_EX_APPWINDOW = 0x40000;
 /** Like a tool window, off the taskbar unless it also has WS_EX_APPWINDOW (Microsoft's taskbar rules). */

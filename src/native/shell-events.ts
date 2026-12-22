@@ -36,6 +36,8 @@ const WATCHES = {
   search: { reg: "Software\\Microsoft\\Windows\\CurrentVersion\\Search" },
   personalize: { reg: "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize" },
   dwm: { reg: "Software\\Microsoft\\Windows\\DWM" },
+  // The wallpaper in use, also as a slideshow turns it.
+  desktop: { reg: "Control Panel\\Desktop" },
   notifyIcons: { reg: "Control Panel\\NotifyIconSettings", subtree: true },
   notifications: { dir: `${process.env.LOCALAPPDATA}\\Microsoft\\Windows\\Notifications` },
   // The local logs the AI widgets read (ai-usage.ts): Claude Code transcripts, Codex sessions, OpenCode's database.

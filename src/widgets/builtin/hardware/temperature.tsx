@@ -11,7 +11,7 @@ import { Metric, amber } from "./shared";
 import { t, language } from "../../../i18n";
 /** Temperature colour: green, amber from 70 °C (or the driver's warning level), red from 85 °C. */
 const heatTone = (celsius: number, warningC = 0) =>
-  celsius >= (warningC > 0 ? Math.min(warningC, 85) : 85) ? ui.danger : celsius >= 70 ? amber : ui.green;
+  celsius >= (warningC > 0 ? Math.min(warningC, 85) : 85) ? ui.danger : celsius >= 70 ? amber() : ui.green;
 
 const degrees = (celsius: number) => `${Math.round(celsius)}°`;
 

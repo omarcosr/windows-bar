@@ -1,7 +1,7 @@
 import { status, statusPoller, toggleMute } from "../../../services/status";
 import { actions, micPoller, toggleMicMute } from "../../../services/actions-state";
 import { launch } from "../../../services/windows";
-import { ui } from "../../../theme";
+import { ui, LIGHT_TEXT } from "../../../theme";
 import { HoverTip } from "../../../menu/hover-tip";
 import { RoundButton, Tile } from "../../ui";
 import { defineWidget } from "../../types";
@@ -42,14 +42,14 @@ export default defineWidget({
     return (
       <Tile padding={{ left: 6, right: 6 }} gap={6}>
         <HoverTip id={id("mic")} tip={() => [`${actions.micDevice || t("widgets.actions.microphone.microphone")}: ${actions.micMuted ? t("widgets.actions.microphone.muted") : t("widgets.actions.microphone.on")}`]} disabled={preview}>
-          <RoundButton size={size} background={micMuted ? ui.danger : "#2a2a2e"} onClick={() => !preview && toggleMicMute()}>
-            <Glyph code={micMuted ? G.micOff : G.mic} size={15} />
+          <RoundButton size={size} background={micMuted ? ui.danger : undefined} onClick={() => !preview && toggleMicMute()}>
+            <Glyph code={micMuted ? G.micOff : G.mic} size={15} color={micMuted ? LIGHT_TEXT : undefined} />
           </RoundButton>
         </HoverTip>
         {ctx.config.speakerButton ? (
           <HoverTip id={id("speaker")} tip={() => [status.muted ? t("widgets.actions.microphone.unmute") : t("widgets.actions.microphone.muteSound")]} disabled={preview}>
-            <RoundButton size={size} background={status.muted && !preview ? ui.danger : "#2a2a2e"} onClick={() => !preview && toggleMute()}>
-              <Glyph code={volumeGlyph(preview ? 60 : status.volume, !preview && status.muted)} size={15} />
+            <RoundButton size={size} background={status.muted && !preview ? ui.danger : undefined} onClick={() => !preview && toggleMute()}>
+              <Glyph code={volumeGlyph(preview ? 60 : status.volume, !preview && status.muted)} size={15} color={status.muted && !preview ? LIGHT_TEXT : undefined} />
             </RoundButton>
           </HoverTip>
         ) : null}

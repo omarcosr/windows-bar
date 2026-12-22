@@ -43,7 +43,7 @@ Requisitos: Windows 11, 64 bits.
 | Reordenar apps | Arraste o ícone. |
 | Ver as janelas de um app | Passe o mouse no ícone. |
 | Menu Iniciar | Clique no botão do Windows; clique direito abre o menu de sistema (como o Win+X). |
-| Adicionar, remover e reordenar widgets | Clique direito em qualquer área vazia da barra → **Widgets…**. |
+| Adicionar, remover e reordenar widgets | Clique direito em uma área vazia → **Configurações da barra…** → **Na barra** ou **Adicionar**. |
 | Configurações da barra | Clique direito em uma área vazia → **Configurações da barra…**. |
 | Menu de um widget (mover, remover) | Clique direito no widget. |
 | Fechar o WindowsBar | Clique direito em uma área vazia → **Sair do WindowsBar**. |
@@ -63,18 +63,19 @@ Requisitos: Windows 11, 64 bits.
 
 Em **Configurações** você ajusta:
 
-- **Aparência**: estilo (flutuante ou barra inteira), altura, cantos, opacidade e espaço entre widgets.
-- **Posição**: alinhamento, distância da borda e reserva de espaço para as janelas maximizadas.
-- **Cor**: o fundo da barra pode seguir a cor do app aberto, com animação.
-- **Efeito ao passar o mouse**: tipo, intensidade, velocidade e cor do brilho.
-- **Ícones e janelas**: tamanho dos ícones, indicador de app aberto, ícones empilhados, comportamento do clique e preview.
-- **Sistema**: idioma (por padrão segue o Windows: português se o Windows estiver em português, senão inglês), iniciar com o Windows, atualizações automáticas e restaurar os padrões.
+- **Aparência**: formato (flutuante ou barra inteira) e material, escolhidos por imagem: padrão ou de vidro (Cristal, escuro na cor do wallpaper; Gelo, claro e fosco; Fumê, quase preto), **Pérola** (branca, com as cores da madrepérola correndo devagar) e **Pérola negra** (grafite acetinado), ou **Luz**, um vidro quase preto que se acende na cor do app em uso, da capa da música e onde o mouse passa (cada luz liga e desliga, com intensidade), com ajuste de brilho, fosco, refração e cores na borda; altura, cantos, tamanho dos ícones e espaço entre widgets. Menus e painéis acompanham a cor.
+- **Posição**: alinhamento, distância da borda, reserva de espaço para as janelas maximizadas, faixa em volta do dock (ou a barra inteira) na cor do app aberto e ocultar automaticamente.
+- **Ícones e janelas**: movimento suave ou elástico (com a elasticidade que você quiser), efeito ao passar o mouse, luz ao passar o mouse nos blocos (efeito, cor, intensidade e velocidade), linha de app aberto, ícones empilhados, comportamento do clique, miniaturas e menus que surgem suavemente.
+- **Avisos**: como o ícone de um app pede sua atenção.
+- **Sistema**: idioma (por padrão segue o Windows: português se o Windows estiver em português, senão inglês), abrir com o Windows, atualizações automáticas e restaurar os padrões.
+- **Na barra**: ordem e opções de cada widget que está na barra.
+- **Adicionar**: todos os widgets, com busca e categorias.
 
 A configuração fica em `%APPDATA%\windows-bar\config.json`.
 
 ## Atualizações
 
-O WindowsBar procura novas versões um minuto depois de abrir e a cada 6 horas. Na maioria das versões o download é só o código do app (algumas centenas de KB), sem baixar o executável inteiro de novo. Com **Baixar atualizações automaticamente** ligado, a nova versão é baixada e verificada (assinatura digital) em segundo plano e instalada quando você clicar em **Reiniciar e atualizar** em **Configurações da barra → Sistema**. Também dá para procurar na hora pelo ícone do WindowsBar na bandeja → **Procurar atualizações**.
+O WindowsBar procura novas versões um minuto depois de abrir e a cada 6 horas. Na maioria das versões o download é só o código do app (algumas centenas de KB), sem baixar o executável inteiro de novo. Com **Baixar atualizações sozinho** ligado, a nova versão é baixada e verificada (assinatura digital) em segundo plano e instalada quando você clicar em **Reiniciar e atualizar** em **Configurações da barra → Sistema**. Também dá para procurar na hora pelo ícone do WindowsBar na bandeja → **Procurar atualizações**.
 
 ## Desinstalar
 

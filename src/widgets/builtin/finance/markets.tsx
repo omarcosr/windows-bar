@@ -25,7 +25,7 @@ import {
   type StockChange,
   type StockRange,
 } from "../../../services/finance-providers";
-import { numeric, ui } from "../../../theme";
+import { numeric, ui, veil } from "../../../theme";
 import { Tile } from "../../ui";
 import { FluentGlyph } from "../../../menu/dock-menu";
 import { defineWidget } from "../../types";
@@ -529,7 +529,7 @@ export const watchlist = defineWidget<WatchConfig, WatchState>({
                 padding: { left: 4, right: 4, top: 1, bottom: 1 },
                 radius: 4,
                 cursor: preview ? "default" : "pointer",
-                hover: preview ? undefined : { background: "rgba(255,255,255,0.07)" },
+                hover: preview ? undefined : { background: veil(0.07) },
               }}
             >
               <Row style={{ align: "center", gap: 4 }}>

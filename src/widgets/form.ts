@@ -13,3 +13,35 @@ export function setFullForm(on: boolean) {
 export function fullForm() {
   return full;
 }
+
+let dark = false;
+
+/** Set the same way: the window being rendered shows widgets on the central's dark cards, whatever the bar is made of. */
+export function setDarkCards(on: boolean) {
+  dark = on;
+  paper = false;
+}
+
+let paper = false;
+
+/** Set the same way, after setDarkCards: the window being rendered is painted in a light colour. */
+export function setPaper(on: boolean) {
+  paper = on;
+}
+
+export const onPaper = () => paper;
+
+/** Draws `draw` in the bar's own colours, for a picture of the bar in the central. */
+export function asOnBar<T>(draw: () => T): T {
+  const was = dark;
+  dark = false;
+  try {
+    return draw();
+  } finally {
+    dark = was;
+  }
+}
+
+export function darkCards() {
+  return dark;
+}

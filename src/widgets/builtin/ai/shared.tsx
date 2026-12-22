@@ -32,7 +32,7 @@ export const brand = {
 export type Brand = keyof typeof brand;
 
 /** Meter colour after how much of the window is gone. */
-export const tone = (used: number) => (used >= 90 ? ui.danger : used >= 70 ? "#ff9f0a" : ui.green);
+export const tone = (used: number) => (used >= 90 ? ui.danger : used >= 70 ? ui.amber : ui.green);
 
 /**
  * The next moment a "resets in" label (resetLabel) changes, over every reset time in `aiUsage`:
@@ -113,7 +113,7 @@ export function StatusLine(props: { usage: LimitUsage | LocalUsage }) {
   const u = props.usage;
   const text = u.status === "loading" ? t("widgets.ai.shared.loading") : u.note || (u.status === "error" ? t("widgets.ai.shared.unavailable") : "");
   return (
-    <Text size={10} color={u.status === "expired" ? "#ff9f0a" : ui.muted} style={tight()}>
+    <Text size={10} color={u.status === "expired" ? ui.amber : ui.muted} style={tight()}>
       {text}
     </Text>
   );

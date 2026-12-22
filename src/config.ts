@@ -10,9 +10,29 @@ export interface WidgetInstance {
   config: Record<string, unknown>;
 }
 
-export type HoverEffect = "zoom" | "macos" | "lift" | "glow" | "highlight" | "none";
+export type HoverEffect = "zoom" | "macos" | "wave" | "lift" | "glow" | "highlight" | "none";
+
+/**
+ * What the bar is made of: "default" is the plain bar (or its acrylic), the others are cut glass
+ * (src/glass); "light" is a near-black one lit in the colours of what is on it (widgets/lights.tsx),
+ * "pearl" and "pearlDark" mother-of-pearl (glass/pearl.tsx).
+ */
+export type BarMaterial = "default" | "crystal" | "ice" | "smoke" | "light" | "pearl" | "pearlDark";
+
+type GlassOptions = Pick<DockConfig, "glassRefraction" | "glassDispersion" | "glassLight" | "glassFrost">;
+
+/** The options each glass starts from. */
+export const glassPresets: Record<Exclude<BarMaterial, "default" | "pearl" | "pearlDark">, GlassOptions> = {
+  crystal: { glassRefraction: 20, glassDispersion: 60, glassLight: 100, glassFrost: 100 },
+  ice: { glassRefraction: 12, glassDispersion: 35, glassLight: 105, glassFrost: 100 },
+  light: { glassRefraction: 10, glassDispersion: 0, glassLight: 60, glassFrost: 100 },
+  smoke: { glassRefraction: 15, glassDispersion: 45, glassLight: 85, glassFrost: 100 },
+};
 
 export type GlowColor = "accent" | "white" | "blue" | "purple" | "green" | "orange";
+
+/** What a widget, a tray icon or a media button wears under the pointer. */
+export type BlockHover = "soft" | "plate" | "outline" | "glow" | "none";
 
 export type DockMode = "floating" | "full";
 
@@ -67,7 +87,7 @@ export const attentionPresets: Record<Exclude<AttentionStyle, "custom">, Attenti
 };
 
 export interface DockConfig {
-  version: 1;
+  version: 2;
   widgets: WidgetInstance[];
   /** Reserve a strip at the bottom of the screen so maximized windows stop above the dock. */
   reserveSpace: boolean;
@@ -87,6 +107,20 @@ export interface DockConfig {
   hoverSpeed: number;
   /** Colour of the glow effect: Windows' accent colour or a fixed one. */
   glowColor: GlowColor;
+  /** How the widgets, the tray icons and the media buttons answer the pointer. */
+  blockHover: BlockHover;
+  /** Its colour; "auto" is lighter than what is under it. */
+  blockHoverColor: GlowColor | "auto";
+  /** Its strength, in % of the default (25–200). */
+  blockHoverIntensity: number;
+  /** Duration of its fade, in ms. */
+  blockHoverSpeed: number;
+  /** Menus, flyouts and previews fade in as they come out of the bar (off: they appear at once). */
+  fadePopups: boolean;
+  /** "elastic": icons, the plate of the app in front, menus and previews move on springs. */
+  motion: "smooth" | "elastic";
+  /** How springy that is, in % (0–100). */
+  elasticity: number;
   /** Icons sink a little while pressed. */
   pressEffect: boolean;
   /** App, Start and tray icon size in % of the size that fits the bar height (70–130). */
@@ -97,6 +131,29 @@ export interface DockConfig {
   opacity: number;
   /** The bar blurs what is behind it (acrylic, like the taskbar) while Windows' transparency effects are on. */
   acrylic: boolean;
+  material: BarMaterial;
+  /** The "light" bar: the app in front lights its plate and the bar's top edge in its icon's colour. */
+  appLight: boolean;
+  /** The music lights the bar in its cover's colour. */
+  songLight: boolean;
+  /** The bar's top edge shines where the pointer is. */
+  pointerLight: boolean;
+  /** Strength of those lights, in % (0–200). */
+  lightStrength: number;
+  /** The glass bends the wallpaper behind the bar (where the bar reserves its strip); off, it only shines over the bar's background. */
+  glassWallpaper: boolean;
+  /** How far the glass bends what is behind it, in logical px (0–40). */
+  glassRefraction: number;
+  /** How far apart its edge splits the colours, in % (0–300). */
+  glassDispersion: number;
+  /** Strength of its reflections, in % (0–200). */
+  glassLight: number;
+  /** How frosted it is, in % (0–100). */
+  glassFrost: number;
+  /** Pearl: how much of what is behind it shows through, in % (0–100). */
+  pearlClear: number;
+  /** Pearl: strength of its colours, in % (0–100). */
+  pearlColour: number;
   /** The dock slides away when the pointer leaves and comes back at the screen edge; no space is reserved. */
   autoHide: boolean;
   /** How long the pointer stays at the screen edge before the hidden dock comes back, in ms. */
@@ -158,7 +215,7 @@ export const configDir = appConfigDirectory("windows-bar");
 const configPath = join(configDir, "config.json");
 
 export const defaultConfig = (): DockConfig => ({
-  version: 1,
+  version: 2,
   reserveSpace: true,
   hideNativeTaskbar: false,
   stripFollowsApp: true,
@@ -168,6 +225,15 @@ export const defaultConfig = (): DockConfig => ({
   showDesktop: true,
   opacity: 1,
   acrylic: true,
+  material: "default",
+  appLight: true,
+  songLight: true,
+  pointerLight: true,
+  lightStrength: 100,
+  glassWallpaper: true,
+  ...glassPresets.crystal,
+  pearlClear: 55,
+  pearlColour: 60,
   autoHide: false,
   autoHideShowDelay: 0,
   autoHideHideDelay: 400,
@@ -179,7 +245,14 @@ export const defaultConfig = (): DockConfig => ({
   hoverIntensity: 100,
   hoverSpeed: 170,
   glowColor: "accent",
+  blockHover: "soft",
+  blockHoverColor: "auto",
+  blockHoverIntensity: 100,
+  blockHoverSpeed: 140,
+  motion: "smooth",
+  elasticity: 60,
   pressEffect: true,
+  fadePopups: false,
   bottomMargin: 8,
   align: "system",
   cornerRadius: 18,
@@ -208,8 +281,12 @@ export const defaultConfig = (): DockConfig => ({
 function load(): DockConfig {
   try {
     if (existsSync(configPath)) {
-      const parsed = JSON.parse(readFileSync(configPath, "utf8").replace(/^\uFEFF/, "")) as Partial<DockConfig>;
-      return { ...defaultConfig(), ...parsed, version: 1 };
+      const parsed = JSON.parse(readFileSync(configPath, "utf8").replace(/^\uFEFF/, "")) as Partial<Omit<DockConfig, "version">> & { version?: number };
+      const loaded: DockConfig = { ...defaultConfig(), ...parsed, version: 2 };
+      // Before version 2 the height of a floating dock held its margins: the dock keeps its size.
+      // It was never under 32 px: less would turn into 0, the taskbar's height.
+      if ((parsed.version ?? 1) < 2 && loaded.barHeight && loaded.mode === "floating" && loaded.reserveSpace && !loaded.autoHide) loaded.barHeight = Math.max(32, loaded.barHeight - 2 * loaded.bottomMargin);
+      return loaded;
     }
   } catch (error) {
     console.error("[config] could not read", configPath, error);
@@ -262,10 +339,23 @@ export function reservesSpace() {
   return config.reserveSpace && !config.autoHide;
 }
 
+/** The bar is made of glass. */
+export function glassBar() {
+  return config.material === "crystal" || config.material === "ice" || config.material === "smoke" || lightBar() || pearlBar();
+}
+
+/** The bar that carries lights. */
+export const lightBar = () => config.material === "light";
+
+export const pearlDark = () => config.material === "pearlDark";
+/** The bar of mother-of-pearl. */
+export const pearlBar = () => config.material === "pearl" || pearlDark();
+
 /** The dock paints the colour of the app in front: the floating dock's strip, or the full bar itself. */
 export function followsAppColor() {
   if (!reservesSpace()) return false;
-  return config.mode === "full" ? config.fullFollowsApp : config.stripFollowsApp;
+  // Pearl has colours of its own.
+  return config.mode === "full" ? config.fullFollowsApp && !pearlBar() : config.stripFollowsApp;
 }
 
 export function newInstanceId(type: string) {

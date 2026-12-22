@@ -96,7 +96,7 @@ const geminiWidget = defineWidget({
                   {t("widgets.providers2.local.noQuotaReported")}
                 </Text>
               ) : (
-                <Text size={10} color={u.status === "expired" ? "#ff9f0a" : ui.muted} style={tight()}>
+                <Text size={10} color={u.status === "expired" ? ui.amber : ui.muted} style={tight()}>
                   {u.status === "loading" ? t("widgets.providers2.local.loading") : u.note || t("widgets.providers2.local.unavailable2")}
                 </Text>
               )}

@@ -100,10 +100,10 @@ const nowCompact = defineWidget({
   View({ state, preview }) {
     const t = track(preview, state.progress);
     return (
-      <Tile icon={<RoundButton onClick={mediaControls.playPause} background={ui.blue}>{t.playing ? glyphs.pause(14) : glyphs.play(14)}</RoundButton>} width={176} padding={{ left: 10, right: (ui.tile.height - ui.tile.control) / 2 }}>
+      <Tile icon={<RoundButton onClick={mediaControls.playPause} background={ui.blue}>{t.playing ? glyphs.pause(14, "#fff") : glyphs.play(14, "#fff")}</RoundButton>} width={176} padding={{ left: 10, right: (ui.tile.height - ui.tile.control) / 2 }}>
         <TrackText title={t.title} artist={t.artist} open={t.active && !preview ? () => openPlayer() : undefined} />
         <RoundButton onClick={mediaControls.playPause} background={ui.blue}>
-          {t.playing ? glyphs.pause(14) : glyphs.play(14)}
+          {t.playing ? glyphs.pause(14, "#fff") : glyphs.play(14, "#fff")}
         </RoundButton>
       </Tile>
     );
@@ -176,7 +176,7 @@ const nowBar = defineWidget({
       </Text>
     );
     return (
-      <Tile icon={<RoundButton onClick={mediaControls.playPause} background={ui.blue}>{t.playing ? glyphs.pause(14) : glyphs.play(14)}</RoundButton>} width={250} padding={{ left: 10, right: (ui.tile.height - ui.tile.control) / 2 }} gap={6}>
+      <Tile icon={<RoundButton onClick={mediaControls.playPause} background={ui.blue}>{t.playing ? glyphs.pause(14, "#fff") : glyphs.play(14, "#fff")}</RoundButton>} width={250} padding={{ left: 10, right: (ui.tile.height - ui.tile.control) / 2 }} gap={6}>
         <Column style={{ flex: 1, gap: 4, minWidth: 0 }}>
           {open ? (
             <Pressable onClick={open} focusable={false} style={{ minWidth: 0, cursor: "pointer", opacity: 1, hover: { opacity: 0.75 }, transition: { opacity: { duration: 120, easing: "easeOut" } } }}>
@@ -211,7 +211,7 @@ const nowBar = defineWidget({
         </Column>
         <Row style={{ gap: 5, align: "center" }}>
           <RoundButton onClick={mediaControls.playPause} background={ui.blue}>
-            {t.playing ? glyphs.pause(14) : glyphs.play(14)}
+            {t.playing ? glyphs.pause(14, "#fff") : glyphs.play(14, "#fff")}
           </RoundButton>
           <RoundButton onClick={mediaControls.next}>{glyphs.next(13)}</RoundButton>
         </Row>

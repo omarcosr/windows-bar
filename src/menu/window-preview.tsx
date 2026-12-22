@@ -1,7 +1,8 @@
 
-import { Image, Pressable, Row, Text, View, Window, darkTheme, peekWindow, setWindowPeek, store, windowThumbnail, type AppHandle, type ScreenInfo, type WindowThumbnail } from "@tarve/core";
+import { Image, Pressable, Row, Text, View, Window, peekWindow, setWindowPeek, store, windowThumbnail, type AppHandle, type ScreenInfo, type WindowThumbnail } from "@tarve/core";
 import { config } from "../config";
 import { FluentGlyph } from "./dock-menu";
+import { barTheme, MARGIN, createPopup, popupFrame, popupHover, popupSurface } from "./popup";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { onShellEvent } from "../native/shell-events";
@@ -12,14 +13,13 @@ import {
   foregroundWindow,
   
   visibleFrame,
-  windowRect,
   type HWND,
   clientRectInWindow, mouseHoverTime } from "../native/win32";
 import { popupSystemMenu } from "../native/system-menu";
 import { readUserValue } from "../native/shell-item";
 import { iconFor } from "../services/icons";
 import { desktop, focusWindow, scheduleRefresh } from "../services/windows";
-import { ui } from "../theme";
+import { ui, veil, onWhite } from "../theme";
 import { thumbBars, thumbButtonImage, type ThumbBar, type ThumbButton } from "../services/taskbar-host";
 import { clickThumbButton, windowAlive } from "../native/tray-host";
 
@@ -101,11 +101,11 @@ function ThumbBarRow(props: { hwnd: HWND }) {
                 style={{
                   width: BAR_BUTTON_W,
                   height: BAR_BUTTON_H,
-                  radius: 4,
+                  radius: 7,
                   align: "center",
                   justify: "center",
                   opacity: b.flags & 0x1 ? 0.4 : 1,
-                  hover: inert || b.flags & 0x4 ? {} : { background: "rgba(255,255,255,0.12)" },
+                  hover: inert || b.flags & 0x4 ? {} : { background: veil(0.12) },
                 }}
               >
                 {image ? <Image src={image.src} width={size} height={size} fit="contain" style={{ radius: 0 }} /> : null}
@@ -134,6 +134,7 @@ const preview = store({
   scale: 1,
 });
 
+const popup = createPopup();
 let handle: AppHandle | undefined;
 /** The window in front before a click opened the list: it gets the keyboard back when the list goes. */
 let beforeList: HWND | null = null;
@@ -253,15 +254,15 @@ function CloseButton(props: { hwnd: HWND }) {
         // Windows 11's thumbnail close button: a small square with the ChromeClose glyph, red on hover.
         width: 24,
         height: 24,
-        radius: 4,
+        radius: 7,
         align: "center",
         justify: "center",
         opacity: 0,
         groupHover: { opacity: 1 },
-        hover: { background: "#c42b1c" },
+        hover: { background: onWhite() ? "rgba(196,43,28,0.3)" : "#c42b1c" },
       }}
     >
-      <FluentGlyph code={0xe8bb} size={10} color="#ffffff" />
+      <FluentGlyph code={0xe8bb} size={10} />
     </Pressable>
   );
 }
@@ -353,10 +354,10 @@ function Card(props: { hwnd: HWND; title: string; exe: string; width: number }) 
         height: cardHeight(),
         padding: CARD_PAD,
         gap: CARD_PAD,
-        radius: 8,
+        radius: 9,
         cursor: "pointer",
         group: true,
-        hover: { background: "rgba(255,255,255,0.08)" },
+        ...popupHover(),
       }}
     >
       <Row style={{ height: HEADER, align: "center", gap: 8 }}>
@@ -393,10 +394,10 @@ function ListRow(props: { hwnd: HWND; title: string; exe: string }) {
         direction: "row",
         align: "center",
         gap: 10,
-        radius: 6,
+        radius: 9,
         cursor: "pointer",
         group: true,
-        hover: { background: "rgba(255,255,255,0.08)" },
+        ...popupHover(),
       }}
     >
       {icon ? <Image src={icon} width={16} height={16} fit="contain" style={{ radius: 0 }} /> : null}
@@ -424,23 +425,19 @@ function PreviewView() {
       backdrop="transparent"
       visible={false}
       chrome="none"
-      theme={darkTheme}
-      style={{ background: "rgba(0,0,0,0)" }}
+      theme={barTheme()}
+      style={popupFrame}
     >
       <View
         onPointerMove={checkPointer}
         onPointerLeave={checkPointer}
         onSize={() => layout()}
-        style={{
+        style={popupSurface({
           alignSelf: "start",
           direction: preview.list ? "column" : "row",
           gap: preview.list ? 2 : GAP,
           padding: PAD,
-          radius: 12,
-          background: "#1c1c1f",
-          borderWidth: BORDER,
-          borderColor: "rgba(255,255,255,0.09)",
-        }}
+        })}
       >
         {app
           ? windows.map((w, i) =>
@@ -456,16 +453,22 @@ function PreviewView() {
   );
 }
 
-function pointerInsidePreview() {
-  if (!hwnd || !shown) return false;
-  const p = cursorPos();
-  const r = windowRect(hwnd);
-  return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
-}
+const pointerInsidePreview = () => shown && popup.pointerOver();
+
+/** Thumbnails of the app the shown preview leaves: on screen until the next one's cards are. */
+let retired: typeof thumbs = [];
+/** Bumped by each layout and by hiding: one waiting for its frame then does nothing. */
+let landing = 0;
 
 function clearThumbs() {
-  for (const t of thumbs) t.thumb.dispose();
+  if (shown) retired.push(...thumbs);
+  else for (const t of thumbs) t.thumb.dispose();
   thumbs = [];
+}
+
+function clearRetired() {
+  for (const t of retired) t.thumb.dispose();
+  retired = [];
 }
 
 /**
@@ -550,35 +553,45 @@ function layout() {
   );
   // Centred on the app's icon (anchorX, see centerOf), as the taskbar does, wherever on the icon the pointer was.
   const { x, y } = DockWindow.placePopup(width, height, gap, area, anchorX, 80);
-  const bounds = `${x},${y},${width},${height}`;
-  if (bounds !== placed) {
-    placed = bounds;
-    handle?.setBounds({ x, y, width, height, physical: true });
-  }
-
-  let left = (BORDER + PAD + CARD_PAD) * scale;
-  sources.forEach((source, i) => {
-    const t = thumbs.find((t) => t.source === source);
-    const shape = shapes.get(source);
-    const boxW = widths[i]! * scale;
-    if (t && shape) {
-      const boxH = THUMB_H * scale;
-      const fit = shape.width && shape.height ? Math.min(boxW / shape.width, boxH / shape.height, 1) : 1;
-      const w = (shape.width || boxW) * fit;
-      const h = (shape.height || boxH) * fit;
-      const x0 = left + (boxW - w) / 2;
-      const y0 = (BORDER + PAD + CARD_PAD + HEADER + CARD_PAD) * scale + (boxH - h) / 2;
-      const c = shape.crop;
-      ifAlive(source, () =>
-        t.thumb.update({
-          rect: { x: Math.round(x0), y: Math.round(y0), width: Math.round(x0 + w) - Math.round(x0), height: Math.round(y0 + h) - Math.round(y0) },
-          source: c ? { x: c.left, y: c.top, width: c.right - c.left, height: c.bottom - c.top } : null,
-          visible: !list,
-        }),
-      );
+  const land = () => {
+    const bounds = `${x},${y},${width},${height}`;
+    if (bounds !== placed) {
+      placed = bounds;
+      popup.place({ x, y, width, height }, scale);
     }
-    left += boxW + (CARD_PAD * 2 + GAP) * scale;
-  });
+
+    let left = (MARGIN + BORDER + PAD + CARD_PAD) * scale;
+    sources.forEach((source, i) => {
+      const t = thumbs.find((t) => t.source === source);
+      const shape = shapes.get(source);
+      const boxW = widths[i]! * scale;
+      if (t && shape) {
+        const boxH = THUMB_H * scale;
+        const fit = shape.width && shape.height ? Math.min(boxW / shape.width, boxH / shape.height, 1) : 1;
+        const w = (shape.width || boxW) * fit;
+        const h = (shape.height || boxH) * fit;
+        const x0 = left + (boxW - w) / 2;
+        const y0 = (MARGIN + BORDER + PAD + CARD_PAD + HEADER + CARD_PAD) * scale + (boxH - h) / 2;
+        const c = shape.crop;
+        const rect = { x: Math.round(x0), y: Math.round(y0), width: Math.round(x0 + w) - Math.round(x0), height: Math.round(y0 + h) - Math.round(y0) };
+        ifAlive(source, () =>
+          t.thumb.update({
+            rect,
+            source: c ? { x: c.left, y: c.top, width: c.right - c.left, height: c.bottom - c.top } : null,
+            visible: !list,
+          }),
+        );
+      }
+      left += boxW + (CARD_PAD * 2 + GAP) * scale;
+    });
+    clearRetired();
+  };
+  const mine = ++landing;
+  if (!shown) return land();
+  // DWM moves the window and its pictures at once, the cards come with their next frame: all together.
+  // Answered once the cards are with the window's thread; a frame is announced as it starts, so the
+  // second one from there comes with the first on screen.
+  void handle?.layoutAsync([]).then(() => handle?.requestAnimationFrame(() => handle?.requestAnimationFrame(() => mine === landing && land())));
 }
 
 /**
@@ -624,6 +637,7 @@ function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
 export async function initWindowPreview(app: AppHandle) {
   handle = app.openWindow(PreviewView, { id: "preview", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true, pointerEvents: true });
   await handle.ready;
+  popup.attach(handle);
   // Screens once here, then from the change events: opening a preview needs no round trip for them.
   handle.onScreensChange((list) => (screens = list));
   screens = (await handle.screens()).screens;
@@ -676,7 +690,7 @@ async function prepare(key: string, only: number, still: () => boolean): Promise
 function reveal() {
   if (!preview.key || !handle) return;
   // activation="never": shown without taking the foreground, as the taskbar shows its thumbnails.
-  handle.show();
+  popup.show();
   if (shown) return;
   shown = true;
   surfaceChanged();
@@ -771,10 +785,12 @@ export function hidePreview(now = false) {
   preview.key = "";
   preview.only = 0;
   clearTimeout(leaveTimer);
+  landing++;
   clearThumbs();
+  clearRetired();
   for (const t of staged) t.thumb.dispose();
   staged = [];
-  handle?.hide();
+  popup.hide();
   surfaceChanged();
 }
 

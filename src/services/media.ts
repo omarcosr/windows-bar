@@ -242,8 +242,10 @@ export function openPlayer(appId = media.app) {
 }
 
 /** The player's own icon, as the Windows media flyout shows beside its name and when a track has no artwork. */
-export function playerIcon(appId: string, size: number): ReturnType<typeof iconFor> {
-  if (!appId) return undefined;
-  if (/\.exe$/i.test(appId)) return iconFor(programOf(appId) || appId, size);
-  return iconFor(`shell:AppsFolder\\${appId}`, size);
+export const playerIcon = (appId: string, size: number) => iconFor(playerPath(appId), size);
+
+/** What iconFor and iconColour read that icon from. */
+export function playerPath(appId: string) {
+  if (!appId) return "";
+  return /\.exe$/i.test(appId) ? programOf(appId) || appId : `shell:AppsFolder\\${appId}`;
 }

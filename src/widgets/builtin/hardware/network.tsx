@@ -2,13 +2,13 @@ import { Column, Path, Polyline, Row, Svg, Text, View } from "@tarve/core";
 import { formatRate, network, networkPoller } from "../../../services/hardware-perf";
 import { launch } from "../../../services/windows";
 import { openQuickSettings } from "../../../native/desktop";
-import { numeric, ui } from "../../../theme";
+import { numeric, ui, onWhite } from "../../../theme";
 import { Tile } from "../../ui";
 import { defineWidget } from "../../types";
 
 import { t } from "../../../i18n";
-const DOWN = ui.blue;
-const UP = "#bf5af2";
+const downColor = () => ui.blue;
+const upColor = () => (onWhite() ? "#7f2ab8" : "#bf5af2");
 const DEMO_DOWN = [2, 3, 2.5, 6, 9, 7, 12, 10, 8, 14, 18, 15, 11, 9, 13, 20, 24, 19, 16, 12, 10, 14, 17, 21, 18, 15, 22, 26, 23, 20].map((v) => v * 120_000);
 const DEMO_UP = [1, 1.2, 0.8, 1.5, 2, 1.6, 2.4, 2, 1.8, 2.6, 3, 2.2, 1.9, 1.7, 2.1, 3.2, 3.6, 2.8, 2.4, 2, 1.9, 2.3, 2.7, 3.1, 2.6, 2.2, 3.3, 3.8, 3.1, 2.9].map((v) => v * 60_000);
 
@@ -27,9 +27,9 @@ function Chart(props: { down: readonly number[]; up: readonly number[]; width: n
   const area = down.length > 1 ? `M 0 ${height} L ${down.map((v, i) => pt(v, i, down.length).join(" ")).join(" L ")} L ${width} ${height} Z` : "";
   return (
     <Svg width={width} height={height} viewBox={[0, 0, width, height]}>
-      {area ? <Path d={area} fill={DOWN} fill-opacity={0.22} stroke="none" /> : null}
-      {down.length > 1 ? <Polyline points={line(down)} fill="none" stroke={DOWN} stroke-width={1.4} stroke-linejoin="round" /> : null}
-      {up.length > 1 ? <Polyline points={line(up)} fill="none" stroke={UP} stroke-width={1.4} stroke-linejoin="round" /> : null}
+      {area ? <Path d={area} fill={downColor()} fill-opacity={0.22} stroke="none" /> : null}
+      {down.length > 1 ? <Polyline points={line(down)} fill="none" stroke={downColor()} stroke-width={1.4} stroke-linejoin="round" /> : null}
+      {up.length > 1 ? <Polyline points={line(up)} fill="none" stroke={upColor()} stroke-width={1.4} stroke-linejoin="round" /> : null}
     </Svg>
   );
 }
@@ -75,8 +75,8 @@ export const networkSpeed = defineWidget({
       <Tile width={176} padding={{ left: 10, right: 10 }} gap={8} onClick={openQuickSettings}>
         <Chart down={down} up={up} width={64} height={h} />
         <Column style={{ gap: 1, flex: 1 }}>
-          <Rate arrow="↓" color={DOWN} value={demo ? DEMO_DOWN[DEMO_DOWN.length - 1]! : network.down} />
-          <Rate arrow="↑" color={UP} value={demo ? DEMO_UP[DEMO_UP.length - 1]! : network.up} />
+          <Rate arrow="↓" color={downColor()} value={demo ? DEMO_DOWN[DEMO_DOWN.length - 1]! : network.down} />
+          <Rate arrow="↑" color={upColor()} value={demo ? DEMO_UP[DEMO_UP.length - 1]! : network.up} />
         </Column>
       </Tile>
     );

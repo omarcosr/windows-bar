@@ -31,6 +31,8 @@ Com Tarve 0.13.2, a confirmação do pack é responsabilidade do pack host: saí
 
 No workflow manual, selecione o input **runtime**; tags usam `bun`. Cópias instaladas de versões txiki baixam o executável inteiro (~100 MB) na primeira atualização para Bun. O runner instala Bun, Node 26.10.0 e txiki 26.6.0. A troca de runtime descreve a seleção esperada do updater; instalação e migração reais ainda não foram homologadas. Consulte os resultados automatizados com Tarve 0.13.2 e as validações humanas pendentes em [STEP7-RUNTIME-TESTS.md](STEP7-RUNTIME-TESTS.md#tarve-0132) antes de distribuir qualquer runtime.
 
+O pack não troca o executável. Quando a mudança está no próprio exe (como o commit de pilha gravado por `scripts/stack-commit.ts`), publique uma vez com `--full-exe` (no Actions, a opção **full_exe** do Run workflow; a tag não a oferece): sem pack no manifesto, as cópias instaladas baixam o executável inteiro.
+
 Para testar contra um servidor local: `bun run release 0.2.0 --out <pasta> --base-url http://localhost:8765/`, sirva `<pasta>\updates` e rode a cópia instalada com `WINDOWSBAR_UPDATE_URL=http://localhost:8765/latest.json`; `WindowsBar.exe --update` procura, baixa e instala na hora.
 
 Ensaio local dos três runtimes, verificações e limitações: [STEP8-RELEASE-TESTS.md](STEP8-RELEASE-TESTS.md).

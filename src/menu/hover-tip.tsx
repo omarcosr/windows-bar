@@ -1,11 +1,13 @@
-import { Text, View, Window, darkTheme, store, type AppHandle, type Child, type ScreenInfo } from "@tarve/core";
+import { Text, View, Window, store, type AppHandle, type Child, type ScreenInfo } from "@tarve/core";
 import { dockUi, widgetDrag } from "../dock/state";
 import { POPUP_RENDERER } from "../dock/surfaces";
 import { DockWindow } from "../native/dock-window";
 import { menuOpen } from "./dock-menu";
+import { barTheme, createPopup, popupFrame, popupSurface } from "./popup";
 import { previewOpen } from "./window-preview";
 import { dockVertical } from "../services/taskbar-prefs";
 import { mouseButtonDown } from "../native/win32";
+import { ui } from "../theme";
 
 /**
  * The small info popup the Windows taskbar shows over the clock, network, volume, battery,
@@ -19,6 +21,7 @@ const GAP = 8;
 
 const tip = store({ lines: [] as string[] });
 
+const popup = createPopup();
 let handle: AppHandle | undefined;
 let anchor = "";
 let source: (() => string[]) | null = null;
@@ -49,27 +52,24 @@ function TipView() {
       backdrop="transparent"
       visible={false}
       chrome="none"
-      theme={darkTheme}
-      style={{ background: "rgba(0,0,0,0)" }}
+      theme={barTheme()}
+      style={popupFrame}
     >
       <View
         onSize={({ borderBox }) => {
           size = { width: borderBox.width, height: borderBox.height };
           if (shown) place();
         }}
-        style={{
+        style={popupSurface({
           alignSelf: "start",
           shrink: 0,
           gap: 3,
-          padding: { left: 10, right: 10, top: 7, bottom: 8 },
-          radius: 8,
-          background: "#2b2b2d",
-          borderWidth: 1,
-          borderColor: "rgba(255,255,255,0.09)",
-        }}
+          padding: { left: 11, right: 11, top: 7, bottom: 8 },
+          radius: 10,
+        })}
       >
         {tip.lines.map((line, i) => (
-          <Text key={i} size={12} color={i === 0 ? "#ffffff" : "#c9c9ce"} style={{ whiteSpace: "nowrap" }}>
+          <Text key={i} size={12} color={i === 0 ? ui.text : ui.muted} style={{ whiteSpace: "nowrap" }}>
             {line}
           </Text>
         ))}
@@ -90,11 +90,12 @@ function place() {
     const x = Math.round(Math.min(Math.max(rect.x + rect.width / 2 - width / 2, area.x), area.x + area.width - width));
     const above = rect.y - gap - height;
     const y = above >= area.y ? above : rect.y + rect.height + gap;
-    handle.setBounds({ x, y, width, height, physical: true });
+    popup.place({ x, y, width, height }, scale);
     return;
   }
-  const { x, y } = DockWindow.placePopup(width, height, gap, area, DockWindow.nodeCenter(anchor) ?? cursorX);
-  handle.setBounds({ x, y, width, height, physical: true });
+  const center = DockWindow.nodeCenter(anchor) ?? cursorX;
+  const { x, y } = DockWindow.placePopup(width, height, gap, area, center);
+  popup.place({ x, y, width, height }, scale);
 }
 
 function blocked() {
@@ -136,7 +137,7 @@ async function open(id: string, get: () => string[]) {
     if (anchor !== id || source !== get || blocked()) return;
     shown = true;
     place();
-    handle?.show();
+    popup.show();
     startRefresh();
   }, 30);
 }
@@ -149,7 +150,7 @@ function close() {
   anchorRect = null;
   if (!shown) return;
   shown = false;
-  handle?.hide();
+  popup.hide();
 }
 
 /** Puts the tip away now (a click, a menu); it stays away until the pointer leaves that node. */
@@ -191,6 +192,7 @@ export function hoverTipAt(id: string, get: () => string[], hovered: boolean, re
 export async function initHoverTip(app: AppHandle) {
   handle = app.openWindow(TipView, { id: "tip", renderer: POPUP_RENDERER, closeBehavior: "hide" });
   await handle.ready;
+  popup.attach(handle);
 }
 
 let refreshTimer: ReturnType<typeof setInterval> | undefined;

@@ -3,7 +3,7 @@ import { HoverTip } from "../../../menu/hover-tip";
 import { openNotificationCenter } from "../../../native/desktop";
 import { formatDate, formatDayMonth } from "../../../native/locale-format";
 import { clockTip } from "../../../services/clock-tooltip";
-import { lineBox, numeric, ui } from "../../../theme";
+import { lineBox, numeric, ui, risen, onWhite, LIGHT_TEXT } from "../../../theme";
 import { Tile, compactView } from "../../ui";
 import { defineWidget } from "../../types";
 import { Colon, SegmentDigit, clockMenu, clockParts, clockState, hourFormatSetting, monthName, timeText, weekdayName, type HourFormat } from "./shared";
@@ -56,16 +56,18 @@ export const clock = defineWidget({
     const now = state.now;
     // Compact (side-edge column): the time over day and month, as Windows' vertical taskbar clock.
     const compact = compactView(preview);
-    const big = compact ? ui.tile.lines.primary : Math.round(ui.tile.height * (ctx.config.showDate ? 0.4 : 0.5));
+    // Over the date it is a line like its neighbours', so their baselines meet; alone it is larger.
+    const lines = ui.tile.lines;
+    const big = compact || ctx.config.showDate ? lines.primary : Math.round(ui.tile.height * 0.5);
     return (
       <HoverTip id={`tip:${ctx.instanceId}`} tip={clockTip} disabled={preview}>
         <Tile padding={{ left: 12, right: 12 }} onClick={openNotificationCenter}>
-          <Column style={{ align: "center", gap: 0 }}>
-            <Text size={big} weight={700} color={ui.text} style={{ ...numeric, lineHeight: 1.05 }}>
+          <Column style={{ align: "center", gap: lines.gap, ...(ctx.config.showDate ? risen() : {}) }}>
+            <Text size={big} weight={600} color={ui.text} style={{ ...numeric, lineHeight: lines.lineHeight }}>
               {timeText(now, ctx.config.hourFormat as HourFormat, { seconds: ctx.config.showSeconds && !compact })}
             </Text>
             {ctx.config.showDate ? (
-              <Text size={ui.tile.lines.secondary - 1} weight={500} color={ui.muted} style={{ ...numeric, lineHeight: 1.1 }}>
+              <Text size={lines.secondary} color={ui.muted} style={{ ...numeric, lineHeight: lines.lineHeight }}>
                 {compact ? formatDayMonth(now) : dateText(now, String(ctx.config.dateStyle))}
               </Text>
             ) : null}
@@ -82,7 +84,7 @@ function Flap(props: { text: string; h: number }) {
   return (
     <View style={{ width: w, height: props.h, radius: 4, background: "#2a2a2e", align: "center", justify: "center", overflow: "hidden" }}>
       <View style={{ position: "absolute", left: 0, right: 0, top: 0, height: props.h / 2, background: "#323237" }} />
-      <Text size={Math.round(props.h * 0.78)} weight={700} color={ui.text} style={{ ...numeric, lineHeight: 1 }}>
+      <Text size={Math.round(props.h * 0.78)} weight={700} color={LIGHT_TEXT} style={{ ...numeric, lineHeight: 1 }}>
         {props.text}
       </Text>
       <View style={{ position: "absolute", left: 0, right: 0, top: props.h / 2 - 0.5, height: 1, background: "#0c0c0e" }} />
@@ -138,7 +140,7 @@ export const flip = defineWidget({
   },
 });
 
-const segmentColors = { green: ui.green, red: ui.danger, blue: ui.blue, orange: "#ff9f0a" } as const;
+const segmentColors = () => ({ green: ui.green, red: ui.danger, blue: ui.blue, orange: ui.amber });
 
 /** Seven-segment digits with the weekday and the date beside them. */
 export const segment = defineWidget({
@@ -169,7 +171,7 @@ export const segment = defineWidget({
   View({ state, ctx, preview }) {
     const now = state.now;
     const p = clockParts(now, ctx.config.hourFormat as HourFormat);
-    const color = segmentColors[ctx.config.color as keyof typeof segmentColors] ?? ui.green;
+    const color = segmentColors()[ctx.config.color as "green"] ?? ui.green;
     const h = Math.round(ui.tile.height * 0.56);
     const digits = (s: string, size = h) => s.padStart(2, " ").split("").map((c) => <SegmentDigit digit={c} h={size} color={color} />);
     // AM/PM on a third line where three fit inside the tile's border, else after the weekday.
@@ -184,7 +186,7 @@ export const segment = defineWidget({
     );
     return (
       <HoverTip id={`tip:${ctx.instanceId}`} tip={clockTip} disabled={preview}>
-        <Tile icon={stacked} padding={{ left: 10, right: 10 }} gap={8} background="#0a0a0c" onClick={openNotificationCenter}>
+        <Tile icon={stacked} padding={{ left: 10, right: 10 }} gap={8} background={onWhite() ? undefined : "#0a0a0c"} onClick={openNotificationCenter}>
           <Row style={{ gap: 3, align: "center" }}>
             {digits(p.hh)}
             <Colon h={h} color={color} on={!ctx.config.showSeconds || now.getSeconds() % 2 === 0} />

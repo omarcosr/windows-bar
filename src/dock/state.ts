@@ -17,6 +17,15 @@ export const dockUi = store({
   autoHidden: false,
 });
 
+/** The Start button and the apps, in the dock's view. */
+export const DOCK_GROUP = "dock-group";
+/** How far the dock is from its place, in logical px, and how long it takes there (glass/cover.tsx). */
+export const barShift = store({ x: 0, y: 0, ms: 0 });
+const shifted = (transform: string) => ({ transform, transition: { transform: { duration: barShift.ms, easing: "easeInOut" as const } } });
+/** The bar moves off and on the screen's edge; its icons move along it. */
+export const acrossShift = () => shifted(dockVertical() ? `translateX(${barShift.x}px)` : `translateY(${barShift.y}px)`);
+export const alongShift = () => shifted(dockVertical() ? `translateY(${barShift.y}px)` : `translateX(${barShift.x}px)`);
+
 /**
  * A widget being dragged to a new place (dock or gallery list), and the widget under it. `tile`:
  * the drag started on a clickable tile inside the widget (tileDragProps), whose node id is not the

@@ -27,11 +27,12 @@ import {
   tray,
   type TrayIcon,
 } from "../../services/taskbar-host";
+import { inkedIcon } from "../../services/picture-color";
 import { launch, prettyName } from "../../services/windows";
 import { config } from "../../config";
 import { dockEdge, dockVertical } from "../../services/taskbar-prefs";
-import { devicePx, ui } from "../../theme";
-import { HitReach, Tile } from "../ui";
+import { devicePx, ui, veil, onWhite } from "../../theme";
+import { HitReach, HoverGlow, HoverLight, Tile } from "../ui";
 import { HoverTip, hideTip, hoverTip, hoverTipAt } from "../../menu/hover-tip";
 import { defineWidget } from "../types";
 
@@ -183,6 +184,11 @@ function leaveGoneButton(rowIds: string[], prefix: string) {
   hoverTip(`tip:tray:${gone.icon.key}`, () => [], false);
 }
 
+/** Apps give white icons to a dark taskbar: on a white bar those are drawn in ink. */
+const shownIcon = (icon: TrayIcon) => (onWhite() && inkedIcon(icon.image)) || icon.image;
+/** The flyout is a popup, white only on white pearl: on a bar painted in a light app's colour it stays dark. */
+const flyoutIcon = (icon: TrayIcon) => (config.material === "pearl" && inkedIcon(icon.image)) || icon.image;
+
 function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolean; placer?: Placer; id?: string }) {
   const { icon } = props;
   // A version-4 icon without NIF_SHOWTIP draws its own popup (NIN_POPUPOPEN): no standard tooltip.
@@ -207,7 +213,7 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
           // Its gap starts where it is: once the copy is up, the icon folds as the gap opens.
           if (props.placer) trayDrag.slot = props.placer.inline().findIndex((i) => i.key === icon.key);
           // The copy shows exactly over the icon; the icon goes only once it is up (dragGhost.ready).
-          startDragGhost(icon.image, trayIcon(), props.placer ? DockWindow.nodeScreenRect(props.placer.buttonId(icon)) : null);
+          startDragGhost(shownIcon(icon), trayIcon(), props.placer ? DockWindow.nodeScreenRect(props.placer.buttonId(icon)) : null);
         },
         onDragMove: () => {
           moveDragGhost();
@@ -264,9 +270,6 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
   const leaving = trayDrag.leaving === icon.key;
   // Lifted once its copy is up over it: folded away while the gap shows where it goes.
   const lifted = leaving || (trayDrag.key === icon.key && dragGhost.ready && trayDrag.slot >= 0);
-  // As the taskbar's notification icons: hovered, a light plate behind the icon, with no zoom or lift
-  // (the app icons' hover effect); the same as the overflow arrow beside them.
-  const hover: Style = { transition: { background: { duration: 120, easing: "easeOut" } }, hover: { background: "rgba(255,255,255,0.07)" } };
   // The app's own tip text, shown by the taskbar on hover.
   return (
     <HoverTip id={`tip:tray:${icon.key}`} tip={() => tipLines(icon)} disabled={props.preview || popup} side="full">
@@ -295,9 +298,8 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
         // Folded away it draws nothing: at zero width its hover and press backgrounds still left a
         // 1 px line where it was.
         opacity: lifted ? 0 : 1,
-        ...hover,
-        // After the hover effect's own transitions, which would otherwise replace these.
-        transition: { ...hover.transition, ...(lifted ? GAP_MOTION : {}) },
+        group: true,
+        transition: lifted ? GAP_MOTION : undefined,
       }}
     >
       <HitReach
@@ -307,7 +309,10 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
         onHover={props.preview ? undefined : onHover}
         drag={drag}
       />
-      <Image src={icon.image} width={trayIcon()} height={trayIcon()} fit="contain" style={{ radius: 0 }} />
+      {/* As the taskbar's notification icons: a light behind the icon, with no zoom or lift. */}
+      <HoverGlow radius={7} />
+      <HoverLight radius={7} />
+      <Image src={shownIcon(icon)} width={trayIcon()} height={trayIcon()} fit="contain" style={{ radius: 0 }} />
     </Pressable>
     </HoverTip>
   );
@@ -325,7 +330,8 @@ const ARROWS = { bottom: 0xe70e, top: 0xe70d, left: 0xe76c, right: 0xe76b } as c
 /** The icons the open flyout shows; it is refreshed only when this changes (no render loop). */
 let shownOverflow = "";
 const overflowKey = (icons: TrayIcon[], zones: string[]) =>
-  icons.map((i) => `${i.key}\u0001${i.tip}\u0001${i.showTip}\u0001${i.version}`).join("\u0002") + "\u0003" + zones.join("\u0001");
+  // Read by the bar's render too, which so refreshes the flyout once an icon is redrawn in ink.
+  icons.map((i) => `${i.key}\u0001${i.tip}\u0001${i.showTip}\u0001${i.version}\u0001${typeof flyoutIcon(i)}`).join("\u0002") + "\u0003" + zones.join("\u0001");
 
 /**
  * The dock nodes of this tray (the arrow and the icon row) where an icon dragged out of the flyout
@@ -337,7 +343,7 @@ function openOverflow(icons: TrayIcon[], anchor: string, zones: string[]) {
   toggleDockMenu(overflowSpec(icons, zones), anchor);
 }
 
-function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec & { id: string } {
+export function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec & { id: string } {
   // The same flyout as Windows: an icon grid that stays open while you click, so an app that
   // opens on a double click gets both clicks.
   const items: DockMenuItem[] = icons.map((icon, index) => {
@@ -345,7 +351,7 @@ function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec & { id: 
     return {
     key: icon.key,
     label: label(icon),
-    icon: { image: icon.image },
+    icon: { image: flyoutIcon(icon) },
     onSelect: () => {
       hideTip();
       clickTrayIcon(icon, "left", cell());
@@ -372,7 +378,7 @@ function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec & { id: 
             settle();
             trayDrag.key = icon.key;
             // Lifted from its cell: the copy starts exactly over it, at the flyout's icon size.
-            startDragGhost(icon.image, FLYOUT_ICON, gridCellRect(OVERFLOW_MENU, index));
+            startDragGhost(flyoutIcon(icon), FLYOUT_ICON, gridCellRect(OVERFLOW_MENU, index));
           },
           move: () => {
             moveDragGhost();
@@ -558,10 +564,13 @@ export default defineWidget({
             cursor: overflow.length ? "pointer" : "default",
             shrink: 0,
             opacity: overflow.length || trayDrag.key ? 1 : 0.35,
-            background: trayDrag.over ? "rgba(255,255,255,0.12)" : undefined,
-            hover: { background: "rgba(255,255,255,0.07)" },
+            position: "relative",
+            group: true,
+            background: trayDrag.over ? veil(0.12) : undefined,
           }}
         >
+          <HoverGlow radius={7} />
+          <HoverLight radius={7} />
           {/* The taskbar's "Mostrar ícones ocultos" arrow (ChevronUp glyph). */}
           {/* Pointing to where the flyout opens: up, or down / right / left on the other edges. */}
           <FluentGlyph code={preview ? 0xe70e : ARROWS[dockEdge()]} size={12} color={ui.text} />

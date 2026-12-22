@@ -1,4 +1,5 @@
-import { Image, View, Window, darkTheme, store, type AppHandle } from "@tarve/core";
+import { Image, View, Window, store, type AppHandle, type ImageRgbaSource } from "@tarve/core";
+import { barTheme } from "./popup";
 import { cursorPos, raiseTopmost, type HWND } from "../native/win32";
 import { POPUP_RENDERER } from "../dock/surfaces";
 
@@ -20,6 +21,8 @@ const BOX = 40;
 const SHOWN_MS = 34;
 
 const ghost = store({ image: "", size: 20, n: 0 });
+/** What `ghost.image` names; pixels stay out of the store, which would wrap them. */
+let picture: string | ImageRgbaSource = "";
 /** The copy is on screen over the icon: the owner may hide the original now. */
 export const dragGhost = store({ ready: false });
 
@@ -46,7 +49,7 @@ function GhostView() {
       backdrop="transparent"
       visible={false}
       chrome="none"
-      theme={darkTheme}
+      theme={barTheme()}
       style={{ background: "rgba(0,0,0,0)" }}
     >
       <View style={{ flex: 1, align: "center", justify: "center" }}>
@@ -57,7 +60,7 @@ function GhostView() {
             motionFrom={{ transform: "scale(1)" }}
             style={{ transform: "scale(1.12)", transition: { transform: { duration: 200, delay: SHOWN_MS + 10, easing: "easeOut" } } }}
           >
-            <Image src={ghost.image} width={ghost.size} height={ghost.size} fit="contain" style={{ radius: 0 }} />
+            <Image src={picture} width={ghost.size} height={ghost.size} fit="contain" style={{ radius: 0 }} />
           </View>
         ) : null}
       </View>
@@ -98,7 +101,7 @@ export function raiseDragGhost() {
  * A drag began: the icon `image` (logical `size` px), now at `rect` on screen (physical px; its
  * centre is where the copy appears), is lifted under the pointer.
  */
-export function startDragGhost(image: string, size: number, rect: { x: number; y: number; width: number; height: number } | null) {
+export function startDragGhost(image: string | ImageRgbaSource, size: number, rect: { x: number; y: number; width: number; height: number } | null) {
   if (!handle || !image) return;
   clearTimeout(hideTimer);
   clearTimeout(readyTimer);
@@ -106,7 +109,8 @@ export function startDragGhost(image: string, size: number, rect: { x: number; y
   dragGhost.ready = false;
   const p = cursorPos();
   offset = rect ? { x: rect.x + rect.width / 2 - p.x, y: rect.y + rect.height / 2 - p.y } : { x: 0, y: 0 };
-  ghost.image = image;
+  picture = image;
+  ghost.image = typeof image === "string" ? image : (image.cacheKey ?? "pixels");
   ghost.size = size;
   ghost.n++;
   needsRaise = true;

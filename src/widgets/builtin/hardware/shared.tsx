@@ -2,14 +2,14 @@ import { Circle, Path, Svg, Text, View, type Child } from "@tarve/core";
 import { system } from "../../../services/system";
 import { launch } from "../../../services/windows";
 import { openQuickSettings } from "../../../native/desktop";
-import { numeric, ui } from "../../../theme";
+import { numeric, ui, onWhite } from "../../../theme";
 import type { DockMenuItem } from "../../../menu/dock-menu";
 
 import { t } from "../../../i18n";
-export const amber = "#ff9f0a";
+export const amber = () => ui.amber;
 
 /** Load colour: green, amber from 65 %, red from 85 % (as the "CPU e RAM" tile). */
-export const loadTone = (v: number) => (v >= 85 ? ui.danger : v >= 65 ? amber : ui.green);
+export const loadTone = (v: number) => (v >= 85 ? ui.danger : v >= 65 ? amber() : ui.green);
 
 /** SVG arc path of `fraction` of a circle, clockwise from 12 o'clock. */
 function arcPath(cx: number, cy: number, r: number, fraction: number) {
@@ -49,22 +49,35 @@ export function Ring(props: { value: number; color: string; size?: number; strok
 export function Bolt(props: { size: number; color?: string }) {
   return (
     <Svg width={props.size} height={props.size} viewBox="0 0 24 24">
-      <Path d="M13.5 2 4.5 13.5h6L9.5 22l10-12.5h-6.2L13.5 2Z" fill={props.color ?? "#ffd60a"} stroke="none" />
+      <Path d="M13.5 2 4.5 13.5h6L9.5 22l10-12.5h-6.2L13.5 2Z" fill={props.color ?? (onWhite() ? "#8a6200" : "#ffd60a")} stroke="none" />
     </Svg>
   );
 }
 
-/** Label above, value below: the two text lines of a metric tile. */
-export function Metric(props: { label: string; value: string; color?: string; width?: number }) {
+/**
+ * Label above, value below: the two text lines of a metric tile. `widest`: the longest the value
+ * gets, whose room it keeps, so the tile and the dock after it hold still as the value changes.
+ */
+export function Metric(props: { label: string; value: string; color?: string; width?: number; widest?: string }) {
   const l = ui.tile.lines;
+  const value = (text: string, hidden?: boolean) => (
+    <Text size={l.primary} weight={700} color={props.color ?? ui.text} style={{ ...numeric, lineHeight: l.lineHeight, ...(hidden ? { opacity: 0 } : {}) }}>
+      {text}
+    </Text>
+  );
   return (
     <View style={{ direction: "column", justify: "center", gap: l.gap, width: props.width, shrink: 0 }}>
       <Text size={l.secondary - 1} weight={600} color={ui.muted} style={{ lineHeight: l.lineHeight }}>
         {props.label}
       </Text>
-      <Text size={l.primary} weight={700} color={props.color ?? ui.text} style={{ ...numeric, lineHeight: l.lineHeight }}>
-        {props.value}
-      </Text>
+      {props.widest ? (
+        <View style={{ position: "relative" }}>
+          {value(props.widest, true)}
+          <View style={{ position: "absolute", left: 0, top: 0 }}>{value(props.value)}</View>
+        </View>
+      ) : (
+        value(props.value)
+      )}
     </View>
   );
 }
@@ -85,7 +98,7 @@ export function battery(preview: boolean): BatteryReading {
   return { percent: preview ? 72 : 0, plugged: preview, demo: true };
 }
 
-export const batteryTone = (b: BatteryReading) => (b.plugged ? ui.green : b.percent <= 10 ? ui.danger : b.percent <= 20 ? amber : ui.green);
+export const batteryTone = (b: BatteryReading) => (b.plugged ? ui.green : b.percent <= 10 ? ui.danger : b.percent <= 20 ? amber() : ui.green);
 
 export const batteryLabel = (b: BatteryReading) => (b.plugged ? (b.percent >= 100 ? t("widgets.hardware.shared.charged") : t("widgets.hardware.shared.charging")) : t("widgets.hardware.shared.onBattery"));
 

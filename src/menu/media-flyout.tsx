@@ -1,14 +1,15 @@
-import { Image, Pressable, Row, Slider, Text, View, Window, darkTheme, store, type AppHandle, type Child, type ScreenInfo } from "@tarve/core";
+import { Image, Pressable, Row, Slider, Text, View, Window, store, type AppHandle, type Child, type ScreenInfo } from "@tarve/core";
 import { dockUi, widgetDrag } from "../dock/state";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
-import { cursorPos, windowRect, type HWND } from "../native/win32";
 import { cycleSource, media, mediaControls, mediaPosition, openPlayer, playerIcon, selectSource, sourceName } from "../services/media";
+import { coverPicture } from "../services/picture-color";
 import { changeVolume, status, statusPoller, toggleMute } from "../services/status";
-import { ui } from "../theme";
+import { accentMark, ui, veil, onWhite } from "../theme";
 import { glyphs } from "../widgets/ui";
 import { hideTip } from "./hover-tip";
 import { menuOpen } from "./dock-menu";
+import { barTheme, createPopup, popupFrame, popupHover, popupSurface } from "./popup";
 import { previewOpen } from "./window-preview";
 
 import { t } from "../i18n";
@@ -26,8 +27,8 @@ const FONT = "Segoe Fluent Icons, Segoe MDL2 Assets";
 
 const flyout = store({ anchor: "", showVolume: true });
 
+const popup = createPopup();
 let handle: AppHandle | undefined;
-let hwnd: HWND | null = null;
 let shown = false;
 let size = { width: 0, height: 0 };
 let scale = 1;
@@ -69,9 +70,9 @@ function IconButton(props: { onClick: () => void; size?: number; background?: st
         justify: "center",
         shrink: 0,
         opacity: props.disabled ? 0.35 : 1,
-        background: props.background ?? "rgba(255,255,255,0)",
+        background: props.background ?? veil(0),
         cursor: props.disabled ? "default" : "pointer",
-        hover: props.disabled ? undefined : { background: props.background ? props.background : "rgba(255,255,255,0.08)", transform: "scale(1.05)" },
+        hover: props.disabled ? undefined : { background: props.background ? props.background : veil(0.08), transform: "scale(1.05)" },
         active: props.disabled ? undefined : { transform: "scale(0.92)" },
       }}
     >
@@ -81,10 +82,10 @@ function IconButton(props: { onClick: () => void; size?: number; background?: st
 }
 
 function Artwork() {
-  if (media.art) return <Image src={media.art} width={ART} height={ART} fit="cover" style={{ radius: 8, shrink: 0 }} />;
+  if (media.art) return <Image src={coverPicture(media.art, ART) ?? media.art} width={ART} height={ART} fit="cover" style={{ radius: 8, shrink: 0 }} />;
   const icon = playerIcon(media.app, 48);
   return (
-    <View style={{ width: ART, height: ART, radius: 8, shrink: 0, background: "rgba(255,255,255,0.06)", align: "center", justify: "center" }}>
+    <View style={{ width: ART, height: ART, radius: 8, shrink: 0, background: veil(0.06), align: "center", justify: "center" }}>
       {icon ? <Image src={icon} width={44} height={44} fit="contain" style={{ radius: 0 }} /> : <Fluent code={0xe8d6 /* MusicNote */} size={30} color={ui.muted} />}
     </View>
   );
@@ -125,8 +126,8 @@ function Timeline() {
   const ratio = Math.min(1, position / media.duration);
   return (
     <View style={{ gap: 4 }}>
-      <View style={{ height: 4, radius: 2, background: "rgba(255,255,255,0.14)" }}>
-        <View style={{ width: `${Math.round(ratio * 1000) / 10}%`, height: 4, radius: 2, background: ui.blue }} />
+      <View style={{ height: 4, radius: 2, background: veil(0.14) }}>
+        <View style={{ width: `${Math.round(ratio * 1000) / 10}%`, height: 4, radius: 2, background: accentMark() }} />
       </View>
       <Row style={{ justify: "between" }}>
         <Text size={11} color={ui.muted}>{time(position)}</Text>
@@ -152,7 +153,7 @@ function Volume() {
       </IconButton>
       <View style={{ flex: 1, minWidth: 0 }}>
         {/* The whole row between the speaker and the number: Tarve's Slider is 160 px wide unless told. */}
-        <Slider value={status.muted ? 0 : status.volume} min={0} max={100} step={1} onValueChange={changeVolume} style={{ width: "100%" }} />
+        <Slider value={status.muted ? 0 : status.volume} min={0} max={100} step={1} onValueChange={changeVolume} style={{ width: "100%", borderColor: veil(0.16) }} />
       </View>
       <Text size={12} color={ui.muted} style={{ width: 26, textAlign: "right" }}>
         {String(status.muted ? 0 : status.volume)}
@@ -185,8 +186,8 @@ function FlyoutView() {
       backdrop="transparent"
       visible={false}
       chrome="none"
-      theme={darkTheme}
-      style={{ background: "rgba(0,0,0,0)" }}
+      theme={barTheme()}
+      style={popupFrame}
     >
       <View
         onPointerMove={() => clearTimeout(leaveTimer)}
@@ -195,17 +196,13 @@ function FlyoutView() {
           size = { width: borderBox.width, height: borderBox.height };
           if (shown) place();
         }}
-        style={{
+        style={popupSurface({
           alignSelf: "start",
           shrink: 0,
           width: WIDTH,
           gap: 10,
-          padding: 12,
-          radius: 10,
-          background: "#202022",
-          borderWidth: 1,
-          borderColor: "rgba(255,255,255,0.09)",
-        }}
+          padding: 13,
+        })}
       >
         <Header />
         <Row style={{ gap: 12, align: "center" }}>
@@ -233,8 +230,8 @@ function FlyoutView() {
           <IconButton size={36} disabled={!active} onClick={mediaControls.previous}>
             {glyphs.previous(16)}
           </IconButton>
-          <IconButton size={44} background={ui.blue} disabled={!active} onClick={mediaControls.playPause}>
-            {media.playing ? glyphs.pause(18) : glyphs.play(18)}
+          <IconButton size={40} background={ui.text} disabled={!active} onClick={mediaControls.playPause}>
+            {media.playing ? glyphs.pause(18, onWhite() ? "#ffffff" : "#16181f") : glyphs.play(18, onWhite() ? "#ffffff" : "#16181f")}
           </IconButton>
           <IconButton size={36} disabled={!active} onClick={mediaControls.next}>
             {glyphs.next(16)}
@@ -251,7 +248,7 @@ function FlyoutView() {
 function Sources() {
   return (
     <View style={{ gap: 2 }}>
-      <View style={{ height: 1, background: "rgba(255,255,255,0.07)", margin: { bottom: 4 } }} />
+      <View style={{ height: 1, background: veil(0.07), margin: { bottom: 4 } }} />
       {media.sources.map((s, i) => {
         const icon = playerIcon(s.appId, 16);
         const selected = s.appId === media.app;
@@ -267,17 +264,17 @@ function Sources() {
               gap: 8,
               height: 30,
               padding: { left: 8, right: 8 },
-              radius: 6,
+              radius: 9,
               cursor: "pointer",
-              background: selected ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0)",
-              hover: { background: "rgba(255,255,255,0.1)" },
+              background: selected ? veil(0.07) : veil(0),
+              ...popupHover(),
             }}
           >
             {icon ? <Image src={icon} width={16} height={16} fit="contain" style={{ radius: 0 }} /> : <Fluent code={0xe8d6} size={14} color={ui.muted} />}
             <Text size={12} color={ui.text} style={{ flex: 1, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
               {s.title ? `${s.title}${s.artist ? " · " + s.artist : ""}` : sourceName(s.appId)}
             </Text>
-            {s.playing ? <Fluent code={0xe768 /* Play */} size={10} color={ui.blue} /> : null}
+            {s.playing ? <Fluent code={0xe768 /* Play */} size={10} color={accentMark()} /> : null}
           </Pressable>
         );
       })}
@@ -291,23 +288,19 @@ function place() {
   const width = Math.ceil(size.width * scale);
   const height = Math.ceil(size.height * scale);
   const gap = Math.round(GAP * scale);
-  const { x, y } = DockWindow.placePopup(width, height, gap, area, DockWindow.nodeCenter(flyout.anchor) ?? cursorX);
+  const center = DockWindow.nodeCenter(flyout.anchor) ?? cursorX;
+  const { x, y } = DockWindow.placePopup(width, height, gap, area, center);
   const key = `${x},${y},${width},${height}`;
   if (key === lastBounds) return;
   lastBounds = key;
-  handle.setBounds({ x, y, width, height, physical: true });
+  popup.place({ x, y, width, height }, scale);
 }
 
 function blocked() {
   return menuOpen() || previewOpen() || dockUi.editing || !!widgetDrag.source;
 }
 
-function pointerInside() {
-  if (!hwnd || !shown) return false;
-  const p = cursorPos();
-  const r = windowRect(hwnd);
-  return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
-}
+const pointerInside = () => shown && popup.pointerOver();
 
 function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
   const hit = p && screens.find((s) => p.x >= s.x && p.x < s.x + s.width && p.y >= s.y && p.y < s.y + s.height);
@@ -334,16 +327,18 @@ async function open(id: string) {
   }
   cursorX = DockWindow.along(cursor, area);
   flyout.anchor = id;
-  releaseStatus ??= statusPoller.acquire();
   hideTip();
   // Let the content lay out (onSize) before placing, so it never flashes at the old size.
   setTimeout(() => {
-    if (flyout.anchor !== id || blocked()) return;
+    if (flyout.anchor !== id) return;
+    // The pointer left meanwhile: no later leave would close it.
+    if (blocked() || (hovered !== id && !pointerInside())) return hideMediaFlyout();
+    releaseStatus ??= statusPoller.acquire();
     shown = true;
     surfaceChanged();
     place();
     // A hover flyout: the app in use keeps the foreground (a click on the flyout activates it).
-    handle?.show({ activate: false });
+    popup.show({ activate: false });
   }, 30);
 }
 
@@ -356,7 +351,7 @@ export function hideMediaFlyout() {
   if (!shown) return;
   shown = false;
   lastBounds = "";
-  handle?.hide();
+  popup.hide();
   surfaceChanged();
 }
 
@@ -383,8 +378,7 @@ function hoverMedia(id: string, on: boolean, delay: number) {
 export async function initMediaFlyout(app: AppHandle) {
   handle = app.openWindow(FlyoutView, { id: "media", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true });
   await handle.ready;
-  const native = handle.nativeHandle();
-  hwnd = native ? (Number(native) as unknown as HWND) : null;
+  popup.attach(handle);
   handle.onEvent((event) => {
     if (event.type === "keyboard" && (event as { key?: string }).key === "Escape") hideMediaFlyout();
   });

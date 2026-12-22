@@ -2,7 +2,7 @@ import { Column, Row, Text, View, store } from "@tarve/core";
 import { launch } from "../../../services/windows";
 import { graphql, postJson } from "../../../services/online-http";
 import { refreshWidget, remoteJson as getJson } from "../../../services/remote";
-import { numeric, ui } from "../../../theme";
+import { numeric, ui, onWhite } from "../../../theme";
 import { Meter, Sparkline, Tile } from "../../ui";
 import { BrandIcon, type BrandName } from "../../brand-icons";
 import { TITLE_ROW, chartRow, oneRow } from "../finance/shared";
@@ -179,8 +179,8 @@ const linear = defineWidget({
           )}
           <Row style={{ align: "center", gap: 8 }}>
             {oneRow() ? <Badge color="#5e6ad2" letter="L" size={14} /> : null}
-            <Stat label="minhas" value={String(state.issues.length)} />
-            <Stat label={tr("widgets.online.services.inProgress2")} value={String(started)} color={started ? "#f2c94c" : ui.text} />
+            <Stat label={tr("widgets.online.services.myIssues")} value={String(state.issues.length)} />
+            <Stat label={tr("widgets.online.services.inProgress2")} value={String(started)} color={started ? (onWhite() ? ui.amber : "#f2c94c") : ui.text} />
           </Row>
         </Column>
       </Tile>

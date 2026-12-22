@@ -1,16 +1,19 @@
-import { Column, Image, Input, Pressable, Row, Slider, Switch, Text, View, store, type Child } from "@tarve/core";
-import { attentionPresets, config, defaultConfig, followsAppColor, reservesSpace, saveConfig, type DockConfig } from "../config";
-import { attentionColor, attentionLook, attentionMotion, parseHexColor } from "../widgets/builtin/apps";
-import { setAutostart } from "../services/autostart";
-import { APP_VERSION, checkNow, download, restartToUpdate, updater } from "../services/updater";
-import { launch } from "../services/windows";
-import { taskbarPrefs } from "../services/taskbar-prefs";
-import { BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, configuredHeight, dockBackground, numeric, ui } from "../theme";
-import { glowColors, hoverEffects, iconHover } from "../widgets/ui";
-import { magnifyRowProps, magnifyStyles, type MagnifyMetrics } from "../widgets/magnify";
-import { iconFor } from "../services/icons";
-import { desktop } from "../services/windows";
+import { asOnBar } from "../widgets/form";
+import { Column, Image, Input, Pressable, Row, Text, View, store, type Child } from "@tarve/core";
+import { attentionPresets, config, defaultConfig, followsAppColor, glassBar, glassPresets, lightBar, pearlBar, reservesSpace, saveConfig, type BarMaterial, type BlockHover, type DockConfig, type DockMode } from "../config";
 import { languagePending, restartApp, t } from "../i18n";
+import { setAutostart } from "../services/autostart";
+import { turnInto } from "../glass/cover";
+import { iconFor } from "../services/icons";
+import { taskbarPrefs } from "../services/taskbar-prefs";
+import { APP_VERSION, checkNow, download, restartToUpdate, updater } from "../services/updater";
+import { desktop, launch } from "../services/windows";
+import { BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, configuredHeight, ui } from "../theme";
+import { activePlate, attentionColor, attentionLook, attentionMotion, parseHexColor } from "../widgets/builtin/apps";
+import { MAGNIFIED, magnifyRowProps, magnifyStyles, maxExtra, spreading, type MagnifyMetrics } from "../widgets/magnify";
+import { HoverGlow, HoverLight, SlidingPlate, glowColors, hoverEffects, iconHover, pressLook, windowsHighlight, windowsHoverPlate } from "../widgets/ui";
+import { Button, Card, Choice, Pair, RangeSetting, Setting, SOFT, Swatches, ToggleSetting } from "./kit";
+import { BarPicture, PICTURE_WIDTH } from "./pictures";
 
 /** Sets one setting and saves. */
 function set<K extends keyof DockConfig>(key: K, value: DockConfig[K]) {
@@ -18,63 +21,321 @@ function set<K extends keyof DockConfig>(key: K, value: DockConfig[K]) {
   saveConfig();
 }
 
-function Section(props: { title: string; description?: string; children: Child }) {
+/** The material clicked, until the bar turns into it. */
+let chosen: BarMaterial | undefined;
+
+/** Another material starts from its own options. */
+function setMaterial(material: BarMaterial) {
+  if (material === (chosen ?? config.material)) return;
+  chosen = material;
+  void turnInto(() => {
+    chosen = undefined;
+    if (material !== "default" && material !== "pearl" && material !== "pearlDark") Object.assign(config, glassPresets[material]);
+    set("material", material);
+  });
+}
+
+/** The bar changes shape as a whole, as it does between materials. */
+function setMode(mode: DockMode) {
+  void turnInto(() => {
+    if (mode !== config.mode) set("mode", mode);
+  });
+}
+
+/** The icons of the first `count` apps on the bar. */
+function appIcons(count: number, size: number) {
+  return desktop.apps
+    .map((a) => a.exe)
+    .filter(Boolean)
+    .slice(0, count)
+    .map((exe) => ({ exe, icon: iconFor(exe, size) }));
+}
+
+function AppIcon(props: { icon: ReturnType<typeof iconFor>; size: number }) {
+  if (!props.icon) return <View style={{ width: props.size, height: props.size, radius: 8, background: "#3a3a40" }} />;
+  return <Image src={props.icon} width={props.size} height={props.size} fit="contain" style={{ radius: 0 }} />;
+}
+
+// ---------- appearance ----------
+
+/** An option shown as the bar would look with it. */
+function PictureOption(props: { label: string; on: boolean; width: number; material: BarMaterial; full?: boolean; onClick: () => void }) {
+  const icons = appIcons(4, 16);
+  const accent = taskbarPrefs.accent;
   return (
-    <Column style={{ gap: 8 }}>
-      <Column style={{ gap: 2, padding: { left: 4 } }}>
-        <Text size={14} weight={700} color="#fff">
-          {props.title}
-        </Text>
-        {props.description ? (
-          <Text size={11} color={ui.muted}>
-            {props.description}
-          </Text>
-        ) : null}
-      </Column>
-      <Column
-        style={{
-          radius: 12,
-          background: "rgba(255,255,255,0.04)",
-          borderWidth: 1,
-          borderColor: "rgba(255,255,255,0.06)",
-          overflow: "hidden",
-        }}
-      >
-        {props.children}
-      </Column>
+    <Pressable onClick={props.onClick} aria-label={props.label} style={{ flex: 1, basis: 0, minWidth: 0, gap: 7, cursor: "pointer", radius: 16, group: true }}>
+      <View style={{ radius: 16, padding: 2, borderWidth: 2, borderColor: props.on ? accent : "rgba(255,255,255,0)", transition: { borderColor: { duration: 220, easing: "easeOut" } }, groupHover: props.on ? undefined : { borderColor: "rgba(255,255,255,0.25)" } }}>
+        <BarPicture
+          id={props.label}
+          width={props.width}
+          height={92}
+          material={props.material}
+          bar={{ width: icons.length * 22 + 18, height: 26, bottom: props.full ? 0 : 9, radius: 9, full: props.full }}
+        >
+          <Row style={{ gap: 6 }}>
+            {icons.map(({ exe, icon }) => (
+              <AppIcon key={exe} icon={icon} size={16} />
+            ))}
+          </Row>
+        </BarPicture>
+      </View>
+      <Text size={13} weight={props.on ? 600 : 400} color={props.on ? "#fff" : SOFT} style={{ padding: { left: 6 } }}>
+        {props.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+const MODES: { value: DockMode; label: string }[] = [
+  { value: "floating", label: t("settings.floating") },
+  { value: "full", label: t("settings.fullBar") },
+];
+const MATERIALS: { value: BarMaterial; label: string }[] = [
+  { value: "default", label: t("settings.materialDefault") },
+  { value: "pearl", label: t("settings.materialPearl") },
+  { value: "pearlDark", label: t("settings.materialPearlDark") },
+  { value: "light", label: t("settings.materialLight") },
+  { value: "crystal", label: t("settings.materialCrystal") },
+  { value: "ice", label: t("settings.materialIce") },
+  { value: "smoke", label: t("settings.materialSmoke") },
+];
+
+export function AppearancePage() {
+  const floating = config.mode === "floating";
+  const pearl = pearlBar();
+  const glass = glassBar() && !pearl;
+  // Without a strip of its own the bar lies over the apps: its background is Windows' blur.
+  const refracts = glass && reservesSpace() && (config.glassWallpaper || followsAppColor());
+  return (
+    <Column style={{ gap: 16 }}>
+      <Row style={{ gap: 10 }}>
+        {MODES.map((m) => (
+          <PictureOption key={m.value} label={m.label} on={config.mode === m.value} width={400} material={config.material} full={m.value === "full"} onClick={() => setMode(m.value)} />
+        ))}
+      </Row>
+      {[MATERIALS.slice(0, 4), MATERIALS.slice(4)].map((row, i) => (
+        <Row key={i} style={{ gap: 10 }}>
+          {row.map((m) => (
+            <PictureOption key={m.value} label={m.label} on={config.material === m.value} width={250} material={m.value} full={!floating} onClick={() => setMaterial(m.value)} />
+          ))}
+          {row.length < 4 ? <View style={{ flex: 1, basis: 0 }} /> : null}
+        </Row>
+      ))}
+      <Pair>
+        <Card title={glass || pearl ? t("settings.glass") : t("settings.background")}>
+          <RangeSetting label={t("settings.pearlClear")} when={pearl} value={config.pearlClear} min={0} max={100} step={5} unit="%" onChange={(v) => set("pearlClear", Math.round(v))} />
+          <RangeSetting label={t("settings.pearlColour")} when={pearl} value={config.pearlColour} min={0} max={100} step={5} unit="%" onChange={(v) => set("pearlColour", Math.round(v))} />
+          <ToggleSetting
+            label={t("settings.glassWallpaper")}
+            description={reservesSpace() ? t("settings.glassWallpaperDescription") : t("settings.glassNeedsReservedSpace")}
+            when={glass}
+            checked={config.glassWallpaper && reservesSpace()}
+            disabled={!reservesSpace()}
+            onChange={(v) => set("glassWallpaper", v)}
+          />
+          <RangeSetting label={t("settings.glassLight")} when={glass} value={config.glassLight} min={0} max={200} step={5} unit="%" onChange={(v) => set("glassLight", Math.round(v))} />
+          <RangeSetting label={t("settings.glassFrost")} when={refracts} value={config.glassFrost} min={0} max={100} step={5} unit="%" onChange={(v) => set("glassFrost", Math.round(v))} />
+          <RangeSetting label={t("settings.glassRefraction")} when={refracts} value={config.glassRefraction} min={0} max={40} step={1} unit=" px" onChange={(v) => set("glassRefraction", Math.round(v))} />
+          <RangeSetting label={t("settings.glassDispersion")} when={refracts} value={config.glassDispersion} min={0} max={300} step={5} unit="%" onChange={(v) => set("glassDispersion", Math.round(v))} />
+          <RangeSetting label={t("settings.opacity")} when={!refracts && !pearl && !lightBar()} value={Math.round(config.opacity * 100)} min={0} max={100} step={5} unit="%" onChange={(v) => set("opacity", Math.round(v) / 100)} />
+          <ToggleSetting label={t("settings.acrylic")} description={t("settings.acrylicDescription")} when={!refracts && !(pearl && reservesSpace())} checked={config.acrylic !== false} onChange={(v) => set("acrylic", v)} />
+        </Card>
+        <Card title={t("settings.measures")}>
+          <ToggleSetting label={t("settings.sameAsWindowsTaskbar")} checked={!config.barHeight} onChange={(v) => set("barHeight", v ? 0 : configuredHeight())} />
+          <RangeSetting label={t("settings.height")} when={!!config.barHeight} value={configuredHeight()} min={BAR_HEIGHT_MIN} max={BAR_HEIGHT_MAX} step={2} unit=" px" onChange={(v) => set("barHeight", Math.round(v / 2) * 2)} />
+          <RangeSetting label={t("settings.corners")} when={floating} value={ui.dock.radius} min={0} max={32} step={1} unit=" px" onChange={(v) => set("cornerRadius", Math.round(v))} />
+          <RangeSetting label={t("settings.iconSize")} value={config.iconScale} min={70} max={130} step={5} unit="%" onChange={(v) => set("iconScale", Math.round(v))} />
+          <ToggleSetting label={t("settings.joinWidgets")} description={t("settings.widgetsSideBySide")} checked={config.joinWidgets === true} onChange={(v) => set("joinWidgets", v)} />
+          <RangeSetting label={t("settings.spaceBetweenWidgets")} when={config.joinWidgets !== true} value={ui.dock.gap} min={0} max={16} step={1} unit=" px" onChange={(v) => set("widgetGap", Math.round(v))} />
+        </Card>
+      </Pair>
+      {lightBar() ? (
+        <Card title={t("settings.lights")}>
+          <ToggleSetting label={t("settings.appLight")} description={t("settings.appLightDescription")} checked={config.appLight} onChange={(v) => set("appLight", v)} />
+          <ToggleSetting label={t("settings.songLight")} description={t("settings.songLightDescription")} checked={config.songLight} onChange={(v) => set("songLight", v)} />
+          <ToggleSetting label={t("settings.pointerLight")} description={t("settings.pointerLightDescription")} checked={config.pointerLight} onChange={(v) => set("pointerLight", v)} />
+          <RangeSetting
+            label={t("settings.lightStrength")}
+            when={config.appLight || config.songLight || config.pointerLight}
+            value={config.lightStrength}
+            min={20}
+            max={200}
+            step={5}
+            unit="%"
+            onChange={(v) => set("lightStrength", Math.round(v))}
+          />
+        </Card>
+      ) : null}
     </Column>
   );
 }
 
-/** One setting, name and explanation on the left and its control on the right; `when={false}` leaves it out (it does not apply to the current choices). */
-export function Setting(props: { label: string; description?: string; when?: boolean; children: Child }) {
-  if (props.when === false) return null;
+// ---------- position ----------
+
+export function PositionPage() {
+  const floating = config.mode === "floating";
+  const full = config.mode === "full";
   return (
-    <Row
-      style={{
-        align: "center",
-        gap: 16,
-        minHeight: 56,
-        shrink: 0,
-        padding: { left: 16, right: 16, top: 10, bottom: 10 },
-        borderWidth: { top: 1 },
-        borderColor: "rgba(255,255,255,0.05)",
-      }}
-    >
-      <Column style={{ flex: 1, gap: 2, minWidth: 0 }}>
-        <Text size={13} weight={500} color="#fff">
-          {props.label}
-        </Text>
-        {props.description ? (
-          <Text size={11} color={ui.muted}>
-            {props.description}
-          </Text>
-        ) : null}
-      </Column>
-      <View style={{ shrink: 0, align: "end" }}>{props.children}</View>
-    </Row>
+    <Column style={{ gap: 16 }}>
+      <Card title={t("settings.placeOnScreen")}>
+        <Setting label={t("settings.alignment")}>
+          <Choice
+            value={config.align}
+            options={[
+              { value: "system", label: t("settings.asWindows") },
+              { value: "center", label: t("settings.center") },
+              { value: "left", label: t("settings.left") },
+            ]}
+            onChange={(v) => set("align", v)}
+          />
+        </Setting>
+        <RangeSetting label={t("settings.distanceFromEdge")} when={floating} value={config.bottomMargin} min={0} max={24} step={1} unit=" px" onChange={(v) => set("bottomMargin", Math.round(v))} />
+        <ToggleSetting
+          label={t("settings.reserveScreenSpace")}
+          description={config.autoHide ? t("settings.autoHideReservesNothing") : t("settings.maximizedWindowsStopAbove")}
+          checked={reservesSpace()}
+          disabled={config.autoHide}
+          onChange={(v) => set("reserveSpace", v)}
+        />
+        <ToggleSetting
+          label={t("settings.spaceBackgroundFollowsScreen")}
+          description={t("settings.paintsStripUnderDock")}
+          when={floating && reservesSpace()}
+          checked={config.stripFollowsApp}
+          onChange={(v) => set("stripFollowsApp", v)}
+        />
+        <ToggleSetting
+          label={t("settings.barBackgroundFollowsScreen")}
+          description={t("settings.paintsFullBar")}
+          when={full && reservesSpace() && !pearlBar()}
+          checked={config.fullFollowsApp}
+          onChange={(v) => set("fullFollowsApp", v)}
+        />
+        <ToggleSetting label={t("settings.colorChangeAnimation")} when={followsAppColor()} checked={config.colorTransition} onChange={(v) => set("colorTransition", v)} />
+        <ToggleSetting
+          label={t("settings.hideWindowsTaskbar")}
+          description={full ? t("settings.fullBarAlwaysHides") : undefined}
+          checked={config.hideNativeTaskbar || full}
+          disabled={full}
+          onChange={(v) => set("hideNativeTaskbar", v)}
+        />
+        <ToggleSetting label={t("settings.showDesktopInBar")} checked={config.showDesktop} onChange={(v) => set("showDesktop", v)} />
+      </Card>
+      <Card title={t("settings.autoHide")}>
+        <ToggleSetting label={t("settings.autoHideWhenUnused")} description={t("settings.autoHideDescription")} checked={config.autoHide} onChange={(v) => set("autoHide", v)} />
+        <RangeSetting label={t("settings.autoHideShowDelay")} when={config.autoHide} value={config.autoHideShowDelay} min={0} max={1000} step={25} unit=" ms" onChange={(v) => set("autoHideShowDelay", Math.round(v))} />
+        <RangeSetting label={t("settings.autoHideHideDelay")} when={config.autoHide} value={config.autoHideHideDelay} min={0} max={3000} step={50} unit=" ms" onChange={(v) => set("autoHideHideDelay", Math.round(v))} />
+        <Setting label={t("settings.autoHideAnimation")} when={config.autoHide}>
+          <Choice
+            value={config.autoHideAnimation}
+            options={[
+              { value: "slide", label: t("settings.autoHideSlide") },
+              { value: "spring", label: t("settings.autoHideSpring") },
+              { value: "fade", label: t("settings.autoHideFade") },
+              { value: "none", label: t("settings.autoHideNone") },
+            ]}
+            onChange={(v) => set("autoHideAnimation", v)}
+          />
+        </Setting>
+        <RangeSetting
+          label={t("settings.autoHideDuration")}
+          when={config.autoHide && config.autoHideAnimation !== "none"}
+          value={config.autoHideDuration}
+          min={50}
+          max={600}
+          step={10}
+          unit=" ms"
+          onChange={(v) => set("autoHideDuration", Math.round(v))}
+        />
+      </Card>
+    </Column>
   );
 }
+
+// ---------- icons and windows ----------
+
+/** A large picture of the bar, to try a setting on. */
+function Stage(props: { width: number; children: Child }) {
+  return (
+    <BarPicture id="stage" width={PICTURE_WIDTH} height={116} material={config.material} bar={{ width: props.width, height: 56, bottom: 30, radius: Math.min(ui.dock.radius, 28) }}>
+      {props.children}
+    </BarPicture>
+  );
+}
+
+/** The icon in front on the preview's dock: a click changes it, as opening another app does. */
+const stage = store({ front: 0 });
+
+/** A small dock with the apps' own icons, wearing the current hover effect and movement. */
+const HoverPreview = () => asOnBar(() => {
+  const icons = appIcons(5, 32);
+  const metrics: MagnifyMetrics = { slot: 46, icon: 32, height: 46, headroom: 14 };
+  const row = magnifyRowProps("preview", () => ({ count: icons.length, slot: 46, inset: 0, anchor: 0.5 }));
+  return (
+    <Stage width={icons.length * 46 + 12 + maxExtra(icons.length, metrics)}>
+      <Row {...row} style={{ position: "relative", align: "center" }}>
+        {spreading() ? null : <SlidingPlate id="preview" selected={{ key: String(stage.front), at: stage.front }} slot={46} plate={44} height={46} look={activePlate(icons[stage.front]?.exe)} />}
+        {icons.map(({ exe, icon }, index) => {
+          const magnify = magnifyStyles("preview", index, metrics);
+          return (
+            <Pressable
+              key={exe}
+              onClick={() => (stage.front = index)}
+              style={{ width: 46, height: 46, radius: 10, align: "center", justify: "center", cursor: "pointer", position: "relative", group: true, ...iconHover({ magnified: true, plate: true }), ...magnify.slot }}
+            >
+              {windowsHighlight() ? <View style={{ position: "absolute", top: 1, bottom: 1, left: 1, right: 1, radius: 8, ...windowsHoverPlate() }} /> : null}
+              <View style={magnify.box}>
+                {icon ? (
+                  <View style={magnify.icon}>
+                    <View style={{ ...MAGNIFIED, ...pressLook() }}>
+                      <Image src={icon} width={32} height={32} fit="contain" style={MAGNIFIED} />
+                    </View>
+                  </View>
+                ) : (
+                  <View style={{ radius: 8, background: "#3a3a40", ...magnify.icon }} />
+                )}
+              </View>
+            </Pressable>
+          );
+        })}
+      </Row>
+    </Stage>
+  );
+});
+
+const BLOCK_HOVERS: { value: BlockHover; label: string }[] = [
+  { value: "soft", label: t("settings.blockHoverSoft") },
+  { value: "plate", label: t("settings.blockHoverPlate") },
+  { value: "outline", label: t("settings.blockHoverOutline") },
+  { value: "glow", label: t("settings.blockHoverGlow") },
+  { value: "none", label: t("widgets.ui.none") },
+];
+
+/** Blocks of the bar to pass the pointer over. */
+const BlockHoverPreview = () => asOnBar(() => {
+  const block = (key: string, top: string, bottom: string) => (
+    <Pressable key={key} style={{ position: "relative", group: true, height: 44, padding: { left: 14, right: 14 }, align: "center", justify: "center", radius: ui.tile.radius, cursor: "pointer" }}>
+      {HoverGlow({ radius: ui.tile.radius })}
+      {HoverLight({ radius: ui.tile.radius })}
+      <Text size={13} weight={650} color={ui.text}>
+        {top}
+      </Text>
+      <Text size={12} color={ui.muted}>
+        {bottom}
+      </Text>
+    </Pressable>
+  );
+  const now = new Date();
+  return (
+    <Stage width={330}>
+      <Row style={{ gap: 4, align: "center" }}>
+        {block("lang", "POR", "PTB1")}
+        {block("time", now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), now.toLocaleDateString())}
+        {block("cpu", "CPU", "12%")}
+      </Row>
+    </Stage>
+  );
+});
 
 /** The preview delays offered, in ms; 400 is the Windows taskbar's own hover time. */
 const PREVIEW_DELAYS = [
@@ -90,144 +351,120 @@ function nearestPreviewDelay(ms: number): string {
   return String(PREVIEW_DELAYS.reduce((best, [d]) => (Math.abs(d - value) < Math.abs(best - value) ? d : best), PREVIEW_DELAYS[0][0] as number));
 }
 
-export function Choice<T extends string>(props: { value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void }) {
+export function IconsPage() {
+  const hovers = config.hoverEffect !== "none";
   return (
-    <Row style={{ gap: 3, padding: 3, radius: 9, background: "rgba(255,255,255,0.06)" }}>
-      {props.options.map((o) => {
-        const on = o.value === props.value;
-        return (
-          <Pressable
-            key={o.value}
-            onClick={() => props.onChange(o.value)}
-            style={{
-              height: 28,
-              padding: { left: 10, right: 10 },
-              radius: 7,
-              align: "center",
-              justify: "center",
-              cursor: "pointer",
-              background: on ? "rgba(255,255,255,0.14)" : "transparent",
-              hover: { background: on ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.07)" },
-            }}
-          >
-            <Text size={12} weight={600} color={on ? "#fff" : ui.muted}>
-              {o.label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </Row>
+    <Column style={{ gap: 16 }}>
+      <HoverPreview />
+      <Card title={t("settings.motion")}>
+        <Setting label={t("settings.motionStyle")} description={t("settings.motionDescription")}>
+          <Choice
+            value={config.motion}
+            options={[
+              { value: "smooth", label: t("settings.motionSmooth") },
+              { value: "elastic", label: t("settings.motionElastic") },
+            ]}
+            onChange={(v) => set("motion", v)}
+          />
+        </Setting>
+        <RangeSetting label={t("settings.elasticity")} when={config.motion === "elastic"} value={config.elasticity} min={0} max={100} step={5} unit="%" onChange={(v) => set("elasticity", Math.round(v))} />
+      </Card>
+      <Card title={t("settings.hoverEffect")}>
+        <Setting label={t("settings.effect")}>
+          <Choice value={config.hoverEffect} options={hoverEffects} onChange={(v) => set("hoverEffect", v)} />
+        </Setting>
+        <RangeSetting label={t("settings.intensity")} when={hovers} value={config.hoverIntensity} min={25} max={200} step={5} unit="%" onChange={(v) => set("hoverIntensity", Math.round(v))} />
+        <RangeSetting
+          label={t("settings.animationSpeed")}
+          description={t("settings.lowerIsFaster0")}
+          when={hovers}
+          value={config.hoverSpeed}
+          min={0}
+          max={500}
+          step={10}
+          unit=" ms"
+          onChange={(v) => set("hoverSpeed", Math.round(v))}
+        />
+        <Setting label={t("settings.glowColor")} when={config.hoverEffect === "glow"}>
+          <Swatches value={config.glowColor} colors={glowColors.map((g) => ({ ...g, color: g.color ?? taskbarPrefs.accent }))} onChange={(v) => set("glowColor", v)} />
+        </Setting>
+        <ToggleSetting label={t("settings.pressDownOnClick")} checked={config.pressEffect} onChange={(v) => set("pressEffect", v)} />
+      </Card>
+      <BlockHoverPreview />
+      <Card title={t("settings.blockHover")}>
+        <Setting label={t("settings.effect")} description={t("settings.blockHoverDescription")}>
+          <Choice value={config.blockHover} options={BLOCK_HOVERS} onChange={(v) => set("blockHover", v)} />
+        </Setting>
+        <Setting label={t("settings.blockHoverColor")} when={config.blockHover !== "none"}>
+          <Swatches
+            value={config.blockHoverColor}
+            colors={[{ value: "auto" as DockConfig["blockHoverColor"], label: t("settings.blockHoverAuto"), color: "linear-gradient(135deg, #ffffff, #8f97ad)" }, ...glowColors.map((g) => ({ ...g, color: g.color ?? taskbarPrefs.accent }))]}
+            onChange={(v) => set("blockHoverColor", v)}
+          />
+        </Setting>
+        <RangeSetting label={t("settings.intensity")} when={config.blockHover !== "none"} value={config.blockHoverIntensity} min={25} max={200} step={5} unit="%" onChange={(v) => set("blockHoverIntensity", Math.round(v))} />
+        <RangeSetting label={t("settings.animationSpeed")} description={t("settings.lowerIsFaster0")} when={config.blockHover !== "none"} value={config.blockHoverSpeed} min={0} max={500} step={10} unit=" ms" onChange={(v) => set("blockHoverSpeed", Math.round(v))} />
+      </Card>
+      <Pair>
+        <Card title={t("settings.openApps")}>
+          <ToggleSetting label={t("settings.openAppIndicator")} checked={config.runningIndicator} onChange={(v) => set("runningIndicator", v)} />
+          <ToggleSetting label={t("settings.stackedIcons")} checked={config.stackedIcons} onChange={(v) => set("stackedIcons", v)} />
+          <Setting label={t("settings.clickOnAppWith")}>
+            <Choice
+              value={config.multiWindowClick}
+              options={[
+                { value: "list", label: t("settings.showWindows") },
+                { value: "recent", label: t("settings.openLastOne") },
+              ]}
+              onChange={(v) => set("multiWindowClick", v)}
+            />
+          </Setting>
+        </Card>
+        <Card title={t("settings.previewAndMenus")}>
+          <ToggleSetting label={t("settings.previewOnHover")} checked={config.hoverPreview} onChange={(v) => set("hoverPreview", v)} />
+          <Setting label={t("settings.delayBeforePreviewOpens")} when={config.hoverPreview}>
+            <Choice
+              value={nearestPreviewDelay(config.previewDelay)}
+              options={PREVIEW_DELAYS.map(([ms, key]) => ({ value: String(ms), label: t(key) }))}
+              onChange={(v) => set("previewDelay", Number(v))}
+            />
+          </Setting>
+          <ToggleSetting label={t("settings.fadePopups")} when={config.motion !== "elastic"} checked={config.fadePopups} onChange={(v) => set("fadePopups", v)} />
+        </Card>
+      </Pair>
+    </Column>
   );
 }
 
-function Range(props: {
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  unit: string;
-  label: string;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <Row style={{ align: "center", gap: 10, width: 260 }}>
-      <View style={{ flex: 1 }}>
-        <Slider label={props.label} value={props.value} min={props.min} max={props.max} step={props.step} onValueChange={props.onChange} style={{ width: "100%" }} />
-      </View>
-      <Text size={12} color={ui.muted} style={{ ...numeric, width: 52, textAlign: "right" }}>
-        {`${props.value}${props.unit}`}
-      </Text>
-    </Row>
-  );
-}
+// ---------- alerts ----------
 
-export function Toggle(props: { checked: boolean; label: string; onChange: (v: boolean) => void; disabled?: boolean }) {
-  return <Switch label="" aria-label={props.label} checked={props.checked} disabled={props.disabled} onCheckedChange={props.onChange} />;
-}
-
-export function Button(props: { label: string; danger?: boolean; onClick: () => void }) {
-  return (
-    <Pressable
-      onClick={props.onClick}
-      style={{
-        height: 30,
-        padding: { left: 12, right: 12 },
-        radius: 8,
-        align: "center",
-        justify: "center",
-        cursor: "pointer",
-        background: props.danger ? "rgba(255,69,58,0.14)" : "rgba(255,255,255,0.08)",
-        hover: { background: props.danger ? "rgba(255,69,58,0.22)" : "rgba(255,255,255,0.13)" },
-        active: { transform: "scale(0.97)" },
-      }}
-    >
-      <Text size={12} weight={600} color={props.danger ? ui.danger : "#fff"}>
-        {props.label}
-      </Text>
-    </Pressable>
-  );
-}
-
-/** A small dock with the apps' own icons, wearing the current hover effect. */
-function HoverPreview() {
-  const exes = desktop.apps
-    .map((a) => a.exe)
-    .filter(Boolean)
-    .slice(0, 4);
-  // The row is right-aligned in its setting, so the macOS effect grows it to the left (anchor 1).
-  const metrics: MagnifyMetrics = { slot: 44, icon: 30, height: 44, headroom: 14 };
-  const row = magnifyRowProps("preview", () => ({ count: exes.length, slot: 44, inset: 6, anchor: 1 }));
-  return (
-      <Row {...row} style={{ gap: 0, padding: 6, radius: 14, background: dockBackground(config.opacity), align: "center" }}>
-        {exes.map((exe, index) => {
-          const icon = iconFor(exe, 30);
-          const magnify = magnifyStyles("preview", index, metrics);
-          return (
-            <Pressable
-              key={exe}
-              style={{ width: 44, height: 44, radius: 10, align: "center", justify: "center", cursor: "pointer", position: "relative", ...iconHover({ magnified: true }), ...magnify.slot }}
-            >
-              <View style={magnify.box}>
-                {icon ? (
-                  <Image src={icon} width={30} height={30} fit="contain" style={{ radius: 0, ...magnify.icon }} />
-                ) : (
-                  <View style={{ radius: 8, background: "#3a3a40", ...magnify.icon }} />
-                )}
-              </View>
-            </Pressable>
-          );
-        })}
-      </Row>
-  );
-}
-
-/** An app icon on the dock asking for attention, in the current attention look. */
-function AttentionPreview() {
-  const exe = desktop.apps.map((a) => a.exe).find(Boolean);
-  const icon = exe ? iconFor(exe, ui.app.icon) : undefined;
+/** Three apps on the bar, the middle one asking for attention in the current look. */
+const AttentionPreview = () => asOnBar(() => {
+  const icons = appIcons(3, ui.app.icon);
   const look = attentionLook();
   const height = ui.tile.height;
   const inset = (ui.app.slot - ui.app.plate) / 2;
   return (
-    <View style={{ padding: { left: 6, right: 6 }, radius: 12, background: dockBackground(config.opacity) }}>
-      <View style={{ position: "relative", width: ui.app.slot, height, align: "center", justify: "center" }}>
-        {look.plate ? (
-          <View style={{ position: "absolute", top: 0, left: inset, width: ui.app.plate, height, radius: 8, ...look.plate }} />
-        ) : null}
-        <View style={attentionMotion(true)}>
-          {icon ? (
-            <Image src={icon} width={ui.app.icon} height={ui.app.icon} fit="contain" style={{ radius: 0 }} />
-          ) : (
-            <View style={{ width: ui.app.icon, height: ui.app.icon, radius: 8, background: "#3a3a40" }} />
-          )}
-        </View>
-        <View style={{ position: "absolute", bottom: 3, left: 0, right: 0, align: "center" }}>
-          <View style={{ width: look.pillLength, height: 3, radius: 1.5, background: look.pill }} />
-        </View>
-      </View>
-    </View>
+    <Stage width={icons.length * ui.app.slot + 12}>
+      {icons.map(({ exe, icon }, i) => {
+        const asks = i === (icons.length > 1 ? 1 : 0);
+        return (
+          <View key={exe} style={{ position: "relative", width: ui.app.slot, height, align: "center", justify: "center" }}>
+            {asks && look.plate ? <View style={{ position: "absolute", top: -ui.app.plateOut, left: inset, width: ui.app.plate, height: height + 2 * ui.app.plateOut, radius: 8, ...look.plate }} /> : null}
+            <View style={asks ? attentionMotion(true) : undefined}>
+              <AppIcon icon={icon} size={ui.app.icon} />
+            </View>
+            {asks ? (
+              <View style={{ position: "absolute", bottom: 1 - ui.app.plateOut, left: 0, right: 0, align: "center" }}>
+                <View style={{ width: look.pillLength, height: 3, radius: 1.5, background: look.pill }} />
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+    </Stage>
   );
-}
+});
 
 /** The custom attention colours offered besides any hex; "accent" is Windows' accent colour. */
 const ATTENTION_COLORS = [
@@ -241,42 +478,22 @@ const ATTENTION_COLORS = [
 /** What is typed in the hex field while it is not a colour yet (the saved colour stays the last valid one). */
 const attentionHex = store({ draft: undefined as string | undefined });
 
-function setAttentionColor(value: string) {
+/** Another page, or the window again: the hex field shows the saved colour. */
+export function clearAttentionDraft() {
   attentionHex.draft = undefined;
-  set("attentionColor", value);
 }
 
 function AttentionColorPicker() {
   return (
-    <Row style={{ gap: 6, align: "center" }}>
-      {ATTENTION_COLORS.map(([value, label]) => {
-        const on = config.attentionColor === value;
-        return (
-          <Pressable
-            key={value}
-            aria-label={t(label)}
-            onClick={() => setAttentionColor(value)}
-            style={{
-              width: 26,
-              height: 26,
-              radius: 13,
-              cursor: "pointer",
-              background: value === "accent" ? taskbarPrefs.accent : value,
-              borderWidth: 2,
-              borderColor: on ? "#fff" : "rgba(255,255,255,0.12)",
-              align: "center",
-              justify: "center",
-              hover: { transform: "scale(1.1)" },
-            }}
-          >
-            {value === "accent" ? (
-              <Text size={9} weight={800} color="#fff">
-                W
-              </Text>
-            ) : null}
-          </Pressable>
-        );
-      })}
+    <Row style={{ gap: 10, align: "center" }}>
+      <Swatches
+        value={config.attentionColor}
+        colors={ATTENTION_COLORS.map(([value, label]) => ({ value: value as string, label: t(label), color: value === "accent" ? taskbarPrefs.accent : value }))}
+        onChange={(v) => {
+          attentionHex.draft = undefined;
+          set("attentionColor", v);
+        }}
+      />
       <Input
         aria-label={t("settings.attentionColorHex")}
         value={attentionHex.draft ?? attentionColor()}
@@ -287,375 +504,34 @@ function AttentionColorPicker() {
           const hex = parseHexColor(v);
           if (hex) set("attentionColor", hex);
         }}
-        style={{ width: 84 }}
+        style={{ width: 84, height: 32 }}
       />
     </Row>
   );
 }
 
-/** Version, update state and the one action that fits it. */
-function UpdateSetting() {
-  const s = updater.status;
-  const description =
-    s === "unsupported"
-      ? t("settings.automaticUpdatesWorkIn")
-      : s === "checking"
-        ? t("settings.checking")
-        : s === "current"
-          ? t("settings.youreOnLatestVersion")
-          : s === "available"
-            ? t("settings.versionAvailable", { version: updater.version })
-            : s === "downloading"
-              ? t("settings.downloadingVersion", { version: updater.version, p1: Math.round(updater.progress * 100) })
-              : s === "ready"
-                ? t("settings.versionReadyToInstall", { version: updater.version })
-                : s === "error"
-                  ? t("settings.couldntCheck", { error: updater.error })
-                  : t("settings.checksGithubForNew");
-  return (
-    <Setting label={t("settings.updatesVersion", { APP_VERSION })} description={description}>
-      {s === "ready" ? (
-        <Button label={t("settings.restartAndUpdate")} onClick={restartToUpdate} />
-      ) : s === "available" ? (
-        <Button label={t("settings.download")} onClick={() => void download()} />
-      ) : s === "unsupported" || s === "downloading" || s === "checking" ? (
-        <View />
-      ) : (
-        <Button label={t("settings.checkNow")} onClick={() => void checkNow()} />
-      )}
-    </Setting>
-  );
-}
-
-/** The taskbar's own settings page, grouped like Windows Settings. */
-export function SettingsPage() {
-  const floating = config.mode === "floating";
-  const full = config.mode === "full";
-  const strip = floating && reservesSpace();
+export function AlertsPage() {
   const custom = config.attentionStyle === "custom";
-  const attentionPlate = config.attentionEffect !== "none";
+  const plate = custom && config.attentionEffect !== "none";
   return (
-    <Column style={{ padding: 24, gap: 24, maxWidth: 760 }}>
-      <Column style={{ gap: 4 }}>
-        <Text size={22} weight={700} color="#fff">
-          {t("settings.taskbar")}
-        </Text>
-        <Text size={12} color={ui.muted}>
-          {t("settings.changesApplyRightAway")}
-        </Text>
-      </Column>
-
-      <Section title={t("settings.appearance")}>
-        <Setting
-          label={t("settings.style")}
-          description={t("settings.floatingCentersDockAbove")}
-        >
-          <Choice
-            value={config.mode}
-            options={[
-              { value: "floating", label: t("settings.floating") },
-              { value: "full", label: t("settings.fullBar") },
-            ]}
-            onChange={(v) => set("mode", v)}
-          />
-        </Setting>
-        <Setting label={t("settings.height")} description={t("settings.iconsAndWidgetsFollow")}>
-          <Toggle
-            checked={!config.barHeight}
-            label={t("settings.sameAsWindowsTaskbar")}
-            onChange={(v) => set("barHeight", v ? 0 : configuredHeight())}
-          />
-        </Setting>
-        <Setting label={t("settings.customHeight")} when={!!config.barHeight}>
-          <Range
-            label={t("settings.height")}
-            value={configuredHeight()}
-            min={BAR_HEIGHT_MIN}
-            max={BAR_HEIGHT_MAX}
-            step={2}
-            unit=" px"
-            onChange={(v) => set("barHeight", Math.round(v / 2) * 2)}
-          />
-        </Setting>
-        <Setting label={t("settings.roundedCorners")} when={floating}>
-          <Range
-            label={t("settings.corners")}
-            value={ui.dock.radius}
-            min={0}
-            max={32}
-            step={1}
-            unit=" px"
-            onChange={(v) => floating && set("cornerRadius", Math.round(v))}
-          />
-        </Setting>
-        <Setting label={t("settings.backgroundOpacity")} description={t("settings.iconsAndWidgetsStay")}>
-          <Range
-            label={t("settings.opacity")}
-            value={Math.round(config.opacity * 100)}
-            min={0}
-            max={100}
-            step={5}
-            unit="%"
-            onChange={(v) => set("opacity", Math.round(v) / 100)}
-          />
-        </Setting>
-        <Setting label={t("settings.acrylic")} description={t("settings.acrylicDescription")}>
-          <Toggle checked={config.acrylic !== false} label={t("settings.acrylic")} onChange={(v) => set("acrylic", v)} />
-        </Setting>
-        <Setting label={t("settings.joinWidgets")} description={t("settings.widgetsSideBySide")}>
-          <Toggle checked={config.joinWidgets === true} label={t("settings.joinWidgets")} onChange={(v) => set("joinWidgets", v)} />
-        </Setting>
-        <Setting label={t("settings.spaceBetweenWidgets")} when={config.joinWidgets !== true}>
-          <Range
-            label={t("settings.spacing")}
-            value={ui.dock.gap}
-            min={0}
-            max={16}
-            step={1}
-            unit=" px"
-            onChange={(v) => set("widgetGap", Math.round(v))}
-          />
-        </Setting>
-      </Section>
-
-      <Section title={t("settings.positionAndScreenSpace")}>
-        <Setting
-          label={t("settings.alignment")}
-          description={t("settings.whereStartAndApps", { p0: taskbarPrefs.align === "left" ? t("settings.left") : t("settings.center") })}
-        >
-          <Choice
-            value={config.align}
-            options={[
-              { value: "system", label: t("settings.followWindows") },
-              { value: "center", label: t("settings.center2") },
-              { value: "left", label: t("settings.left2") },
-            ]}
-            onChange={(v) => set("align", v)}
-          />
-        </Setting>
-        <Setting label={t("settings.distanceFromEdge")} description={t("settings.spaceBetweenFloatingDock")} when={floating}>
-          <Range
-            label={t("settings.distance")}
-            value={config.bottomMargin}
-            min={0}
-            max={24}
-            step={1}
-            unit=" px"
-            onChange={(v) => floating && set("bottomMargin", Math.round(v))}
-          />
-        </Setting>
-        <Setting
-          label={t("settings.reserveScreenSpace")}
-          description={config.autoHide ? t("settings.autoHideReservesNothing") : t("settings.maximizedWindowsStopAbove")}
-        >
-          <Toggle
-            label={t("settings.reserveSpace")}
-            checked={reservesSpace()}
-            disabled={config.autoHide}
-            onChange={(v) => !config.autoHide && set("reserveSpace", v)}
-          />
-        </Setting>
-        <Setting label={t("settings.spaceBackgroundFollowsScreen")} description={t("settings.paintsStripUnderDock")} when={strip}>
-          <Toggle
-            label={t("settings.backgroundFollowsScreen")}
-            checked={config.stripFollowsApp}
-            disabled={!strip}
-            onChange={(v) => set("stripFollowsApp", v)}
-          />
-        </Setting>
-        <Setting label={t("settings.barBackgroundFollowsScreen")} description={t("settings.paintsFullBar")} when={full && reservesSpace()}>
-          <Toggle label={t("settings.backgroundFollowsScreen")} checked={config.fullFollowsApp} onChange={(v) => set("fullFollowsApp", v)} />
-        </Setting>
-        <Setting
-          label={t("settings.colorChangeAnimation")}
-          description={t("settings.newColorSlidesDown")}
-          when={followsAppColor()}
-        >
-          <Toggle
-            label={t("settings.animation")}
-            checked={config.colorTransition}
-            disabled={!followsAppColor()}
-            onChange={(v) => set("colorTransition", v)}
-          />
-        </Setting>
-        <Setting label={t("settings.showDesktopInBar")} description={t("settings.clickRightCornerTo")}>
-          <Toggle label={t("settings.showDesktopInBar")} checked={config.showDesktop} onChange={(v) => set("showDesktop", v)} />
-        </Setting>
-        <Setting
-          label={t("settings.hideWindowsTaskbar")}
-          description={full ? t("settings.fullBarAlwaysHides") : t("settings.windowsTaskbarComesBack")}
-        >
-          <Toggle
-            label={t("settings.hideWindowsTaskbar")}
-            checked={config.hideNativeTaskbar || full}
-            disabled={full}
-            onChange={(v) => !full && set("hideNativeTaskbar", v)}
-          />
-        </Setting>
-      </Section>
-
-      <Section title={t("settings.autoHide")} description={t("settings.autoHideDescription")}>
-        <Setting label={t("settings.autoHide")}>
-          <Toggle label={t("settings.autoHide")} checked={config.autoHide} onChange={(v) => set("autoHide", v)} />
-        </Setting>
-        <Setting label={t("settings.autoHideShowDelay")} description={t("settings.autoHideShowDelayDescription")} when={config.autoHide}>
-          <Range
-            label={t("settings.autoHideShowDelay")}
-            value={config.autoHideShowDelay}
-            min={0}
-            max={1000}
-            step={25}
-            unit=" ms"
-            onChange={(v) => set("autoHideShowDelay", Math.round(v))}
-          />
-        </Setting>
-        <Setting label={t("settings.autoHideHideDelay")} description={t("settings.autoHideHideDelayDescription")} when={config.autoHide}>
-          <Range
-            label={t("settings.autoHideHideDelay")}
-            value={config.autoHideHideDelay}
-            min={0}
-            max={3000}
-            step={50}
-            unit=" ms"
-            onChange={(v) => set("autoHideHideDelay", Math.round(v))}
-          />
-        </Setting>
-        <Setting label={t("settings.autoHideAnimation")} when={config.autoHide}>
-          <Choice
-            value={config.autoHideAnimation}
-            options={[
-              { value: "slide", label: t("settings.autoHideSlide") },
-              { value: "spring", label: t("settings.autoHideSpring") },
-              { value: "fade", label: t("settings.autoHideFade") },
-              { value: "none", label: t("settings.autoHideNone") },
-            ]}
-            onChange={(v) => set("autoHideAnimation", v)}
-          />
-        </Setting>
-        <Setting label={t("settings.autoHideDuration")} when={config.autoHide && config.autoHideAnimation !== "none"}>
-          <Range
-            label={t("settings.autoHideDuration")}
-            value={config.autoHideDuration}
-            min={50}
-            max={600}
-            step={10}
-            unit=" ms"
-            onChange={(v) => set("autoHideDuration", Math.round(v))}
-          />
-        </Setting>
-      </Section>
-
-      <Section title={t("settings.hoverEffect")} description={t("settings.appliesToAppsStart")}>
-        <Setting label={t("settings.effect")}>
-          <Choice value={config.hoverEffect} options={hoverEffects} onChange={(v) => set("hoverEffect", v)} />
-        </Setting>
-        <Setting label={t("settings.tryIt")} description={t("settings.hoverOverIconsNext")} when={config.hoverEffect !== "none"}>
-          <HoverPreview />
-        </Setting>
-        <Setting
-          label={t("settings.intensity")}
-          description={
-            {
-              zoom: t("settings.howMuchIconGrows"),
-              macos: t("settings.howMuchIconsGrow"),
-              lift: t("settings.howMuchIconRises"),
-              glow: t("settings.glowStrength"),
-              highlight: t("settings.howBrightBackgroundGets"),
-              none: "",
-            }[config.hoverEffect]
-          }
-          when={config.hoverEffect !== "none"}
-        >
-          <Range
-            label={t("settings.intensity")}
-            value={config.hoverIntensity}
-            min={25}
-            max={200}
-            step={5}
-            unit="%"
-            onChange={(v) => config.hoverEffect !== "none" && set("hoverIntensity", Math.round(v))}
-          />
-        </Setting>
-        <Setting label={t("settings.animationSpeed")} description={t("settings.lowerIsFaster0")} when={config.hoverEffect !== "none"}>
-          <Range
-            label={t("settings.speed")}
-            value={config.hoverSpeed}
-            min={0}
-            max={500}
-            step={10}
-            unit=" ms"
-            onChange={(v) => config.hoverEffect !== "none" && set("hoverSpeed", Math.round(v))}
-          />
-        </Setting>
-        <Setting label={t("settings.glowColor")} when={config.hoverEffect === "glow"}>
-          <Row style={{ gap: 6 }}>
-            {glowColors.map((g) => {
-              const on = config.glowColor === g.value;
-              return (
-                <Pressable
-                  key={g.value}
-                  aria-label={g.label}
-                  onClick={() => config.hoverEffect === "glow" && set("glowColor", g.value)}
-                  style={{
-                    width: 26,
-                    height: 26,
-                    radius: 13,
-                    cursor: "pointer",
-                    background: g.color ?? taskbarPrefs.accent,
-                    borderWidth: 2,
-                    borderColor: on ? "#fff" : "rgba(255,255,255,0.12)",
-                    align: "center",
-                    justify: "center",
-                    hover: { transform: "scale(1.1)" },
-                  }}
-                >
-                  {g.value === "accent" ? (
-                    <Text size={9} weight={800} color="#fff">
-                      W
-                    </Text>
-                  ) : null}
-                </Pressable>
-              );
-            })}
-          </Row>
-        </Setting>
-        <Setting label={t("settings.pressDownOnClick")} description={t("settings.iconShrinksLittleWhile")}>
-          <Toggle label={t("settings.pressDownOnClick")} checked={config.pressEffect} onChange={(v) => set("pressEffect", v)} />
-        </Setting>
-      </Section>
-
-      <Section title={t("settings.iconsAndWindows")}>
-        <Setting label={t("settings.iconSize")} description={t("settings.appsStartButtonAnd")}>
-          <Range
-            label={t("settings.size")}
-            value={config.iconScale}
-            min={70}
-            max={130}
-            step={5}
-            unit="%"
-            onChange={(v) => set("iconScale", Math.round(v))}
-          />
-        </Setting>
-        <Setting label={t("settings.openAppIndicator")} description={t("settings.lineUnderIcon")}>
-          <Toggle label={t("settings.indicator")} checked={config.runningIndicator} onChange={(v) => set("runningIndicator", v)} />
-        </Setting>
-        <Setting label={t("settings.attentionAlert")} description={t("settings.attentionAlertDescription")}>
+    <Column style={{ gap: 16 }}>
+      <AttentionPreview />
+      <Card title={t("settings.whenAnAppCalls")}>
+        <Setting label={t("settings.style")}>
           <Choice
             value={config.attentionStyle}
             options={[
-              { value: "windows", label: t("settings.attentionWindows") },
+              { value: "windows", label: t("settings.asWindows") },
               { value: "orange", label: t("settings.attentionOrange") },
               { value: "custom", label: t("settings.attentionCustom") },
             ]}
             onChange={(v) => {
               // Personalizado starts from the look in use, so the user tweaks what they already see.
               if (v === "custom" && config.attentionStyle !== "custom") Object.assign(config, attentionPresets[config.attentionStyle]);
+              attentionHex.draft = undefined;
               set("attentionStyle", v);
             }}
           />
-        </Setting>
-        <Setting label={t("settings.attentionPreview")} description={t("settings.attentionPreviewDescription")}>
-          <AttentionPreview />
         </Setting>
         <Setting label={t("settings.attentionColor")} when={custom}>
           <AttentionColorPicker />
@@ -672,18 +548,19 @@ export function SettingsPage() {
             onChange={(v) => set("attentionEffect", v)}
           />
         </Setting>
-        <Setting label={t("settings.attentionIntensity")} description={t("settings.attentionIntensityDescription")} when={custom && attentionPlate}>
-          <Range
-            label={t("settings.attentionIntensity")}
-            value={config.attentionPlateIntensity}
-            min={0}
-            max={100}
-            step={1}
-            unit="%"
-            onChange={(v) => set("attentionPlateIntensity", Math.round(v))}
-          />
-        </Setting>
-        <Setting label={t("settings.attentionBorder")} when={custom && attentionPlate}>
+        <RangeSetting label={t("settings.attentionIntensity")} when={plate} value={config.attentionPlateIntensity} min={0} max={100} step={1} unit="%" onChange={(v) => set("attentionPlateIntensity", Math.round(v))} />
+        <RangeSetting
+          label={t("settings.attentionSpeed")}
+          description={t("settings.attentionSpeedDescription")}
+          when={custom && (config.attentionEffect === "pulse" || config.attentionEffect === "pulseThenLit")}
+          value={config.attentionSpeed}
+          min={200}
+          max={2000}
+          step={20}
+          unit=" ms"
+          onChange={(v) => set("attentionSpeed", Math.round(v))}
+        />
+        <Setting label={t("settings.attentionBorder")} when={plate}>
           <Choice
             value={config.attentionBorder}
             options={[
@@ -692,21 +569,6 @@ export function SettingsPage() {
               { value: "thick", label: t("settings.attentionBorderThick") },
             ]}
             onChange={(v) => set("attentionBorder", v)}
-          />
-        </Setting>
-        <Setting
-          label={t("settings.attentionSpeed")}
-          description={t("settings.attentionSpeedDescription")}
-          when={custom && (config.attentionEffect === "pulse" || config.attentionEffect === "pulseThenLit")}
-        >
-          <Range
-            label={t("settings.attentionSpeed")}
-            value={config.attentionSpeed}
-            min={200}
-            max={2000}
-            step={20}
-            unit=" ms"
-            onChange={(v) => set("attentionSpeed", Math.round(v))}
           />
         </Setting>
         <Setting label={t("settings.attentionPillLength")} when={custom}>
@@ -730,63 +592,87 @@ export function SettingsPage() {
             onChange={(v) => set("attentionMotion", v)}
           />
         </Setting>
-        <Setting label={t("settings.stackedIcons")} description={t("settings.copyBehindIconWhen")}>
-          <Toggle label={t("settings.stacked")} checked={config.stackedIcons} onChange={(v) => set("stackedIcons", v)} />
-        </Setting>
-        <Setting label={t("settings.clickOnAppWith")}>
-          <Choice
-            value={config.multiWindowClick}
-            options={[
-              { value: "list", label: t("settings.showWindows") },
-              { value: "recent", label: t("settings.openLastOne") },
-            ]}
-            onChange={(v) => set("multiWindowClick", v)}
-          />
-        </Setting>
-        <Setting label={t("settings.previewOnHover")} description={t("settings.windowThumbnailsAboveIcon")}>
-          <Toggle label={t("settings.preview")} checked={config.hoverPreview} onChange={(v) => set("hoverPreview", v)} />
-        </Setting>
-        <Setting label={t("settings.delayBeforePreviewOpens")} when={config.hoverPreview}>
-          <Choice
-            value={nearestPreviewDelay(config.previewDelay)}
-            options={PREVIEW_DELAYS.map(([ms, key]) => ({ value: String(ms), label: t(key) }))}
-            onChange={(v) => config.hoverPreview && set("previewDelay", Number(v))}
-          />
-        </Setting>
-      </Section>
+      </Card>
+    </Column>
+  );
+}
 
-      <Section title={t("settings.system")}>
-        <Setting label={t("settings.language")} description={t("settings.interfaceLanguageAppliesAfter")}>
+// ---------- system ----------
+
+/** Version, update state and the one action that fits it. */
+function UpdateSetting() {
+  const s = updater.status;
+  const description =
+    s === "unsupported"
+      ? t("settings.automaticUpdatesWorkIn")
+      : s === "checking"
+        ? t("settings.checking")
+        : s === "current"
+          ? t("settings.youreOnLatestVersion")
+          : s === "available"
+            ? t("settings.versionAvailable", { version: updater.version })
+            : s === "downloading"
+              ? t("settings.downloadingVersion", { version: updater.version, p1: Math.round(updater.progress * 100) })
+              : s === "ready"
+                ? t("settings.versionReadyToInstall", { version: updater.version })
+                : s === "error"
+                  ? t("settings.couldntCheck", { error: updater.error })
+                  : undefined;
+  return (
+    <Setting label={t("settings.version", { APP_VERSION })} description={description}>
+      {s === "ready" ? (
+        <Button label={t("settings.restartAndUpdate")} onClick={restartToUpdate} />
+      ) : s === "available" ? (
+        <Button label={t("settings.download")} onClick={() => void download()} />
+      ) : s === "unsupported" || s === "downloading" || s === "checking" ? (
+        <View />
+      ) : (
+        <Button label={t("settings.checkNow")} onClick={() => void checkNow()} />
+      )}
+    </Setting>
+  );
+}
+
+export function SystemPage() {
+  return (
+    <Column style={{ gap: 16 }}>
+      <Card>
+        <UpdateSetting />
+        <ToggleSetting
+          label={t("settings.downloadUpdatesAutomatically")}
+          description={t("settings.newVersionIsInstalled")}
+          checked={config.autoUpdate}
+          onChange={(v) => set("autoUpdate", v)}
+        />
+      </Card>
+      <Card>
+        <ToggleSetting
+          label={t("settings.startWithWindows")}
+          checked={config.autostart}
+          onChange={(v) => {
+            set("autostart", v);
+            void setAutostart(v);
+          }}
+        />
+        <Setting label={t("settings.language")} description={languagePending() ? t("settings.interfaceLanguageAppliesAfter") : undefined}>
           <Row style={{ gap: 8, align: "center" }}>
             {languagePending() ? <Button label={t("settings.restartNow")} onClick={restartApp} /> : null}
             <Choice
               value={config.language}
               options={[
-                { value: "pt-BR", label: "Português (Brasil)" },
+                { value: "pt-BR", label: "Português" },
                 { value: "en-US", label: "English" },
-                { value: "system", label: t("settings.followWindows") },
+                { value: "system", label: t("settings.asWindows") },
               ]}
               onChange={(v) => set("language", v)}
             />
           </Row>
         </Setting>
-        <Setting label={t("settings.startWithWindows")}>
-          <Toggle
-            label={t("settings.startWithWindows")}
-            checked={config.autostart}
-            onChange={(v) => {
-              set("autostart", v);
-              void setAutostart(v);
-            }}
-          />
-        </Setting>
-        <UpdateSetting />
-        <Setting label={t("settings.downloadUpdatesAutomatically")} description={t("settings.newVersionIsInstalled")}>
-          <Toggle label={t("settings.downloadAutomatically")} checked={config.autoUpdate} onChange={(v) => set("autoUpdate", v)} />
-        </Setting>
-        <Setting label={t("settings.windowsTaskbarSettings")} description={t("settings.trayIconsAlignmentAnd")}>
+        <Setting label={t("settings.windowsTaskbarSettings")}>
           <Button label={t("settings.open")} onClick={() => launch("ms-settings:taskbar")} />
         </Setting>
+      </Card>
+      <Card>
         <Setting label={t("settings.restoreDefaults")} description={t("settings.resetsEveryOptionOn")}>
           <Button
             label={t("settings.restore")}
@@ -798,7 +684,7 @@ export function SettingsPage() {
             }}
           />
         </Setting>
-      </Section>
+      </Card>
     </Column>
   );
 }

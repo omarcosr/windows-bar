@@ -1,5 +1,5 @@
 import { Path, Svg } from "@tarve/core";
-import { ui } from "../theme";
+import { ui, onWhite } from "../theme";
 
 /**
  * The tools' own marks, for the minimal tiles of a side-edge dock (a widget shows its tool's icon
@@ -28,10 +28,11 @@ export const brands = {
 
 export type BrandName = keyof typeof brands;
 
-/** A brand colour too dark for the dock's near-black tiles is drawn white, as on dark themes. */
+/** A brand colour too dark for the dock's near-black tiles is drawn white, as on dark themes; one too light for a white bar, in ink. */
 function fill(hex: string) {
   const n = parseInt(hex.slice(1), 16);
   const luma = 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255);
+  if (onWhite()) return luma > 255 - 60 ? ui.text : hex;
   return luma < 60 ? "#ffffff" : hex;
 }
 

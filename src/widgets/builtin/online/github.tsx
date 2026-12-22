@@ -2,7 +2,7 @@ import { Column, Row, Text, View, store, type Child } from "@tarve/core";
 import { launch } from "../../../services/windows";
 import { graphql } from "../../../services/online-http";
 import { nextLinkOf, refreshWidget, remoteJson as getJson } from "../../../services/remote";
-import { numeric, ui } from "../../../theme";
+import { numeric, ui, onWhite } from "../../../theme";
 import { Tile, compactView, compactWidth } from "../../ui";
 import { BrandIcon } from "../../brand-icons";
 import { defineWidget } from "../../types";
@@ -190,7 +190,8 @@ interface Day {
   date: string;
 }
 
-const LEVELS = ["#0e4429", "#006d32", "#26a641", "#39d353"];
+/** GitHub's own scales: on its dark theme more is brighter, on its light theme darker. */
+const levels = () => (onWhite() ? ["#9be9a8", "#40c463", "#30a14e", "#216e39"] : ["#0e4429", "#006d32", "#26a641", "#39d353"]);
 
 function demoDays(): Day[] {
   const out: Day[] = [];
@@ -297,7 +298,7 @@ const activity = defineWidget({
     const color = (d: Day | null) => {
       if (!d) return "transparent";
       if (d.count === 0) return ui.track;
-      return LEVELS[Math.min(3, Math.floor((d.count / max) * 4 - 1e-9))]!;
+      return levels()[Math.min(3, Math.floor((d.count / max) * 4 - 1e-9))]!;
     };
     const columns = [];
     for (let w = 0; w < weeks; w++) {

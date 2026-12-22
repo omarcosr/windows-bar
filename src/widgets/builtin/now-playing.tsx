@@ -1,8 +1,11 @@
-import { Column, Image, Pressable, Row, Text, View } from "@tarve/core";
+import { Circle, Column, Image, Path, Pressable, Row, Svg, Text, View } from "@tarve/core";
 import { media, mediaControls, mediaPosition, openPlayer, playerIcon, selectSource, sourceName, useMedia } from "../../services/media";
 import { status, statusPoller, toggleMute } from "../../services/status";
 import { launch } from "../../services/windows";
-import { devicePx, lineBox, ui } from "../../theme";
+import { lightBar } from "../../config";
+import { accentMark, devicePx, lineBox, ui, risen, veil } from "../../theme";
+import { coverPicture } from "../../services/picture-color";
+import { SongLight } from "../lights";
 import { RoundButton, Tile, glyphs } from "../ui";
 import { defineWidget } from "../types";
 import { MediaHover, hideMediaFlyout } from "../../menu/media-flyout";
@@ -25,7 +28,7 @@ const inset = () => (ui.tile.height - ui.tile.control) / 2;
 function Art() {
   const size = artSize();
   if (media.art) {
-    return <Image src={media.art} width={size} height={size} fit="cover" style={{ radius: 9, shrink: 0 }} />;
+    return <Image src={coverPicture(media.art, size) ?? media.art} width={size} height={size} fit="cover" style={{ radius: 6, shrink: 0 }} />;
   }
   // The player's own icon, as the Windows media flyout shows when a track has no artwork.
   const icon = playerIcon(media.app, 28);
@@ -53,6 +56,22 @@ function Art() {
       {[10, 18, 13, 20, 9].map((h) => (
         <View style={{ width: 2, height: h, radius: 1, background: "rgba(255,255,255,0.85)" }} />
       ))}
+    </View>
+  );
+}
+
+/** The track's progress as a ring around the play button. */
+function ProgressRing(props: { size: number; progress: number }) {
+  const { size } = props;
+  const r = size / 2 - 1;
+  const turn = Math.max(0, Math.min(0.9999, props.progress)) * 2 * Math.PI;
+  const end = `${(size / 2 + r * Math.sin(turn)).toFixed(2)} ${(size / 2 - r * Math.cos(turn)).toFixed(2)}`;
+  return (
+    <View style={{ position: "absolute", left: 0, top: 0, pointerEvents: "none" }}>
+      <Svg width={size} height={size} viewBox={[0, 0, size, size]}>
+        <Circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={veil(0.16)} stroke-width={2} />
+        {turn > 0 ? <Path d={`M ${size / 2} 1 A ${r} ${r} 0 ${turn > Math.PI ? 1 : 0} 1 ${end}`} fill="none" stroke={lightBar() ? veil(0.85) : accentMark()} stroke-width={2} stroke-linecap="round" /> : null}
+      </Svg>
     </View>
   );
 }
@@ -201,30 +220,32 @@ export default defineWidget({
       inset() * 2 +
       (c.showArt ? artSize() + 8 : 0) +
       TEXT_WIDTH[size] +
-      (buttons ? 8 + buttons * control + (buttons - 1) * 5 : 0);
+      (buttons ? 8 + buttons * control + (buttons - 1) * 2 : 0);
+    // With the play button there, its ring shows the progress; else a bar under the text.
+    const bar = c.showProgress && !buttons;
     const click = c.clickAction === "open" ? () => openPlayer() : c.clickAction === "playPause" ? mediaControls.playPause : undefined;
     // The progress bar's space above it, what is left of 2 px once both lines and the bar fit inside the tile's border.
-    const textHeight = lineBox(lines.primary - 1, lines.lineHeight) + lineBox(lines.secondary, lines.lineHeight) + 2 * lines.gap;
+    const textHeight = lineBox(lines.primary, lines.lineHeight) + lineBox(lines.secondary, lines.lineHeight) + 2 * lines.gap;
     const barSpace = Math.max(0, Math.min(2, ui.tile.height - 2 - textHeight - devicePx(2)));
     const body = (
       <>
         {c.showArt ? <Art /> : null}
-        <Column style={{ flex: 1, gap: lines.gap, minWidth: 0 }}>
-          <Text size={lines.primary - 1} weight={650} color={ui.text} style={{ lineHeight: lines.lineHeight, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+        <Column style={{ flex: 1, gap: lines.gap, minWidth: 0, ...risen() }}>
+          <Text size={lines.primary} weight={600} color={ui.text} style={{ lineHeight: lines.lineHeight, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
             {active ? media.title : t("widgets.nowPlaying.nothingPlaying")}
           </Text>
           <Text size={lines.secondary} color={ui.muted} style={{ lineHeight: lines.lineHeight, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
             {secondLine(c.secondLine)}
           </Text>
-          {c.showProgress ? (
+          {bar ? (
             // Under the text it belongs to, aligned with it, instead of along the tile's rounded edge.
-            <View style={{ height: devicePx(2), radius: devicePx(2) / 2, background: "rgba(255,255,255,0.12)", margin: { top: barSpace } }}>
+            <View style={{ height: devicePx(2), radius: devicePx(2) / 2, background: veil(0.12), margin: { top: barSpace } }}>
               <View
                 style={{
                   width: `${Math.round(state.progress * 1000) / 10}%`,
                   height: devicePx(2),
                   radius: devicePx(2) / 2,
-                  background: ui.blue,
+                  background: accentMark(),
                   transition: { width: { duration: 900, easing: "linear" } },
                 }}
               />
@@ -234,6 +255,8 @@ export default defineWidget({
       </>
     );
     return (
+      <View style={{ position: "relative", shrink: 0 }}>
+      {preview ? null : <SongLight center={inset() + artSize() / 2} />}
       <MediaHover id={`media:${ctx.instanceId}`} disabled={preview || !c.hoverFlyout} showVolume={c.flyoutVolume}>
         <Tile width={Math.round(width)} padding={{ left: inset(), right: inset() }}>
           {click && active && !preview ? (
@@ -244,16 +267,18 @@ export default defineWidget({
             <Row style={{ align: "center", gap: 8, flex: 1, minWidth: 0 }}>{body}</Row>
           )}
           {buttons ? (
-            <Row style={{ gap: 5, align: "center" }}>
-              {buttons === 3 ? <RoundButton onClick={mediaControls.previous}>{glyphs.previous(13)}</RoundButton> : null}
-              <RoundButton onClick={mediaControls.playPause} background={ui.blue}>
-                {media.playing ? glyphs.pause(14) : glyphs.play(14)}
-              </RoundButton>
-              {buttons === 3 ? <RoundButton onClick={mediaControls.next}>{glyphs.next(13)}</RoundButton> : null}
+            <Row style={{ gap: 2, align: "center" }}>
+              {buttons === 3 ? <RoundButton quiet onClick={mediaControls.previous}>{glyphs.previous(14)}</RoundButton> : null}
+              <View style={{ position: "relative" }}>
+                <RoundButton quiet onClick={mediaControls.playPause}>{media.playing ? glyphs.pause(14) : glyphs.play(14)}</RoundButton>
+                {c.showProgress ? <ProgressRing size={control} progress={state.progress} /> : null}
+              </View>
+              {buttons === 3 ? <RoundButton quiet onClick={mediaControls.next}>{glyphs.next(14)}</RoundButton> : null}
             </Row>
           ) : null}
         </Tile>
       </MediaHover>
+      </View>
     );
   },
 });
