@@ -252,12 +252,20 @@ const nativeOptions = () => ({
 // last move, so the final size of an F11 or a game switching to full screen is never missed.
 let moveTimer: ReturnType<typeof setTimeout> | undefined;
 let movePending = false;
-// One more check once the moves have settled: an app going full screen from maximized (Tauri,
-// Electron) may drop its title bar after its last move, and a style change sends no event.
+// One more check once things have settled: an app going full screen from maximized (Tauri,
+// Electron) may drop its title bar after its last move, and a style change sends no event. A game
+// closing may still be the window in front when its last event comes.
 let settleTimer: ReturnType<typeof setTimeout> | undefined;
-const onForegroundMoved = () => {
+const settleFullscreen = () => {
   clearTimeout(settleTimer);
   settleTimer = setTimeout(() => dockWindow?.checkFullscreen(), 300);
+};
+const checkFullscreen = () => {
+  settleFullscreen();
+  dockWindow?.checkFullscreen();
+};
+const onForegroundMoved = () => {
+  settleFullscreen();
   if (moveTimer) {
     movePending = true;
     return;
@@ -274,12 +282,15 @@ const onForegroundMoved = () => {
 startShellEvents((event) => {
   if (event.type === "moved") return onForegroundMoved();
   if (event.type === "foreground") {
-    dockWindow?.checkFullscreen();
+    checkFullscreen();
     noteForeground(event.hwnd);
     clearFlashing(event.hwnd);
     return scheduleRefresh();
   }
-  if (event.type === "windowState") return scheduleRefresh();
+  if (event.type === "windowState") {
+    checkFullscreen();
+    return scheduleRefresh();
+  }
   if (event.type !== "shell") return;
   switch (event.code) {
     case HSHELL.FLASH:
@@ -287,14 +298,17 @@ startShellEvents((event) => {
     case HSHELL.WINDOWACTIVATED:
     case HSHELL.RUDEAPPACTIVATED:
       clearFlashing(event.hwnd);
-      dockWindow?.checkFullscreen();
+      checkFullscreen();
       return scheduleRefresh();
     case HSHELL.FULLSCREENENTER:
     case HSHELL.FULLSCREENEXIT:
-      return dockWindow?.checkFullscreen();
+      return checkFullscreen();
     case HSHELL.WINDOWCREATED:
+      checkFullscreen();
       return windowShown(event.hwnd);
     case HSHELL.WINDOWDESTROYED:
+      // A borderless game can close with no full-screen notice, and no foreground event when nothing takes its place.
+      checkFullscreen();
       return windowGone(event.hwnd);
     case HSHELL.REDRAW:
       return scheduleRefresh();

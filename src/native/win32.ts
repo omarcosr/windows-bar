@@ -339,6 +339,8 @@ export function fullscreenAppActive(dock?: HWND | null): boolean {
   if (pidBuf[0] === process.pid) return false;
   const cls = windowClass(fg);
   if (cls === "Progman" || cls === "WorkerW" || cls === "Shell_TrayWnd") return false;
+  // A game closing can stay in front for a moment, or for good, after its window is gone from the screen.
+  if (!isWindowVisible(fg) || isMinimized(fg) || isCloaked(fg)) return false;
   // The shell's answer names no screen: a full-screen app on another display leaves this one alone.
   const { monitor } = monitorOf(dock ?? fg);
   const { monitor: own } = monitorOf(fg);

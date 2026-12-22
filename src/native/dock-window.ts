@@ -650,7 +650,8 @@ export class DockWindow {
    * Gets out of the way of a full-screen window as soon as one takes the screen, and comes back
    * over it while Start, Search, a taskbar flyout or Task View is in front, as Explorer's taskbar
    * does. Driven by the shell's full-screen notice to the dock's AppBar and by shell events
-   * (foreground change, foreground window resized); what decides is the window in front
+   * (foreground change, foreground window resized, a window shown, gone, minimized or cloaked);
+   * what decides is the window in front
    * (fullscreenAppActive), never the notice itself.
    *
    * Explorer drops its taskbar to the bottom of the z-order and raises it again for Start; raising
