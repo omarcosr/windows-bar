@@ -14,8 +14,11 @@ export function parseTasks(raw: string): Task[] {
     .map((s) => (DONE.test(s) ? { text: s.replace(DONE, "").trim(), done: true } : { text: s.replace(/^\[ \]\s*/, ""), done: false }));
 }
 
+/** An open task whose own text starts like a mark ("x ray") is written with "[ ]", so it reads back open. */
+const openText = (text: string) => (DONE.test(text) || text.startsWith("[ ]") ? `[ ] ${text}` : text);
+
 export function formatTasks(tasks: readonly Task[]) {
-  return tasks.map((t) => (t.done ? `x ${t.text}` : t.text)).join("; ");
+  return tasks.map((t) => (t.done ? `x ${t.text}` : openText(t.text))).join("; ");
 }
 
 export function parseNotes(raw: string) {

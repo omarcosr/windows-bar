@@ -36,12 +36,24 @@ export function updatesSupported() {
   return !/\\bun(\.exe)?$/i.test(process.execPath) && canInstallUpdate();
 }
 
+/** The check and the download under way: who asks meanwhile waits for them. */
+let checking: Promise<void> | undefined;
+let downloading: Promise<void> | undefined;
+
+/** Checks for a new release, and downloads it when config.autoUpdate is on. */
 export async function checkNow(): Promise<void> {
   if (!updatesSupported()) {
     updater.status = "unsupported";
     return;
   }
-  if (updater.status === "checking" || updater.status === "downloading") return;
+  if (!checking && downloading) return downloading;
+  checking ??= check().finally(() => (checking = undefined));
+  return checking;
+}
+
+async function check(): Promise<void> {
+  // The update already downloaded and verified stays ready unless there is a newer one.
+  const ready = updater.status === "ready";
   updater.status = "checking";
   updater.error = "";
   try {
@@ -53,20 +65,29 @@ export async function checkNow(): Promise<void> {
       return;
     }
     pending = update;
+    if (ready && update.version === updater.version) {
+      updater.status = "ready";
+      return;
+    }
     Object.assign(updater, { status: "available", version: update.version, notes: update.notes ?? "" });
     if (config.autoUpdate) await download();
   } catch (error) {
-    Object.assign(updater, { status: "error", error: error instanceof Error ? error.message : String(error) });
+    Object.assign(updater, { status: ready ? "ready" : "error", error: error instanceof Error ? error.message : String(error) });
   }
 }
 
 /** Downloads and verifies the pending update; it is installed by restartToUpdate(). */
 export async function download(): Promise<void> {
-  if (!pending || updater.status === "downloading") return;
+  if (!pending) return;
+  downloading ??= fetchUpdate(pending).finally(() => (downloading = undefined));
+  return downloading;
+}
+
+async function fetchUpdate(update: Update): Promise<void> {
   updater.status = "downloading";
   updater.progress = 0;
   try {
-    downloaded = await downloadUpdate(pending, {
+    downloaded = await downloadUpdate(update, {
       onProgress: (received, total) => {
         updater.progress = total ? received / total : 0;
       },
@@ -100,12 +121,12 @@ export async function updateNow(): Promise<void> {
 let checkedOnce = false;
 async function scheduledCheck() {
   const probe = await remoteGet(UPDATE_URL, {}, "Atualização").catch(() => null);
-  if (probe?.notModified && checkedOnce && updater.status !== "error") {
+  if (probe?.notModified && checkedOnce && !updater.error) {
     updater.checkedAt = Date.now();
     return;
   }
   await checkNow();
-  checkedOnce = updater.status !== "error";
+  checkedOnce = !updater.error;
 }
 
 /**
@@ -122,5 +143,5 @@ export function startUpdater() {
   } catch {
     // Nothing left behind, or not removable yet.
   }
-  setTimeout(() => refreshLoop(scheduledCheck, { every: CHECK_EVERY, failed: () => updater.status === "error", label: "[updater]" }), 60_000);
+  setTimeout(() => refreshLoop(scheduledCheck, { every: CHECK_EVERY, failed: () => !!updater.error, label: "[updater]" }), 60_000);
 }

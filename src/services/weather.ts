@@ -54,7 +54,8 @@ const FORECAST_FIELDS =
 const PERIOD = 15 * 60_000;
 /** When Open-Meteo's current values change next (the end of their 15-minute slot). */
 let nextSlot = 0;
-const forecastListeners = new Set<(data: MeteoData, city: string) => void>();
+/** One entry per acquireForecast call: every forecast widget passes the same function. */
+const forecastListeners = new Set<{ fn: (data: MeteoData, city: string) => void }>();
 let forecastServed = false;
 
 /**
@@ -76,7 +77,7 @@ async function refreshMeteo() {
   weather.ready = true;
   if (full) {
     forecastServed = true;
-    for (const fn of forecastListeners) fn(data, city);
+    for (const { fn } of forecastListeners) fn(data, city);
   }
   const { time, interval } = data.current;
   const start = time ? Date.parse(`${time}:00Z`) - (data.utc_offset_seconds ?? 0) * 1000 : NaN;
@@ -94,12 +95,13 @@ export const weatherPoller = { acquire: () => meteo.acquire() };
 
 /** Used by the forecast widgets: the shared request then carries the hourly and daily forecast. */
 export function acquireForecast(listener: (data: MeteoData, city: string) => void): () => void {
-  forecastListeners.add(listener);
+  const entry = { fn: listener };
+  forecastListeners.add(entry);
   const release = meteo.acquire();
   // Already running for a plain widget: fetch the forecast at once instead of at the next slot.
   if (!forecastServed && forecastListeners.size === 1) void meteo.now();
   return () => {
-    forecastListeners.delete(listener);
+    forecastListeners.delete(entry);
     if (!forecastListeners.size) forecastServed = false;
     release();
   };

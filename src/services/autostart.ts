@@ -79,7 +79,16 @@ function removeRunEntry() {
   A.RegDeleteKeyValueW(HKCU, Buffer.from(`${APPROVED}\0`, "utf16le"), Buffer.from(`${NAME}\0`, "utf16le"));
 }
 
-export async function setAutostart(on: boolean): Promise<void> {
+let turn: Promise<unknown> = Promise.resolve();
+
+/** Writes or removes the task. One change at a time, in the order asked: two schtasks at once end in any order. */
+export function setAutostart(on: boolean): Promise<void> {
+  const next = turn.then(() => writeTask(on));
+  turn = next.catch(() => {});
+  return next;
+}
+
+async function writeTask(on: boolean): Promise<void> {
   removeRunEntry();
   if (!on) {
     await output([SCHTASKS, "/Delete", "/TN", taskName(), "/F"]);

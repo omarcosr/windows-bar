@@ -71,13 +71,25 @@ let brightnessReads = 0;
 let brightnessSets = 0;
 /** The level of the set still on its way, so steps clicked meanwhile add up. */
 let requestedBrightness: number | null = null;
+/** The last level the device took while newer sets were still on their way. */
+let takenBrightness: number | null = null;
+let latestRead: Promise<void> = Promise.resolve();
 
-/** Reads the brightness into the store; a read overtaken by a newer read or by a set is dropped. */
-async function refreshBrightness() {
+/**
+ * Reads the brightness into the store; a read overtaken by a newer read or by a set is dropped.
+ * Resolves once the store has an answer: an overtaken read waits for the newer one.
+ */
+function refreshBrightness(): Promise<void> {
+  latestRead = readIntoStore();
+  return latestRead;
+}
+
+async function readIntoStore(): Promise<void> {
   const read = ++brightnessReads;
   const sets = brightnessSets;
   const b = await readBrightness();
-  if (read === brightnessReads && sets === brightnessSets) assign({ brightnessSource: b?.source ?? "none", brightness: b?.level ?? 0 });
+  if (read !== brightnessReads) return latestRead;
+  if (sets === brightnessSets) assign({ brightnessSource: b?.source ?? "none", brightness: b?.level ?? 0 });
 }
 
 const ddcPoller = createPoller(60_000, refreshBrightness);
@@ -105,7 +117,7 @@ export const brightnessPoller = {
   },
 };
 
-/** Shown once the device took it; while sets are on their way only the last one asked for counts. */
+/** Shown once the last set on its way ended: the last level the device took (it may refuse one). */
 export function changeBrightness(level: number) {
   const source = actions.brightnessSource;
   if (source !== "panel" && source !== "ddc") return;
@@ -113,9 +125,11 @@ export function changeBrightness(level: number) {
   const set = ++brightnessSets;
   requestedBrightness = next;
   void setBrightness(source, next).then((ok) => {
+    if (ok) takenBrightness = next;
     if (set !== brightnessSets) return;
     requestedBrightness = null;
-    if (ok) assign({ brightness: next });
+    if (takenBrightness !== null) assign({ brightness: takenBrightness });
+    takenBrightness = null;
   });
 }
 

@@ -57,10 +57,7 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       if (state.now < state.flashUntil) return covered ? null : Math.min(Math.floor(now / 500) * 500 + 500, state.flashUntil);
       return null;
     }, (now) => {
-      if (state.running && now >= state.endsAt) {
-        ring(state, ctx.config.sound);
-        next(true);
-      }
+      if (state.running && now >= state.endsAt) finish();
       // While counting, redraw when the shown second changes; while flashing, each frame and its end.
       if (state.running) {
         if (Math.ceil((state.endsAt - now) / 1000) !== Math.ceil((state.endsAt - state.now) / 1000)) state.now = now;
@@ -91,6 +88,10 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       state.running = false;
       if (keep) start();
     };
+    const finish = () => {
+      ring(state, ctx.config.sound);
+      next(true);
+    };
     // Durations changed in the settings while idle: show the new length.
     ctx.onDispose(
       onConfigSaved(() => {
@@ -101,7 +102,9 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
     actions.set(toRaw(state), {
       toggle: replan(() => {
         state.flashUntil = 0;
-        if (state.running) pause();
+        // Over already, before the clock's wake got to say so.
+        if (state.running && Date.now() >= state.endsAt) finish();
+        else if (state.running) pause();
         else start();
         state.now = Date.now();
       }),

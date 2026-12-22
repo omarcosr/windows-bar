@@ -29,6 +29,12 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
   ],
   setup(ctx) {
     const state = makeState();
+    const finish = () => {
+      state.running = false;
+      state.active = false;
+      state.left = 0;
+      ring(state, ctx.config.sound);
+    };
     // On the shared clock, only when the shown value changes: the next whole second of the countdown
     // (its end rings even behind a full-screen app) and each half-second frame of the end flash.
     // An idle one wakes nothing.
@@ -38,12 +44,7 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       if (state.now < state.flashUntil) return covered ? null : Math.min(Math.floor(now / 500) * 500 + 500, state.flashUntil);
       return null;
     }, (now) => {
-      if (state.running && now >= state.endsAt) {
-        state.running = false;
-        state.active = false;
-        state.left = 0;
-        ring(state, ctx.config.sound);
-      }
+      if (state.running && now >= state.endsAt) finish();
       // While counting, redraw when the shown second changes; while flashing, each frame and its end.
       if (state.running) {
         if (Math.ceil((state.endsAt - now) / 1000) !== Math.ceil((state.endsAt - state.now) / 1000)) state.now = now;
@@ -66,8 +67,13 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
     const toggle = () => {
       if (!state.active) return startFor(Number(ctx.config.preset) || 5);
       if (state.running) {
-        state.left = Math.max(0, state.endsAt - Date.now());
-        state.running = false;
+        const left = state.endsAt - Date.now();
+        // Over already, before the clock's wake got to say so.
+        if (left <= 0) finish();
+        else {
+          state.left = left;
+          state.running = false;
+        }
       } else {
         state.endsAt = Date.now() + state.left;
         state.running = true;

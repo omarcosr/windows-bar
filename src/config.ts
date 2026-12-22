@@ -1,6 +1,7 @@
 import { appConfigDirectory, store, toRaw } from "@tarve/core";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { onExit } from "./services/exit";
 
 export interface WidgetInstance {
   /** Unique per placed widget; several clocks can live on the dock at once. */
@@ -238,15 +239,23 @@ export function saveConfig() {
     }
   }
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      mkdirSync(configDir, { recursive: true });
-      writeFileSync(configPath, JSON.stringify(toRaw(config), null, 2));
-    } catch (error) {
-      console.error("[config] could not save", error);
-    }
-  }, 250);
+  saveTimer = setTimeout(writeConfig, 250);
 }
+
+function writeConfig() {
+  saveTimer = undefined;
+  try {
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(configPath, JSON.stringify(toRaw(config), null, 2));
+  } catch (error) {
+    console.error("[config] could not save", error);
+  }
+}
+
+// A change made just before quitting is still waiting for its timer.
+onExit(() => {
+  if (saveTimer) writeConfig();
+});
 
 /** A dock that hides itself reserves nothing: the space would stay empty while it is away. */
 export function reservesSpace() {

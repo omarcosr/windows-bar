@@ -73,8 +73,17 @@ function failed(error: unknown) {
   console.error("[shell-worker] stopped; reading on the dock's thread", error);
   worker?.terminate();
   worker = null;
-  for (const { job, resolve } of waiting.values()) resolve(readHere(job));
+  const owed = [...waiting.values()];
   waiting.clear();
+  for (const { job, resolve } of owed) {
+    try {
+      resolve(readHere(job));
+    } catch (error) {
+      // One lookup that fails here reads as none, as in the worker, and the rest are still answered.
+      console.error("[shell-worker]", job.op, error);
+      resolve("");
+    }
+  }
 }
 
 function lookUp(job: Job): Promise<unknown> {

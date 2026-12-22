@@ -124,12 +124,14 @@ function readAlignment(): "center" | "left" {
   return readUserValue("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "TaskbarAl", "dword") === 0 ? "left" : "center";
 }
 
-const prefsListeners = new Set<() => void>();
+/** One entry per subscription: windowsPoller subscribes the same function for each of its users. */
+const prefsListeners = new Set<{ fn: () => void }>();
 
 /** Runs `fn` after a taskbar setting the dock mirrors changed; returns the unsubscribe function. */
 export function onTaskbarPrefsChange(fn: () => void): () => void {
-  prefsListeners.add(fn);
-  return () => prefsListeners.delete(fn);
+  const entry = { fn };
+  prefsListeners.add(entry);
+  return () => prefsListeners.delete(entry);
 }
 
 let watching = false;
@@ -144,7 +146,7 @@ export function watchTaskbarPrefs(): Promise<void> {
   if (watching) return Promise.resolve();
   watching = true;
   const notify = () => {
-    for (const fn of prefsListeners) fn();
+    for (const { fn } of prefsListeners) fn();
   };
   const tick = (): Promise<void> => {
     let heightRead = Promise.resolve();

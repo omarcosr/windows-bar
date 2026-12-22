@@ -216,6 +216,8 @@ export function refreshLoop(run: () => unknown, options: RefreshOptions) {
   let fails = 0;
   /** now() while a run is under way: one more run when it ends (its settings changed). */
   let again = false;
+  /** The system woke or the network came back while a run was under way: if it fails, it began too early. */
+  let woken = false;
   const period = () => (typeof options.every === "function" ? options.every() : options.every);
   const delay = () => {
     const base = period();
@@ -237,6 +239,7 @@ export function refreshLoop(run: () => unknown, options: RefreshOptions) {
     clearTimeout(timer);
     dueAt = Infinity;
     missed = false;
+    woken = false;
     let result: Promise<unknown>;
     try {
       result = Promise.resolve(run());
@@ -259,6 +262,12 @@ export function refreshLoop(run: () => unknown, options: RefreshOptions) {
           again = false;
           return tick();
         }
+        if (failed && woken) {
+          fails = 0;
+          if (!dockCovered()) return tick();
+          missed = true;
+          return;
+        }
         arm(delay());
       });
     running = current;
@@ -280,7 +289,11 @@ export function refreshLoop(run: () => unknown, options: RefreshOptions) {
   // The network came back (an address changed): what failed retries now, with the backoff reset.
   // After sleep: the backoff ends, and a run that came due while asleep happens now.
   const offWake = onSystemWake((reason) => {
-    if (stopped || running) return;
+    if (stopped) return;
+    if (running) {
+      woken = true;
+      return;
+    }
     const due = fails > 0 || (reason === "resume" && Date.now() >= dueAt);
     if (!due) return;
     fails = 0;
