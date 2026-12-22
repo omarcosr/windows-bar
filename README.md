@@ -1,26 +1,32 @@
 # WindowsBar
 
-Uma barra de tarefas com widgets para o Windows 11, inspirada no [Luma Bar](https://lumabar.xyz/). Substitui a barra do Windows por um dock com seus apps, relógio, clima, música tocando, uso de CPU/RAM, bandeja do sistema e o que mais você quiser montar.
+Uma barra de tarefas com widgets para o Windows 11. Fica no lugar da barra do Windows, com seus apps, música, relógio, clima, bandeja e mais de 90 widgets para escolher, em sete materiais: do padrão com cara de Windows a vidro e pérola.
 
-Feito com [Tarve](https://tarve.dev) 0.17.1: interface desenhada nativamente, sem navegador embutido.
+[![A barra mudando de material, respondendo ao mouse, abrindo o painel de música e passando de flutuante a barra inteira](docs/media/windowsbar.webp)](docs/media/windowsbar.mp4)
 
-![WindowsBar no lugar da barra de tarefas: música e CPU/RAM à esquerda, apps no centro, bandeja, relógio e cotação à direita](docs/screenshots/bar.png)
+**[Baixar para Windows 11](https://github.com/omarcosr/windows-bar/releases/latest)** · [Materiais](#materiais) · [Widgets](#widgets) · [Como usar](#como-usar) · [Configurações](#configurações) · [Criando widgets](#criando-widgets)
 
-[Instalação](#instalação) · [Como usar](#como-usar) · [Widgets](#widgets-incluídos) · [Configurações](#configurações) · [Criando widgets](#criando-widgets)
+Grátis e de código aberto. Interface desenhada nativamente com [Tarve](https://tarve.dev), sem navegador embutido. Inspirada na [Luma Bar](https://lumabar.xyz/).
 
-### Um olhar de perto
+## Materiais
 
-**Esquerda — tocando agora, clima e CPU/RAM**
+![A mesma barra em Padrão, Gelo, Cristal, Pérola, Luz, Pérola negra e Fumê](docs/media/materials.webp)
 
-![Widget Tocando agora com controles, temperatura e uso de CPU e RAM](docs/screenshots/bar-left.png)
+O vidro e a pérola pegam a cor do seu wallpaper; menus e painéis acompanham. Brilho, fosco, refração, transparência e intensidade das cores são ajustáveis.
 
-**Centro — Iniciar e apps**, com indicador de janela aberta e contador de notificações vindo do próprio app
+## Flutuante ou inteira
 
-![Botão Iniciar e apps fixados com indicadores e badges](docs/screenshots/bar-apps.png)
+![Em cima, a barra flutuante em Pérola negra; embaixo, a barra inteira em Pérola](docs/media/formats.webp)
 
-**Direita — rede, volume, bateria, bandeja, relógio e um widget de cotação**
+Nos dois formatos a barra pode reservar o espaço dela na tela, seguir a cor do app aberto ou se ocultar sozinha.
 
-![Ícones do sistema, bandeja, relógio e widget de cotação USD/BRL](docs/screenshots/bar-right.png)
+## Painéis
+
+![Painel de música aberto sobre a barra em Pérola, com capa, tempo e controles](docs/media/music.webp)
+
+Passe o mouse na música para ver capa, tempo e controles. Nos apps, aparecem as miniaturas das janelas abertas.
+
+<sub>Imagens ilustrativas, com o vidro e a pérola desenhados pelo código do app. Música, horário e números são exemplos.</sub>
 
 ## Instalação
 
@@ -48,22 +54,26 @@ Requisitos: Windows 11, 64 bits.
 | Menu de um widget (mover, remover) | Clique direito no widget. |
 | Fechar o WindowsBar | Clique direito em uma área vazia → **Sair do WindowsBar**. |
 
-### Widgets incluídos
+### Widgets
 
-- **Apps**: fixados e abertos, com preview das janelas e os contadores de notificação dos apps.
-- **Iniciar**: abre o menu Iniciar.
-- **Relógio e clima**: hora, dia e temperatura.
-- **Tocando agora**: música de qualquer player (Spotify, navegador, Apple Music) com controles.
-- **CPU e RAM**: uso ao vivo.
-- **Bandeja do sistema**: ícones dos apps em segundo plano.
-- **Rede, volume e bateria**, **Idioma do teclado** e **Relógio da barra**: os mesmos itens do canto da barra do Windows.
-- **Receita (Stripe)**: receita dos últimos 30 dias. Sem chave mostra dados de exemplo; para usar seus dados, coloque uma chave restrita (somente leitura) do Stripe em `stripeKey` no arquivo de configuração.
+São mais de 90, em **Configurações da barra → Adicionar**, com busca e categorias:
+
+| Categoria | Alguns deles |
+| --- | --- |
+| Relógio e clima | Relógio e clima, relógio flip e analógico, relógios mundiais, calendário de 7 dias, previsão por hora, nascer e pôr do sol |
+| Sistema | CPU e RAM, temperatura, rede, armazenamento, seis estilos de bateria, brilho, notificações, idioma do teclado, bandeja |
+| Apps | Apps fixados e abertos (com os contadores de notificação de cada um), pesquisa, abertos recentemente, lixeira, tela de fundo |
+| Mídia | Tocando agora (Spotify, navegador, Apple Music e outros), saída de áudio, microfone |
+| Finanças | Câmbio, cripto, ações, Stripe, Shopify, Paddle, Gumroad, Polar, Lemon Squeezy |
+| Produtividade | Pomodoro, timer, tarefas, notas, agenda (iCal), tempo de tela, GitHub, Linear, limites de uso do Claude, Codex e outras IAs |
+
+Alguns widgets de serviços pedem uma chave de acesso, informada nas opções do próprio widget. Sem ela, mostram dados de exemplo ou o aviso para conectar. Prefira chaves somente de leitura.
 
 ### Configurações
 
 Em **Configurações** você ajusta:
 
-- **Aparência**: formato (flutuante ou barra inteira) e material, escolhidos por imagem: padrão ou de vidro (Cristal, escuro na cor do wallpaper; Gelo, claro e fosco; Fumê, quase preto), **Pérola** (branca, com as cores da madrepérola correndo devagar) e **Pérola negra** (grafite acetinado), ou **Luz**, um vidro quase preto que se acende na cor do app em uso, da capa da música e onde o mouse passa (cada luz liga e desliga, com intensidade), com ajuste de brilho, fosco, refração e cores na borda; altura, cantos, tamanho dos ícones e espaço entre widgets. Menus e painéis acompanham a cor.
+- **Aparência**: formato e material, escolhidos por imagem, com os ajustes de cada um (brilho, fosco, refração, cores na borda; em Luz, as luzes do app em uso, da capa da música e do mouse); altura, cantos, tamanho dos ícones e espaço entre widgets.
 - **Posição**: alinhamento, distância da borda, reserva de espaço para as janelas maximizadas, faixa em volta do dock (ou a barra inteira) na cor do app aberto e ocultar automaticamente.
 - **Ícones e janelas**: movimento suave ou elástico (com a elasticidade que você quiser), efeito ao passar o mouse, luz ao passar o mouse nos blocos (efeito, cor, intensidade e velocidade), linha de app aberto, ícones empilhados, comportamento do clique, miniaturas e menus que surgem suavemente.
 - **Avisos**: como o ícone de um app pede sua atenção.
@@ -95,26 +105,15 @@ Cada widget é um arquivo `.tsx` com `defineWidget()`. Ainda não há carregamen
 
 ### Ambiente
 
-Requer Windows 11 x64 e [Bun](https://bun.sh) 1.3+ para instalar dependências e executar o CLI do Tarve (inclusive ao compilar para outro runtime). O executável distribuído inclui o runtime: o usuário final não precisa instalar Bun, Node ou txiki.
+Requer Windows 11 x64 e [Bun](https://bun.sh) 1.3+. O executável distribuído já inclui o runtime: quem usa o app não precisa instalar nada.
 
-| Runtime do app (Tarve 0.13.2) | Desenvolvimento | Build | Requisito adicional |
+| Runtime do app | Desenvolvimento | Build | Requisito adicional |
 | --- | --- | --- | --- |
-| Bun | `bun run dev` / `bun run dev:bun` | `bun run build` / `bun run build:bun` (padrão, com `--trim`) | Bun no PATH |
-| txiki.js | Não suportado pelo `tarve dev`; use Bun | `bun run build:txiki` | `tjs` no PATH ou `TARVE_TXIKI` apontando para o executável |
-| Node | `bun run dev:node` | `bun run build:node` | Node 26.10+ no PATH |
+| Bun (o distribuído) | `bun run dev` | `bun run build` → `dist/bun` | — |
+| txiki.js | use Bun | `bun run build:txiki` → `dist` | `tjs` no PATH ou `TARVE_TXIKI` apontando para ele (`winget install Saghul.TxikiJS`) |
+| Node | `bun run dev:node` | `bun run build:node` → `dist/node` | Node 26.10+ no PATH |
 
-Instale txiki com `winget install Saghul.TxikiJS` e reabra o terminal. O runner de release usa txiki 26.6.0, versão exercitada nos testes. O build padrão (Bun) fica em `dist/bun`, o txiki em `dist` e o Node em `dist/node`. **A versão distribuída usa Bun com o renderer de GPU**: em medições, foi a combinação mais fluida (veja [docs/performance.md](docs/performance.md)). Também é possível usar `bunx tarve build src/main.tsx --runtime bun|node|txiki --outfile <arquivo.exe>` (escolha um runtime).
-
-**Suporte nativo em 0.13.2:** `CFunction` usa `pointerFunction` do Tarve nos três runtimes. Volume Core Audio por COM, ícones via IImageList e Aero Peek por ordinal não são mais indisponíveis por falta de chamadas a ponteiros crus no txiki/Node. Isso comprova a disponibilidade da ponte, não a aparência ou interação desses recursos. Node continua exigindo FFI experimental (`--experimental-ffi` na execução direta; o exe já habilita o recurso).
-
-**Resultados automatizados:** txiki, Bun, Node e `bun run dev` passaram nos modos flutuante e completo: reserva de área útil, ocultação do Explorer, `--quit` e restauração após saída normal ou kill, sem recuperação emergencial. `--autostart on/off` passou nos três exes; `--update` foi somente encaminhamento para feed indisponível, não instalação real.
-
-**Limitações restantes:**
-- **AppBar:** a reserva do dock usa `app.appBar(edge, { size, overlap })` (Tarve 0.13.3+). Só o estado da barra do Explorer (`ABM_GETSTATE`/`ABM_SETSTATE`) continua via Win32, encaminhado ao Explorer quando o tray host está ativo.
-- **Gaps do Tarve:** limitações e bugs do Tarve que afetam o dock, com os contornos usados aqui, ficam em [docs/tarve-gaps.md](docs/tarve-gaps.md).
-- **Validação pendente, não gap comprovado do Tarve:** aparência e interações da GUI (incluindo volume, ícones, Peek, bandeja, badges e seleção de thumbnails), shell-events, fullscreen, multimonitor e atualização real/entre runtimes ainda requerem homologação. `DockVisible=false` nos ensaios não permite aprovar a apresentação.
-
-Build/release aprovado não equivale a homologação para uso diário. Evidências e checklist em [STEP7-RUNTIME-TESTS.md](STEP7-RUNTIME-TESTS.md#tarve-0132).
+Por que Bun com o renderer de GPU: veja [docs/performance.md](docs/performance.md). Os limites conhecidos do Tarve estão em [docs/tarve-gaps.md](docs/tarve-gaps.md) e os testes de cada runtime, em [STEP7-RUNTIME-TESTS.md](STEP7-RUNTIME-TESTS.md).
 
 ```powershell
 git clone https://github.com/omarcosr/windows-bar
@@ -123,6 +122,7 @@ bun install
 bun run dev                 # roda o dock e recarrega ao salvar
 bun start -- --widgets      # roda e abre a galeria de widgets
 bun run typecheck
+bun test scripts
 ```
 
 Só roda um WindowsBar por vez: com uma cópia instalada aberta, a segunda execução apenas abre a galeria da primeira, então feche a instalada (clique direito na barra → **Sair do WindowsBar**) antes de desenvolver.
@@ -196,7 +196,7 @@ Componentes de layout e texto (`Row`, `Column`, `View`, `Text`, `Image`...) e `s
 - Use `ctx.every` em vez de `setInterval`, para o polling parar quando o widget for removido.
 - Mantenha o widget na altura da barra: o `Tile` já cuida disso; prefira larguras fixas.
 - Nada de bloquear a thread principal: chamadas de rede com `fetch` assíncrono, trabalho pesado em serviços.
-- Textos da interface em português, como o restante do app.
+- Textos da interface em português e em inglês, sempre por `t()` (veja abaixo).
 - Rode `bun run typecheck` antes de abrir o PR e inclua um print do widget na barra.
 
 ### Como o app está organizado
@@ -209,9 +209,12 @@ Componentes de layout e texto (`Row`, `Column`, `View`, `Text`, `Image`...) e `s
 | Sistema de widgets | `src/widgets/types.ts`, `registry.ts`, `host.ts` |
 | Widgets incluídos | `src/widgets/builtin/` |
 | Dock, galeria e configurações | `src/dock/`, `src/gallery/` |
+| Vidro, pérola e transições | `src/glass/` |
 | Textos da interface (i18next) | `src/i18n/`, `src/locales/<idioma>/translation.json` |
 
 Todo texto visível passa por `t("namespace.chave")`, com a mesma chave em `src/locales/pt-BR/translation.json` e `src/locales/en-US/translation.json`; o `typecheck` acusa chaves inexistentes.
+
+As imagens e o vídeo deste README saem de `bun scripts/readme-media.ts` (precisa do Edge e do ffmpeg).
 
 Para publicar versões, veja [RELEASING.md](RELEASING.md).
 
