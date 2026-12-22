@@ -166,6 +166,9 @@ export class DockWindow {
     // Monitors added or removed, resolution, scale or work area changed: lay out again and check
     // that the strip is still reserved.
     this.#offScreens = app.onScreensChange(() => {
+      // Auto-hide turned off outside the dock (Windows' settings, another program) gives the hidden
+      // taskbar its strip back, below the dock's: only the work area tells, the taskbar stays hidden.
+      this.#rehideTaskbar(true);
       void this.layout();
       void this.#verifyReservation();
     });
