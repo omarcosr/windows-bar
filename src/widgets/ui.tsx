@@ -812,7 +812,7 @@ export function pressLook(): Style {
 }
 
 /** Where each sliding plate is, and which way it last went; `jump`: it appears there instead of going. */
-const plates = new Map<string, { key: string; at: number; forward: boolean; jump: boolean; hiddenAt: number }>();
+const plates = new Map<string, { key: string; at: number; forward: boolean; jump: boolean; hiddenAt: number; look: Style; children?: Child }>();
 /** Room past any row, which the plate's far side is measured from: it stays put when the row grows. */
 const PLATE_FIELD = 6000;
 
@@ -832,9 +832,11 @@ export function SlidingPlate(props: { id: string; selected: { key: string; at: n
     // Not when the same icon got another place (an app closed before it): the icons jump there too.
     // A moment without any (Alt+Tab's window in front) does not count as gone.
     const gone = !state || (state.hiddenAt > 0 && now - state.hiddenAt > 400);
-    state = { key: selected.key, at: selected.at, forward: selected.at > (state?.at ?? 0), jump: gone || state!.key === selected.key, hiddenAt: 0 };
+    state = { key: selected.key, at: selected.at, forward: selected.at > (state?.at ?? 0), jump: gone || state!.key === selected.key, hiddenAt: 0, look: props.look };
     plates.set(props.id, state);
   } else state.hiddenAt = 0;
+  // With none selected it fades out as it was.
+  if (selected) Object.assign(state, { look: props.look, children: props.children });
   const left = state.at * props.slot + (props.slot - props.plate) / 2;
   // No bounce: past its place it would lie crooked around the icon.
   const ahead = move(0, 260, 0);
@@ -854,12 +856,12 @@ export function SlidingPlate(props: { id: string; selected: { key: string; at: n
           left,
           right: PLATE_FIELD - left - props.plate,
           radius: devicePx(8),
-          ...props.look,
+          ...state.look,
           opacity: selected ? 1 : 0,
           transition,
         }}
       >
-        {props.children}
+        {state.children}
       </View>
     </View>
   );

@@ -6,7 +6,8 @@ import type { RGB } from "../services/main-colour";
 import { coverColour, iconColour } from "../services/picture-color";
 import { dockVertical } from "../services/taskbar-prefs";
 import { devicePx, ui } from "../theme";
-import { whenPointerGone } from "./magnify";
+import { desktop } from "../services/windows";
+import { spreading, whenPointerGone } from "./magnify";
 
 /** The lights of the "light" bar: the app in front, the music and the pointer each cast one from its top edge. */
 
@@ -72,10 +73,12 @@ export function AppLights(props: { colour: RGB; mark: boolean; opened: boolean }
   const { colour } = props;
   // Inside the plate's hairline border, which the box of an absolute child leaves out.
   const top = ui.app.plateOut - aboveTile() - 1;
+  // Of its own width, around the plate's middle: the plate stretches on its way to another icon.
+  const wide = (out: number): Style => ({ top, left: "50%", width: ui.app.plate - 2 + 2 * out, transform: { xPercent: -50 } });
   return (
     <>
-      <Pool colour={colour} alpha={0.14} reach={105} style={{ top, left: -88, right: -88 }} />
-      <View style={{ ...edge(pale(colour), 0.45), top, left: -58, right: -58 }} />
+      <Pool colour={colour} alpha={0.14} reach={105} style={wide(88)} />
+      <View style={{ ...edge(pale(colour), 0.45), ...wide(58) }} />
       {props.opened ? (
         <View
           style={{
@@ -112,8 +115,15 @@ export function SongLight(props: { center: number }) {
   );
 }
 
-const pointer = store({ x: 0, on: false });
+/** `app`: key of the app whose icon it is on. */
+const pointer = store({ x: 0, on: false, app: "" });
 let stopWatching: (() => void) | undefined;
+
+/** The pointer entered or left the icon of app `key`. */
+export function pointerOnApp(key: string, on: boolean) {
+  if (on) pointer.app = key;
+  else if (pointer.app === key) pointer.app = "";
+}
 
 function pointerGone() {
   stopWatching?.();
@@ -148,6 +158,9 @@ const POINTER_REACH = 110;
 /** The pointer's light on the bar's top edge. */
 export function PointerLight() {
   if (!lightBar() || !config.pointerLight || dockVertical()) return null;
+  // On the app in front that app's light is there already: both together reach further than either.
+  const front = desktop.apps.find((a) => a.key === desktop.activeKey);
+  const lit = !!config.appLight && !spreading() && !!pointer.app && pointer.app === front?.key && !front.windows.some((w) => desktop.flashing.includes(Number(w.hwnd)));
   return (
     <View
       style={{
@@ -155,9 +168,10 @@ export function PointerLight() {
         top: 0,
         left: -POINTER_REACH,
         width: 2 * POINTER_REACH,
-        opacity: pointer.on ? 1 : 0,
+        opacity: pointer.on && !lit ? 1 : 0,
         transform: `translateX(${Math.round(pointer.x)}px)`,
-        transition: { opacity: { duration: 220, easing: "easeOut" }, transform: { duration: 60, easing: "easeOut" } },
+        // Gives way as fast as the app's plate appears (SlidingPlate).
+        transition: { opacity: { duration: lit ? 120 : 220, easing: "easeOut" }, transform: { duration: 60, easing: "easeOut" } },
       }}
     />
   );

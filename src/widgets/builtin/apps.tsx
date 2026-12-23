@@ -13,7 +13,7 @@ import { explorerStateFor } from "../../services/explorer-buttons";
 import { widgetDragProps } from "../../dock/state";
 import { stirPearl } from "../../glass/pearl";
 import { elastic, move } from "../../motion";
-import { AppLights, appLight, litAppPlate, markLook } from "../lights";
+import { AppLights, appLight, litAppPlate, markLook, pointerOnApp } from "../lights";
 import { HitReach, SlidingPlate, axisBox, iconLook, pressLook, windowsHighlight, windowsHoverPlate } from "../ui";
 import { MAGNIFIED, appRoom, dockIndex, dockMetrics, magnifyBitmap, magnifying, magnifyStyles, setAppCount, spreading } from "../magnify";
 import { defineWidget } from "../types";
@@ -436,7 +436,10 @@ function AppIcon(props: {
   };
   const id = "app:" + item.key;
   // No preview while a button is being dragged to a new place.
-  const onHover = (hovered: boolean) => hoverApp(item.key, hovered && !appDrag.source);
+  const onHover = (hovered: boolean) => {
+    pointerOnApp(item.key, hovered);
+    hoverApp(item.key, hovered && !appDrag.source);
+  };
   const attentionPlate = item.attention ? attentionLook().plate : null;
   const inFront = item.active && item.running;
   const light = inFront && !item.attention ? appLight(iconPath(item)) : null;

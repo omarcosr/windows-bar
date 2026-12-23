@@ -126,3 +126,24 @@ test("text and marks read on the full bar in any app's colour", () => {
     process.exit(0);`);
   expect(cases.filter((c) => c.text < 3.9)).toEqual([]);
 }, 30_000);
+
+test("the pointer adds no light of its own to the app in front, which has one", () => {
+  const lit = run<Record<string, number>>(`
+    import { config } from "./src/config.ts";
+    import { desktop } from "./src/services/windows.ts";
+    import { PointerLight, pointerLightProps, pointerOnApp } from "./src/widgets/lights.tsx";
+    Object.assign(config, { material: "light", hoverEffect: "wave", appLight: true, pointerLight: true });
+    const light = () => PointerLight().props.style.opacity;
+    pointerLightProps().onPointerMove({ x: 100, y: 10 });
+    pointerOnApp("a", true);
+    desktop.apps = ["a", "b"].map((key) => ({ key, windows: [] }));
+    desktop.activeKey = "";
+    const lit = { noneInFront: light() };
+    desktop.activeKey = "a";
+    lit.onTheAppInFront = light();
+    desktop.activeKey = "b";
+    lit.onAnotherApp = light();
+    console.log(JSON.stringify(lit));
+    process.exit(0);`);
+  expect(lit).toEqual({ noneInFront: 1, onTheAppInFront: 0, onAnotherApp: 1 });
+}, 30_000);
