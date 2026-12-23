@@ -1,7 +1,6 @@
 import { store } from "@tarve/core";
 import { join } from "node:path";
 import { configDir } from "../config";
-import { runtime } from "../native/ffi";
 import { answer, type Job, type Pixels, type Reply, type Request, type ShellLookups } from "../native/shell-core";
 import * as coreSource from "../native/shell-core.ts" with { type: "text" };
 import { iconsHere, identityHere } from "../native/shell-here";
@@ -10,8 +9,7 @@ import { iconsHere, identityHere } from "../native/shell-here";
  * Shell icons and the lookups behind each window's app identity, read off the dock's thread: a
  * cold icon takes 7–100 ms and the app resolver's first answer ~30 ms, which stalled input and
  * frames at start-up and whenever an app appeared. They run in one Worker with its own COM
- * apartment (the shell's objects belong to the thread that made them), on bun:ffi; under txiki and
- * Node they are read on the dock's thread as before.
+ * apartment (the shell's objects belong to the thread that made them), on bun:ffi.
  *
  * A trimmed Bun executable cannot start a Worker from a module file of the app, so the worker is
  * made of source text: shell-core.ts as the build embeds it (a text import), loaded from a blob
@@ -38,7 +36,6 @@ let nextSeq = 1;
 let worker = start();
 
 function start(): Worker | null {
-  if (runtime !== "bun") return null;
   try {
     const source = [
       `import * as bunFfi from "bun:ffi";`,

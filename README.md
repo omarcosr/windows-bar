@@ -105,15 +105,9 @@ Cada widget é um arquivo `.tsx` com `defineWidget()`. Ainda não há carregamen
 
 ### Ambiente
 
-Requer Windows 11 x64 e [Bun](https://bun.sh) 1.3+. O executável distribuído já inclui o runtime: quem usa o app não precisa instalar nada.
+Requer Windows 11 x64 e [Bun](https://bun.sh) 1.3+, o único runtime do app no desenvolvimento, no build e no release. O executável distribuído já inclui o runtime: quem usa o app não precisa instalar nada. `bun run build` gera `dist/bun/WindowsBar.exe`.
 
-| Runtime do app | Desenvolvimento | Build | Requisito adicional |
-| --- | --- | --- | --- |
-| Bun (o distribuído) | `bun run dev` | `bun run build` → `dist/bun` | — |
-| txiki.js | use Bun | `bun run build:txiki` → `dist` | `tjs` no PATH ou `TARVE_TXIKI` apontando para ele (`winget install Saghul.TxikiJS`) |
-| Node | `bun run dev:node` | `bun run build:node` → `dist/node` | Node 26.10+ no PATH |
-
-Por que Bun com o renderer de GPU: veja [docs/performance.md](docs/performance.md). Os limites conhecidos do Tarve estão em [docs/tarve-gaps.md](docs/tarve-gaps.md) e os testes de cada runtime, em [STEP7-RUNTIME-TESTS.md](STEP7-RUNTIME-TESTS.md).
+Por que Bun com o renderer de GPU: veja [docs/performance.md](docs/performance.md). Os limites conhecidos do Tarve estão em [docs/tarve-gaps.md](docs/tarve-gaps.md).
 
 ```powershell
 git clone https://github.com/omarcosr/windows-bar

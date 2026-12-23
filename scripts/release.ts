@@ -1,5 +1,5 @@
-// Builds a release of WindowsBar the Tarve way:
-//   tarve build --packs          the executable (--trim only for Bun), able to run app packs
+// Builds a release of WindowsBar the Tarve way, on the Bun runtime (see docs/performance.md):
+//   tarve build --packs --trim   the executable, able to run app packs
 //   tarve pack                   the app's code and files without the runtime (incremental update)
 
 //   tarve package --format setup,zip   the installer and the portable zip
@@ -8,7 +8,6 @@
 //   bun run release                  version from package.json, files in dist/
 //   bun run release 0.2.0            sets package.json to 0.2.0 first
 //   bun run release 0.2.0 --publish  also creates GitHub release v0.2.0 with gh and uploads it
-//   --runtime bun|node|txiki         runtime for build, pack and installer (default: bun; see docs/performance.md)
 //   --notes "..."                    release notes (manifest and GitHub)
 //   --out dir                        output folder instead of dist (e.g. while dist\WindowsBar.exe runs)
 //   --full-exe                       no pack: installed copies download the whole executable (needed once for a change to the exe itself)
@@ -28,7 +27,7 @@ const PUBLIC_KEY = "vE8Xw8cUxDOZnioS0ka0KelRK+2HT7wy2Aou4RDce6Q=";
 const KEY_FILE = "windows-bar-update.key";
 
 const args = process.argv.slice(2);
-const VALUED = ["--notes", "--out", "--base-url", "--runtime"];
+const VALUED = ["--notes", "--out", "--base-url"];
 const flag = (name: string) => args.includes(name);
 const option = (name: string) => {
   if (!args.includes(name)) return undefined;
@@ -38,9 +37,8 @@ const option = (name: string) => {
 };
 const positional = args.filter((a, i) => !a.startsWith("--") && !VALUED.includes(args[i - 1] ?? ""));
 
-const runtime = option("--runtime") ?? "bun";
-if (!["bun", "node", "txiki"].includes(runtime)) throw new Error(`invalid runtime "${runtime}": expected bun, node or txiki`);
-checkRuntime(runtime);
+const bun = spawnSync("bun", ["--version"], { windowsHide: true });
+if (bun.error || bun.status !== 0) throw new Error("Bun is required");
 const keyArgs = process.env.TARVE_UPDATE_PRIVATE_KEY ? [] : existsSync(KEY_FILE) ? ["--key", KEY_FILE] : null;
 if (!keyArgs) throw new Error(`no signing key: set TARVE_UPDATE_PRIVATE_KEY or put ${KEY_FILE} here`);
 
@@ -55,28 +53,13 @@ if (version !== pkg.version) {
 }
 const notes = option("--notes") ?? `WindowsBar ${version}`;
 
-function checkRuntime(runtime: string) {
-  if (runtime === "txiki") {
-    const executable = process.env.TARVE_TXIKI ?? "tjs";
-    const result = spawnSync(executable, ["--version"], { encoding: "utf8", windowsHide: true });
-    if (result.error || result.status !== 0) throw new Error(`txiki.js not found: install tjs or set TARVE_TXIKI (${executable})`);
-  } else if (runtime === "node") {
-    const result = spawnSync("node", ["--version"], { encoding: "utf8", windowsHide: true });
-    const match = /^v(\d+)\.(\d+)\.(\d+)/.exec(result.stdout ?? "");
-    if (result.error || result.status !== 0 || !match || Number(match[1]) < 26 || (Number(match[1]) === 26 && Number(match[2]) < 10)) {
-      throw new Error("Node.js >=26.10 is required for --runtime node");
-    }
-  } else {
-    const result = spawnSync("bun", ["--version"], { windowsHide: true });
-    if (result.error || result.status !== 0) throw new Error("Bun is required for --runtime bun");
-  }
-}
-
 const tag = `v${version}`;
 const out = option("--out") ?? "dist";
 const baseUrl = option("--base-url") ?? `https://github.com/${REPO}/releases/download/${tag}/`;
 const exe = join(out, "WindowsBar.exe");
-const pack = join(out, `WindowsBar-${runtime}.tarve`);
+const pack = join(out, "WindowsBar-bun.tarve");
+// The Tarve CLI's shebang names node, which bunx would honour: --bun keeps the CLI on Bun.
+const tarve = ["bunx", "--bun", "tarve"];
 const releaseDir = join(out, "release");
 const updatesDir = join(out, "updates");
 
@@ -89,12 +72,12 @@ function run(cmd: string[]) {
 
 for (const dir of [releaseDir, updatesDir]) rmSync(dir, { recursive: true, force: true });
 
-run(["bunx", "tarve", "build", "src/main.tsx", "--runtime", runtime, "--version", version, "--packs", ...(runtime === "bun" ? ["--trim"] : []), ...keyArgs, "--outfile", exe]);
-if (runtime === "bun") lowerStackCommit(exe);
-run(["bunx", "tarve", "pack", "src/main.tsx", "--runtime", runtime, "--version", version, ...keyArgs, "--outfile", pack]);
-run(["bunx", "tarve", "package", exe, "--runtime", runtime, "--entry", "src/main.tsx", "--version", version, "--format", "setup,zip", "--out", releaseDir]);
+run([...tarve, "build", "src/main.tsx", "--runtime", "bun", "--version", version, "--packs", "--trim", ...keyArgs, "--outfile", exe]);
+lowerStackCommit(exe);
+run([...tarve, "pack", "src/main.tsx", "--runtime", "bun", "--version", version, ...keyArgs, "--outfile", pack]);
+run([...tarve, "package", exe, "--runtime", "bun", "--entry", "src/main.tsx", "--version", version, "--format", "setup,zip", "--out", releaseDir]);
 run([
-  "bunx", "tarve", "release", ...keyArgs,
+  ...tarve, "release", ...keyArgs,
   "--version", version,
   "--artifact", `win32-x64=${exe}`,
   ...(flag("--full-exe") ? [] : ["--pack", pack]),

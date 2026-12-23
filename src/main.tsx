@@ -203,7 +203,7 @@ function quit() {
 }
 function relaunch(args: string[]) {
   const exe = process.execPath;
-  const script = /\\(?:bun|node|tjs)(\.exe)?$/i.test(exe) && process.argv[1] ? [process.argv[1]] : [];
+  const script = /\\bun(\.exe)?$/i.test(exe) && process.argv[1] ? [process.argv[1]] : [];
   run([exe, ...script, ...args]);
 }
 setRestarter(() => {

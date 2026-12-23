@@ -1,4 +1,4 @@
-import { CFunction, dlopen, ptr, read, runtime } from "../src/native/ffi.ts";
+import { CFunction, dlopen, ptr, read } from "../src/native/ffi.ts";
 function check(ok: unknown, label: string): asserts ok { if (!ok) throw new Error(label); }
 export function probeTypedArrays() {
   const checks: string[] = [];
@@ -63,7 +63,7 @@ export function probeTypedArrays() {
     mark(functionError instanceof TypeError, "function arguments do not accept buffers");
     const floats = new Float32Array([1.5]);
     mark(ptr(floats) === ptr(new Uint8Array(floats.buffer)) && read.f32(ptr(floats)) === 1.5, "Float32Array aliases bytes");
-    return { runtime, result: "PASS", checks };
+    return { result: "PASS", checks };
   } finally { if (window) user.symbols.DestroyWindow(window); dwm.close(); user.close(); kernel.close(); }
 }
 if (import.meta.main) {

@@ -1,9 +1,6 @@
 import { spawn } from "node:child_process";
 
-/**
- * Starts a hidden process without keeping the dock alive. On txiki, Tarve's detached spawn (0.13.3+)
- * starts it with DETACHED_PROCESS (no console window) outside the dock's job object.
- */
+/** Starts a hidden process without keeping the dock alive. */
 export function run(args: readonly string[]): void {
   if (!args.length) throw new Error("Missing executable");
   const child = spawn(args[0]!, args.slice(1), { windowsHide: true, detached: true, stdio: "ignore" });
@@ -11,10 +8,7 @@ export function run(args: readonly string[]): void {
   child.unref();
 }
 
-/**
- * Runs a console program with no console window and returns its stdout. On txiki this needs
- * @tarve/core 0.13.5+: older spawns with windowsHide (not detached) crashed with 0xC0000005.
- */
+/** Runs a console program with no console window and returns its stdout. */
 export async function output(args: readonly string[]): Promise<{ code: number; stdout: string }> {
     if (!args.length) throw new Error("Missing executable");
     const child = spawn(args[0]!, args.slice(1), { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });

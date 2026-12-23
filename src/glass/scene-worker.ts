@@ -1,11 +1,10 @@
-import { runtime } from "../native/ffi";
 import { buildScene, type Raster, type SceneJob, type SceneReply, type SceneRequest, type SceneResult } from "./crystal";
 import * as crystalSource from "./crystal.ts" with { type: "text" };
 
 /**
  * Builds the glass behind the bar off the dock's thread (tens of ms per build). The Worker runs
- * crystal.ts from its source text, as services/shell-worker.ts does and for the same reason; under
- * txiki and Node, or once the worker failed, it is built here.
+ * crystal.ts from its source text, as services/shell-worker.ts does and for the same reason; once
+ * the worker failed, it is built here.
  */
 const blobUrl = (text: string, type: string) => URL.createObjectURL(new Blob([text], { type }));
 
@@ -16,7 +15,6 @@ const waiting = new Map<number, { wall: Raster; job: SceneJob; resolve: (result:
 let given: Raster | undefined;
 
 function start(): Worker | null {
-  if (runtime !== "bun") return null;
   try {
     const module = blobUrl((crystalSource as unknown as { default: string }).default, "application/typescript");
     const started = new Worker(blobUrl(`import { serve } from ${JSON.stringify(module)};\nserve();`, "text/javascript"));

@@ -1,5 +1,7 @@
 # STEP 8 — release local e documentação
 
+> **Registro histórico.** O suporte a txiki.js e Node saiu do app: ele roda só em Bun, `bun run release` não aceita mais `--runtime` e o workflow não instala Node nem txiki. Os comandos e a documentação descritos abaixo são os da época; o processo atual está em [RELEASING.md](RELEASING.md).
+
 ## Ambiente e escopo
 
 Windows x64, Bun 1.4.4, Node 26.10.0, txiki 26.6.0 e Tarve 0.13.0. Releases de ensaio 0.2.0 executados sem `--publish`. A chave `windows-bar-update.key` existia; nenhum segredo foi exibido ou alterado. Não houve upload, commit, instalação nem atualização de uma cópia do usuário.

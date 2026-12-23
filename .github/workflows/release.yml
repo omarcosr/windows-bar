@@ -1,4 +1,4 @@
-# Tags publish bun (see docs/performance.md); manual dispatch selects one runtime per release/feed.
+# Builds and publishes the Bun version (see docs/performance.md).
 # Requires TARVE_UPDATE_PRIVATE_KEY (Ed25519; not Authenticode).
 name: release
 
@@ -10,12 +10,6 @@ on:
       version:
         description: "Version to release (e.g. 0.2.0); the tag v<version> is created"
         required: true
-      runtime:
-        description: "App runtime (tags use bun)"
-        type: choice
-        required: true
-        default: bun
-        options: [txiki, bun, node]
       full_exe:
         description: "Installed copies download the whole executable (once, after a change to the exe itself)"
         type: boolean
@@ -37,25 +31,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "26.10.0"
-
-      - name: Install txiki.js 26.6.0
-        shell: pwsh
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP "txiki.zip"
-          $directory = Join-Path $env:RUNNER_TEMP "txiki"
-          Invoke-WebRequest "https://github.com/saghul/txiki.js/releases/download/v26.6.0/txiki-windows-x86_64.zip" -OutFile $archive
-          Expand-Archive $archive -DestinationPath $directory
-          $executables = @(Get-ChildItem $directory -Filter tjs.exe -Recurse)
-          if ($executables.Count -ne 1) { throw "Expected one tjs.exe in txiki archive" }
-          $executable = $executables[0].FullName
-          "TARVE_TXIKI=$executable" >> $env:GITHUB_ENV
-          $executables[0].DirectoryName >> $env:GITHUB_PATH
-          & $executable --version
-          if ($LASTEXITCODE -ne 0) { throw "txiki version check failed" }
 
       - name: Install
         run: bun install --frozen-lockfile
@@ -91,9 +66,8 @@ jobs:
           TARVE_UPDATE_PRIVATE_KEY: ${{ secrets.TARVE_UPDATE_PRIVATE_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          RELEASE_RUNTIME: ${{ inputs.runtime || 'bun' }}
           FULL_EXE: ${{ inputs.full_exe && '--full-exe' || '' }}
         shell: pwsh
         run: |
           $extra = @($env:FULL_EXE | Where-Object { $_ })
-          bun scripts/release.ts "$env:RELEASE_VERSION" --runtime "$env:RELEASE_RUNTIME" --publish --notes "WindowsBar $env:RELEASE_VERSION" @extra
+          bun scripts/release.ts "$env:RELEASE_VERSION" --publish --notes "WindowsBar $env:RELEASE_VERSION" @extra

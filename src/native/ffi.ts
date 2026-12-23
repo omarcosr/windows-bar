@@ -1,24 +1,16 @@
 import { createRequire } from "node:module";
 import { bunBackend } from "./ffi-bun.ts";
-import { nodeBackend } from "./ffi-node.ts";
-import { txikiBackend } from "./ffi-tjs.ts";
 import { pointerFunction, PluginFfiUnsupportedError } from "@tarve/core";
 import { normalizePointer, pointerNumber, type Backend, type FfiType, type NativeFunction, type Pointer, type Signature } from "./ffi-common.ts";
 export { normalizePointer, pointerNumber, type Backend, type FfiType, type NativeFunction, type Pointer, type PointerArgument, type Signature } from "./ffi-common.ts";
 
-export const runtime: "bun" | "node" | "txiki" = typeof globalThis.tjs !== "undefined" || globalThis.__tarveTxikiFfi ? "txiki" : globalThis.process?.versions?.bun ? "bun" : "node";
 export class FfiUnsupported extends Error {
   constructor(message = "Raw function pointers are not supported by this FFI backend") { super(message); this.name = "FfiUnsupported"; }
 }
 const require = createRequire(import.meta.url);
 // No top-level await here: in an app-pack host build every module is a lazy initializer, and an
 // awaiting ffi.ts inside an import cycle never settled, so the executable ended at start-up.
-const backend: Backend = runtime === "txiki" ? txikiBackend(txikiFfi()) : runtime === "bun" ? bunBackend(require("bun:ffi")) : nodeBackend(require("node:ffi"));
-function txikiFfi(): typeof import("tjs:ffi") {
-  const ffi = globalThis.__tarveTxikiFfi;
-  if (!ffi) throw new Error("tjs:ffi is not available: run through a Tarve txiki.js build");
-  return ffi;
-}
+const backend: Backend = bunBackend(require("bun:ffi"));
 const signatureOf = (signature: Signature): Signature => ({ args: (signature.args ?? []).map(type => type === "bool" ? "i32" : type), returns: signature.returns === "bool" ? "i32" : signature.returns ?? "void" });
 function input(type: FfiType, value: any): any {
   if (type === "function") {

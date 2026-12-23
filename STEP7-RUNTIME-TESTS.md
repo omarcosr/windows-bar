@@ -1,5 +1,7 @@
 # STEP 7 — smoke tests dos runtimes
 
+> **Registro histórico.** O suporte a txiki.js e Node saiu do app: ele roda só em Bun. Os comandos, tabelas e conclusões abaixo descrevem os ensaios da época e não são instruções atuais; hoje `scripts/smoke-runtimes.ps1` testa só o exe Bun e `bun run dev`, e não há mais builds txiki ou Node.
+
 > Os ensaios 0.13.0 abaixo são históricos. A seção Tarve 0.13.2 ao final substitui as conclusões sobre ponteiros crus, `app.close()`, eventos de saída e watchdog. Falhas históricas não representam o suporte atual; GUI continua sem homologação.
 
 Ambiente: Windows x64, Bun 1.4.4-canary.1, Node 26.10.0, Tarve 0.13.0. Executáveis recompilados após as correções abaixo. Testes sequenciais, sem encerrar aplicações de outras sessões.

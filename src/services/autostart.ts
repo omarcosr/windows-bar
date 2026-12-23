@@ -38,7 +38,7 @@ const taskName = () => `WindowsBar (${process.env.USERNAME ?? "user"})`;
 /** The built exe starts itself; under bun (development) the script is passed too. */
 function command(): { exe: string; args: string; dir: string } {
   const exe = process.execPath;
-  const dev = /\\(?:bun|node|tjs)(\.exe)?$/i.test(exe) && process.argv[1];
+  const dev = /\\bun(\.exe)?$/i.test(exe) && process.argv[1];
   // A task starts in System32; under bun the project's folder holds its tsconfig (the JSX runtime).
   return dev ? { exe, args: `"${resolve(process.argv[1]!)}"`, dir: process.cwd() } : { exe, args: "", dir: dirname(exe) };
 }

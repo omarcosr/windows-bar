@@ -1,4 +1,4 @@
-/** Types and helpers the FFI backends share, kept apart from ffi.ts so the backends do not import it back (a cycle with its backend selection). */
+/** Types and helpers ffi.ts shares with its Bun backend, kept apart so the backend does not import ffi.ts back (a cycle). */
 export type Pointer = number;
 export type FfiType = "void" | "ptr" | "function" | "bool" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "i64" | "u64" | "f32" | "f64";
 export interface Signature { args?: readonly FfiType[]; returns?: FfiType }

@@ -1,4 +1,4 @@
-param([string]$OutputDirectory = "$env:EMPRYO_TMP\step7", [ValidateSet('floating','full')][string]$Mode = 'floating', [string[]]$Runtimes = @('txiki','bun','node','bun-dev'), [switch]$TestForcedExit)
+param([string]$OutputDirectory = "$env:EMPRYO_TMP\step7", [ValidateSet('floating','full')][string]$Mode = 'floating', [string[]]$Runtimes = @('bun','bun-dev'), [switch]$TestForcedExit)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 Add-Type @'
@@ -51,9 +51,7 @@ function Finish-Captured($job) {
 $results = @()
 try {
  foreach ($r in @(
-  @{Name='txiki'; Exe=(Join-Path $PWD 'dist\WindowsBar.exe'); Args=''},
   @{Name='bun'; Exe=(Join-Path $PWD 'dist\bun\WindowsBar.exe'); Args=''},
-  @{Name='node'; Exe=(Join-Path $PWD 'dist\node\WindowsBar.exe'); Args=''},
   @{Name='bun-dev'; Exe=(Get-Command bun.exe).Source; Args='run dev'}
  )) {
   if ($r.Name -notin $Runtimes) { continue }

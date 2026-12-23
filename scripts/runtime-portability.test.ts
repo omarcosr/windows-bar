@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { dlopen, pointerNumber } from "../src/native/ffi";
+import { openReadonly } from "../src/runtime/sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { probeTypedArrays } from "./ffi-typed-arrays-probe.ts";
 
@@ -42,6 +47,26 @@ test("exit cleanup uses process events and leaves pack confirmation to Tarve", (
 
 test("FFI typed arrays alias native output buffers", () => {
   expect(probeTypedArrays().result).toBe("PASS");
+});
+
+test("openReadonly reads an existing SQLite database and refuses writes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "windows-bar-sqlite-"));
+  try {
+    const path = join(dir, "badges.db");
+    const writer = new Database(path);
+    writer.run("CREATE TABLE badge (id INTEGER, app TEXT)");
+    writer.run("INSERT INTO badge VALUES (1, 'mail'), (2, 'chat')");
+    writer.close();
+    const db = await openReadonly(path);
+    try {
+      expect(db.all<{ id: number; app: string }>("SELECT id, app FROM badge ORDER BY id")).toEqual([{ id: 1, app: "mail" }, { id: 2, app: "chat" }]);
+      expect(() => db.all("INSERT INTO badge VALUES (3, 'news')")).toThrow();
+    } finally {
+      db.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 

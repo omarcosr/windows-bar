@@ -1,13 +1,13 @@
 # Runtime e renderer: por que Bun + GPU
 
-**Decisão:** a versão distribuída do WindowsBar usa o runtime **Bun** (build com `--trim`) e o renderer **`auto`** do Tarve, que no Windows é a GPU (D3D11). Antes era txiki com `renderer: "cpu"` e `lowPower: true`.
+**Decisão:** a versão distribuída do WindowsBar usa o runtime **Bun** (build com `--trim`) e o renderer **`auto`** do Tarve, que no Windows é a GPU (D3D11). Antes era txiki com `renderer: "cpu"` e `lowPower: true`. Depois desta decisão, o suporte a txiki e Node saiu do app: Bun é o único runtime no desenvolvimento, no build e no release. As comparações com txiki e Node abaixo ficam como registro.
 
 | Onde | Configuração |
 | --- | --- |
 | `src/main.tsx` | `createApp(..., { renderer: "auto" })`, sem `lowPower` (as janelas abertas com `app.openWindow` herdam) |
 | `package.json` | `build` → `build:bun`, com `--trim` |
-| `scripts/release.ts` | `--runtime` padrão `bun` (já aplicava `--trim` ao Bun) |
-| `.github/workflows/release.yml` | tags e execução manual usam `bun` por padrão |
+| `scripts/release.ts` | sempre `--runtime bun --trim` |
+| `.github/workflows/release.yml` | tags e execução manual publicam a versão Bun |
 
 ## Por quê
 
@@ -132,7 +132,7 @@ O flyout de mídia, a prévia de widget e o painel de gráfico não entraram no 
 
 ## Repetir as medições
 
-1. Gere as versões (`bun run build:bun`, `bun run build:txiki`) com o renderer a comparar em `src/main.tsx`. A opção do `createApp` prevalece sobre `TARVE_RENDERER`.
+1. Gere as versões (`bun run build:bun`) com o renderer a comparar em `src/main.tsx`. A opção do `createApp` prevalece sobre `TARVE_RENDERER`.
 2. Feche o WindowsBar instalado (`WindowsBar.exe --quit`): só roda um por vez.
-3. Rode cada exe com `WINDOWSBAR_PERF=1` e um `APPDATA` próprio (para não tocar na sua configuração), com o stdout redirecionado para um arquivo. Mova o ponteiro sobre a barra no segundo bloco de 30 s. O relatório desse bloco traz `stats dock` com `js.update`, `native.phases.eventWait` e a memória; o CPU do processo vem de `GetProcessTimes`, porque o txiki não implementa `process.cpuUsage`.
+3. Rode cada exe com `WINDOWSBAR_PERF=1` e um `APPDATA` próprio (para não tocar na sua configuração), com o stdout redirecionado para um arquivo. Mova o ponteiro sobre a barra no segundo bloco de 30 s. O relatório desse bloco traz `stats dock` com `js.update`, `native.phases.eventWait` e a memória; o CPU do processo vem de `GetProcessTimes`.
 4. Para ver o custo de cada quadro na tela, use `TARVE_FRAME_OVERLAY=1`.

@@ -31,7 +31,6 @@ function write(text: string) {
   try {
     mkdirSync(configDir, { recursive: true });
     if (existsSync(LOG) && statSync(LOG).size > MAX_BYTES) renameSync(LOG, `${LOG}.1`);
-    // Appends through writeFileSync: Tarve's txiki.js runtime has no appendFileSync.
     writeFileSync(LOG, text, { flag: "a" });
   } catch (error) {
     console.error("[stalls]", error);
