@@ -64,7 +64,7 @@ export const desktop = store({
   activeHwnd: 0,
 });
 
-/** The window in front before the dock was clicked: set at start, then by foreground events (noteForeground). */
+/** The window in front before the dock was clicked: set at start, then by foreground events (noteForeground) and refreshes. */
 let lastForeground: HWND | null = foregroundWindow();
 /** Keys in the order apps first appeared, so icons keep their place when focus changes. */
 let appOrder: string[] = [];
@@ -244,6 +244,10 @@ export function refreshWindows() {
   for (const hwnd of closing) if (!listed.has(hwnd)) closing.delete(hwnd);
   const ownDisplay = buttonsOnOwnDisplayOnly();
   const windows = all.filter((w) => !closing.has(w.hwnd as unknown as number) && (!ownDisplay || onPrimaryDisplay(w.hwnd)));
+  // EVENT_SYSTEM_FOREGROUND alone does not tell (measured): a file manager that restored itself
+  // raised none, and a window being minimized raised a late one, after that of the window now in front.
+  const fg = foregroundWindow();
+  if (fg && (windowPid(fg) !== process.pid || windows.some((w) => w.hwnd === fg))) lastForeground = fg;
   const groups = new Map<string, RunningApp>();
   // The app in front is the one owning the last non-dock foreground window; the desktop or a
   // window that is not on the taskbar leaves no app active, as on the Windows taskbar.
@@ -329,6 +333,7 @@ export function refreshWindows() {
   if (next !== signature) {
     signature = next;
     saveOrder(windows);
+    if (activeHwnd !== desktop.activeHwnd) clearFlashing(activeHwnd);
     desktop.apps = apps;
     desktop.activeKey = activeKey;
     desktop.activeHwnd = activeHwnd;
@@ -439,8 +444,6 @@ export function launch(path: string) {
 export function activateApp(key: string, launchPath?: string) {
   // Decide on the live state, not on the last refresh or a foreground event still on its way:
   // a window minimized, restored or activated a moment ago would flip the click's meaning.
-  const fg = foregroundWindow();
-  if (fg && countsAsApp(fg)) lastForeground = fg;
   refreshWindows();
   const app = desktop.apps.find((a) => a.key === key);
   if (!app || app.windows.length === 0) {
@@ -481,10 +484,10 @@ function activateNext(app: RunningApp) {
   } else activateDesktop();
 }
 
-/** A foreground change reported by the shell; the dock's own windows do not count. */
+/** A foreground change reported by the shell; the dock's own windows do not count, nor one on its way out (minimized). */
 export function noteForeground(hwnd: number) {
   const h = hwnd as unknown as HWND;
-  if (countsAsApp(h)) lastForeground = h;
+  if (countsAsApp(h) && !isMinimized(h)) lastForeground = h;
 }
 
 /** The last window in front that is not one of the dock's own. */
@@ -533,8 +536,6 @@ function onPrimaryDisplay(hwnd: HWND): boolean {
  * minimizes, any other comes forward (restored if minimized), as Explorer's ungrouped button does.
  */
 export function activateWindowButton(hwnd: HWND) {
-  const fg = foregroundWindow();
-  if (fg && countsAsApp(fg)) lastForeground = fg;
   refreshWindows();
   const app = desktop.apps.find((a) => a.windows.some((w) => w.hwnd === hwnd));
   const win = app?.windows.find((w) => w.hwnd === hwnd);
@@ -559,8 +560,6 @@ export function launchAsAdmin(path: string) {
  * first press brings the most recently used one. Nothing open: the app starts.
  */
 export function cycleApp(key: string, launchPath?: string) {
-  const fg = foregroundWindow();
-  if (fg && countsAsApp(fg)) lastForeground = fg;
   refreshWindows();
   const app = desktop.apps.find((a) => a.key === key);
   if (!app || app.windows.length === 0) {

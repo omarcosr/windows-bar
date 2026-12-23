@@ -688,7 +688,8 @@ function onCoreMessage(event: MessageWindowEvent, registryIds: WatchId[], folder
       const hwnd = Number(event.hwnd);
       if (event.idObject !== 0 || !hwnd) return;
       if (event.event === EVENT_SYSTEM_FOREGROUND) {
-        followMoves(hwnd);
+        // A window being minimized may raise its event after that of the one now in front.
+        followMoves(foreground() || hwnd);
         emit({ type: "foreground", hwnd });
       } else emit({ type: "windowState", hwnd });
       return;
