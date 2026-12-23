@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createPoller } from "./poller";
 import { openReadonly, type ReadonlyDatabase } from "../runtime/sqlite";
 import { acquireWatch, onWatchChange, type WatchId } from "../native/shell-events";
+import { formatTime } from "../native/locale-format";
 
 import { t, language } from "../i18n";
 /**
@@ -35,7 +36,7 @@ export interface ModelShare {
 
 export interface LimitUsage {
   status: UsageStatus;
-  /** Short pt-BR reason when status isn't ok. */
+  /** Short reason, in the UI language, when status isn't ok. */
   note: string;
   plan: string;
   session: UsageWindow | null;
@@ -165,11 +166,11 @@ export async function refreshClaude() {
     if (!oauth?.accessToken) return set({ status: "missing", note: t("services.aiUsage.notSignedIn") });
     const plan = oauth.subscriptionType ? oauth.subscriptionType.charAt(0).toUpperCase() + oauth.subscriptionType.slice(1) : "";
     // Claude Code renews its own token; the dock never refreshes it (that would rewrite its file).
-    if (oauth.expiresAt && oauth.expiresAt <= Date.now()) return set({ status: "expired", note: "abra o Claude Code", plan });
+    if (oauth.expiresAt && oauth.expiresAt <= Date.now()) return set({ status: "expired", note: t("services.aiUsage.openClaudeCode"), plan });
     const res = await fetch("https://api.anthropic.com/api/oauth/usage", {
       headers: { Authorization: `Bearer ${oauth.accessToken}`, "anthropic-beta": "oauth-2025-04-20", Accept: "application/json" },
     });
-    if (res.status === 401 || res.status === 403) return set({ status: "expired", note: "abra o Claude Code", plan });
+    if (res.status === 401 || res.status === 403) return set({ status: "expired", note: t("services.aiUsage.openClaudeCode"), plan });
     if (!res.ok) return set({ status: aiUsage.claude.session ? "ok" : "error", note: t("services.aiUsage.error", { status: res.status }), plan });
     const body = (await res.json()) as Record<string, unknown>;
     const opus = claudeWindow(body.seven_day_opus);
@@ -426,7 +427,7 @@ export function resetLabel(resetsAt: number | null) {
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}min`;
   const date = new Date(resetsAt);
   const day = weekdayFormat.format(date).replace(".", "");
-  return `${day} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  return `${day} ${formatTime(date)}`;
 }
 
 /** "1,2 mi", "830 mil", "940". */

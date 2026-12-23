@@ -45,13 +45,31 @@ export function Ring(props: { value: number; color: string; size?: number; strok
   );
 }
 
+const markColor = () => (onWhite() ? "#8a6200" : "#ffd60a");
+
 /** Lightning bolt, the Windows battery "charging" mark. */
 export function Bolt(props: { size: number; color?: string }) {
   return (
     <Svg width={props.size} height={props.size} viewBox="0 0 24 24">
-      <Path d="M13.5 2 4.5 13.5h6L9.5 22l10-12.5h-6.2L13.5 2Z" fill={props.color ?? (onWhite() ? "#8a6200" : "#ffd60a")} stroke="none" />
+      <Path d="M13.5 2 4.5 13.5h6L9.5 22l10-12.5h-6.2L13.5 2Z" fill={props.color ?? markColor()} stroke="none" />
     </Svg>
   );
+}
+
+/** Mains plug, the Windows 11 battery mark when plugged in without charging (full, or held at a charge limit). */
+export function Plug(props: { size: number; color?: string }) {
+  return (
+    <Svg width={props.size} height={props.size} viewBox="0 0 24 24">
+      <Path d="M8 2h2v5H8V2Zm6 0h2v5h-2V2ZM5 8h14v3a6 6 0 0 1-5 5.9V22h-4v-5.1A6 6 0 0 1 5 11V8Z" fill={props.color ?? markColor()} stroke="none" />
+    </Svg>
+  );
+}
+
+/** The mark beside a battery: the bolt while charging, the plug on mains otherwise, none on battery. */
+export function chargeMark(b: BatteryReading, size: number, color?: string) {
+  if (b.charging) return <Bolt size={size} color={color} />;
+  if (b.plugged) return <Plug size={size} color={color} />;
+  return null;
 }
 
 /**
@@ -88,19 +106,31 @@ export interface BatteryReading {
   percent: number;
   /** On AC power (GetSystemPowerStatus ACLineStatus), as the taskbar battery icon shows the plug. */
   plugged: boolean;
+  /** Taking charge (BatteryFlag 8): not when full or held at a charge limit on mains. */
+  charging: boolean;
   demo: boolean;
 }
 
 /** The live battery, or demo values in the gallery on a machine without one. */
 export function battery(preview: boolean): BatteryReading {
   const b = system.battery;
-  if (b.hasBattery) return { percent: b.percent, plugged: b.charging, demo: false };
-  return { percent: preview ? 72 : 0, plugged: preview, demo: true };
+  if (b.hasBattery) return { percent: b.percent, plugged: b.plugged, charging: b.charging, demo: false };
+  return { percent: preview ? 72 : 0, plugged: preview, charging: preview, demo: true };
 }
 
 export const batteryTone = (b: BatteryReading) => (b.plugged ? ui.green : b.percent <= 10 ? ui.danger : b.percent <= 20 ? amber() : ui.green);
 
-export const batteryLabel = (b: BatteryReading) => (b.plugged ? (b.percent >= 100 ? t("widgets.hardware.shared.charged") : t("widgets.hardware.shared.charging")) : t("widgets.hardware.shared.onBattery"));
+export const batteryLabel = (b: BatteryReading) =>
+  b.charging
+    ? t("widgets.hardware.shared.charging")
+    : b.plugged
+      ? b.percent >= 100
+        ? t("widgets.hardware.shared.charged")
+        : t("widgets.hardware.battery.pluggedIn")
+      : t("widgets.hardware.shared.onBattery");
+
+const pluggedState = (b: BatteryReading) =>
+  b.charging ? t("widgets.hardware.shared.charging2") : b.percent >= 100 ? t("widgets.hardware.shared.charged2") : t("widgets.hardware.shared.notCharging2");
 
 /** The battery tip, worded as the taskbar battery icon's. */
 export const batteryTip = (id: string, preview: boolean) => ({
@@ -108,7 +138,7 @@ export const batteryTip = (id: string, preview: boolean) => ({
   lines: () => {
     const b = battery(preview);
     return [
-      b.plugged ? t("widgets.hardware.shared.batteryPluggedIn", { percent: b.percent, p1: b.percent >= 100 ? t("widgets.hardware.shared.charged2") : t("widgets.hardware.shared.charging2") }) : t("widgets.hardware.shared.batteryRemaining", { percent: b.percent }),
+      b.plugged ? t("widgets.hardware.shared.batteryPluggedIn", { percent: b.percent, p1: pluggedState(b) }) : t("widgets.hardware.shared.batteryRemaining", { percent: b.percent }),
       t("widgets.hardware.shared.clickQuickSettings"),
     ];
   },

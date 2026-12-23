@@ -7,13 +7,13 @@ import {
   shopifyRevenue,
   stripeRevenue,
 } from "../../../services/finance-providers";
-import { revenueWidget } from "./shared";
+import { revenueWidget, textOf } from "./shared";
 
 import { t } from "../../../i18n";
 const label = (placeholder: string) => ({ kind: "text" as const, key: "label" as const, label: t("widgets.finance.providers.title"), placeholder });
 const env = [
   { value: "live", label: t("widgets.finance.providers.production") },
-  { value: "test", label: "Teste (sandbox)" },
+  { value: "test", label: t("widgets.finance.providers.testSandbox") },
 ] as const;
 
 export const stripeChart = revenueWidget({
@@ -37,7 +37,7 @@ export const stripeChart = revenueWidget({
     },
   ],
   gross: true,
-  load: (c, days) => (c.key ? stripeRevenue(c.key, days) : null),
+  load: (c, days) => (textOf(c.key) ? stripeRevenue(textOf(c.key), days) : null),
 });
 
 export const polar = revenueWidget({
@@ -61,7 +61,7 @@ export const polar = revenueWidget({
     },
   ],
   gross: true,
-  load: (c, days) => (c.key ? polarRevenue(c.key, days) : null),
+  load: (c, days) => (textOf(c.key) ? polarRevenue(textOf(c.key), days) : null),
 });
 
 export const lemon = revenueWidget({
@@ -85,7 +85,7 @@ export const lemon = revenueWidget({
     },
   ],
   gross: true,
-  load: (c, days) => (c.key ? lemonRevenue(c.key, days) : null),
+  load: (c, days) => (textOf(c.key) ? lemonRevenue(textOf(c.key), days) : null),
 });
 
 export const paddle = revenueWidget({
@@ -110,7 +110,7 @@ export const paddle = revenueWidget({
     { kind: "choice", key: "env", label: t("widgets.finance.providers.environment"), options: env },
   ],
   gross: true,
-  load: (c, days) => (c.key ? paddleRevenue(c.key, c.env === "test" || c.key.startsWith("pdl_sdbx"), days) : null),
+  load: (c, days) => (textOf(c.key) ? paddleRevenue(textOf(c.key), c.env === "test" || textOf(c.key).startsWith("pdl_sdbx"), days) : null),
 });
 
 export const gumroad = revenueWidget({
@@ -133,7 +133,7 @@ export const gumroad = revenueWidget({
     },
   ],
   gross: true,
-  load: (c, days) => (c.key ? gumroadRevenue(c.key, days) : null),
+  load: (c, days) => (textOf(c.key) ? gumroadRevenue(textOf(c.key), days) : null),
 });
 
 export const shopify = revenueWidget({
@@ -158,7 +158,7 @@ export const shopify = revenueWidget({
     },
   ],
   gross: true,
-  load: (c, days) => (c.key && c.domain ? shopifyRevenue(c.domain, c.key, days) : null),
+  load: (c, days) => (textOf(c.key) && textOf(c.domain) ? shopifyRevenue(textOf(c.domain), textOf(c.key), days) : null),
 });
 
 export const dodo = revenueWidget({
@@ -174,5 +174,5 @@ export const dodo = revenueWidget({
     { kind: "text", key: "key", label: t("widgets.finance.providers.apiKey"), description: t("widgets.finance.providers.emptyShowsSampleData"), secret: true },
     { kind: "choice", key: "env", label: t("widgets.finance.providers.environment"), options: env },
   ],
-  load: (c, days) => (c.key ? dodoRevenue(c.key, c.env === "test", days) : null),
+  load: (c, days) => (textOf(c.key) ? dodoRevenue(textOf(c.key), c.env === "test", days) : null),
 });

@@ -4,7 +4,7 @@ import { forecast, type DayForecast, type HourForecast } from "../../../services
 import { formatDatePicture, formatTime } from "../../../native/locale-format";
 import { weatherLabel } from "../../../services/weather";
 
-import { t } from "../../../i18n";
+import { t, language } from "../../../i18n";
 export type Forecast = typeof forecast;
 
 const H = 3600_000;
@@ -62,9 +62,9 @@ export function forecastData(preview: boolean): Forecast {
   return (cachedDemo ??= demo());
 }
 
-/** "seg." -> "Seg": Windows' abbreviated weekday in the user's language. */
+/** "seg." -> "Seg": Windows' abbreviated weekday in the UI language. */
 export function weekday(d: Date) {
-  const day = formatDatePicture(d, "ddd").replace(/\.$/, "");
+  const day = formatDatePicture(d, "ddd", language).replace(/\.$/, "");
   return day.charAt(0).toUpperCase() + day.slice(1);
 }
 
@@ -176,7 +176,7 @@ const SLOT = 15 * 60_000;
  * are those of the slot that started at `slot`.
  */
 export function weatherTip(f: Forecast, unit: unknown, extra: string[] = []) {
-  if (!f.ready) return [t("widgets.weatherMedia.shared.weatherLoading"), "Fonte: Open-Meteo"];
+  if (!f.ready) return [t("widgets.weatherMedia.shared.weatherLoading"), t("widgets.weatherMedia.shared.sourceOpenMeteo")];
   const slot = new Date(Math.floor(Date.now() / SLOT) * SLOT);
   return [
     `${f.city ? `${f.city}: ` : ""}${temp(f.temperature, unit)}° · ${weatherLabel(f.code)}`,

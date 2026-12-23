@@ -457,7 +457,8 @@ export default defineWidget({
     },
   ],
   setup(ctx) {
-    ctx.onDispose(acquireTaskbarHost());
+    // Only a placed tray hosts the notification area; a gallery preview draws what is already hosted.
+    if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(acquireTaskbarHost());
     const chevron = () => {
       const next = readChevron();
       if (next !== trayPrefs.chevron) trayPrefs.chevron = next;

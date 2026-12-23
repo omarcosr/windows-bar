@@ -2,6 +2,7 @@ import { Path, Svg, Circle, Text, View, Column } from "@tarve/core";
 import { systemSound } from "../../../native/productivity-sound";
 import { numeric, ui, onWhite } from "../../../theme";
 import { formatTime } from "../../../native/locale-format";
+import type { WidgetContext } from "../../types";
 
 export const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -54,6 +55,19 @@ export function Ring(props: { value: number; size: number; color: string; width?
       ) : null}
     </View>
   );
+}
+
+/**
+ * Keeps a counter's state in its instance config under `run`, so a restart of the bar (every update
+ * is one) brings it back: call the returned save on each change of state, never per tick. The state
+ * holds wall-clock instants, so the time the bar was closed counts. A gallery preview never writes.
+ */
+export function persist<T extends object>(ctx: WidgetContext<{ run?: T }>, snapshot: () => T) {
+  if (ctx.instanceId.startsWith("preview:")) return () => {};
+  return () => {
+    ctx.config.run = snapshot();
+    ctx.save();
+  };
 }
 
 export const FLASH_MS = 10_000;

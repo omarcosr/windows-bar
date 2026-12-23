@@ -127,7 +127,7 @@ export default defineWidget<Config, object>({
           <Tile width={176} onClick={preview ? undefined : () => (empty ? openWidgetSettings(ctx.instanceId) : showList(ctx))}>
           <Ring value={tasks.length ? done / tasks.length : 0} size={size} color={next || empty ? ui.blue : ui.green} label={empty ? "" : String(tasks.length - done)} />
             <Stack
-              label={empty ? String(ctx.config.title || tr("widgets.productivity.todos.tasks")) : `${String(ctx.config.title || "Tarefas")} · ${done}/${tasks.length}`}
+              label={empty ? String(ctx.config.title || tr("widgets.productivity.todos.tasks")) : `${String(ctx.config.title || tr("widgets.productivity.todos.tasks"))} · ${done}/${tasks.length}`}
               value={empty ? tr("widgets.productivity.todos.addTasks") : next ? next.text : tr("widgets.productivity.todos.allDone")}
             valueColor={next ? ui.text : ui.muted}
             valueWeight={600}

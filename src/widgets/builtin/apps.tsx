@@ -3,7 +3,7 @@ import { acquireBadges, badgeFor } from "../../services/badges";
 import { iconFor, withIcons } from "../../services/icons";
 import { glyph, showDockMenu, type DockMenuItem, updateDockMenu, type DockMenuSpec } from "../../menu/dock-menu";
 import { clickApp, hidePreview, hoverApp, dragOverApp } from "../../menu/window-preview";
-import { activateApp, closeApp, desktop, endTask, focusWindow, launch, openFileLocation, prettyName, windowsPoller, cycleApp, launchAsAdmin, minimizeApp, restoreApp, showWindowSystemMenu, activateWindowButton, type AppWindow, type RunningApp } from "../../services/windows";
+import { activateApp, closeApp, desktop, endTask, flashing, focusWindow, launch, openFileLocation, prettyName, windowsPoller, cycleApp, launchAsAdmin, minimizeApp, restoreApp, showWindowSystemMenu, activateWindowButton, type AppWindow, type RunningApp } from "../../services/windows";
 import { config, glassBar, lightBar } from "../../config";
 import { accentMark, devicePx, litPlate, ui, veil, onWhite } from "../../theme";
 import { dockVertical, taskbarPrefs } from "../../services/taskbar-prefs";
@@ -73,12 +73,16 @@ let dragTimer: ReturnType<typeof setTimeout> | undefined;
  * Files dragged over a button, as on the taskbar: once they rest there for the system hover time
  * (SPI_GETMOUSEHOVERTIME, what Explorer waits), the app's most recent window comes forward so the
  * files can be dropped into it; an app with several windows opens its thumbnails instead, and the
- * files go on to one of them. Never minimizes, unlike a click.
+ * files go on to one of them. A window's own button (`only`) brings that window. Never minimizes, unlike a click.
  */
-function dragHoverApp(key: string, hovered: boolean) {
+function dragHoverApp(key: string, hovered: boolean, only?: AppWindow["hwnd"]) {
   clearTimeout(dragTimer);
   if (!hovered) return dragOverApp(key, false);
   dragTimer = setTimeout(() => {
+    if (only) {
+      focusWindow(only);
+      return;
+    }
     const app = desktop.apps.find((a) => a.key === key);
     if (!app?.windows.length) return;
     if (app.windows.length > 1) return dragOverApp(key, true);
@@ -122,14 +126,15 @@ interface Item {
 }
 
 /**
- * Progress shown on the button of the app grouped as `key` holding `windows` (ITaskbarList3 names a
- * window, so the button that holds it shows it), from the dock's host or Explorer's.
+ * Progress shown on the button of the app grouped as `key` holding `windows`, `whole` unless one
+ * window's button among several (ITaskbarList3 names a window, so the button that holds it shows
+ * it), from the dock's host or Explorer's.
  */
-function appProgress(key: string, windows: readonly number[]): ButtonProgress | undefined {
+function appProgress(key: string, windows: readonly number[], whole = true): ButtonProgress | undefined {
   const own = windows.map((hwnd) => progress[String(hwnd)]).find((p) => p);
   if (own) return own;
-  // Apps started before the dock report progress to Explorer only.
-  const value = explorerStateFor(key)?.progress;
+  // Apps started before the dock report progress to Explorer only, whose button names the app, not the window.
+  const value = whole ? explorerStateFor(key)?.progress : undefined;
   return value !== undefined ? { key, state: 2, value } : undefined;
 }
 
@@ -137,8 +142,8 @@ function appProgress(key: string, windows: readonly number[]): ButtonProgress | 
  * Drawn like Windows 11: a bar along the bottom of the slot in place of the running pill.
  * Accent while running, yellow paused, red on error; indeterminate pulses the whole track.
  */
-function AppProgress(props: { appKey: string; windows: readonly number[] }) {
-  const p = appProgress(props.appKey, props.windows);
+function AppProgress(props: { appKey: string; windows: readonly number[]; whole?: boolean }) {
+  const p = appProgress(props.appKey, props.windows, props.whole);
   if (!p) return null;
   const color = p.state & 4 ? ui.red : p.state & 8 ? onWhite() ? ui.amber : "#fce100" : accentMark();
   const indeterminate = !!(p.state & 1);
@@ -331,9 +336,9 @@ function hop(item: Item): Style {
   return { animation: { from: { transform: { y: 0 } }, to: { transform: { y: -devicePx(6) } }, duration: 270, iterations: "infinite", direction: "alternate", easing: "easeOut" } };
 }
 
-/** Unread count (or the app's own overlay picture) on the icon's top-right corner. */
-function AppBadge(props: { item: Item }) {
-  const badge = badgeFor(props.item.exe, props.item.key, props.item.hwnds);
+/** Unread count (or the app's own overlay picture) on the icon's top-right corner; `whole` unless one window's button among several. */
+function AppBadge(props: { item: Item; whole?: boolean }) {
+  const badge = badgeFor(props.item.exe, props.item.key, props.item.hwnds, props.whole ?? true);
   if (!badge) return null;
   if (badge.image && !badge.text) {
     return <Image src={badge.image} width={16} height={16} fit="contain" style={{ position: "absolute", top: 4, right: 2, radius: 0 }} />;
@@ -702,8 +707,10 @@ function WindowButton(props: {
   const { item, win } = props;
   const icon = iconFor(item.pin?.path ?? item.exe, ui.app.icon);
   const hwnd = Number(win.hwnd);
+  // This window's button is the app's only one: what Explorer shows for the app is this window's.
+  const whole = item.windows === 1;
   const active = desktop.activeHwnd === hwnd && !win.minimized;
-  const attention = desktop.flashing.includes(hwnd);
+  const attention = flashing(hwnd);
   const attentionPlate = attention ? attentionLook().rowPlate : null;
   const width = props.slots * ui.app.slot;
   const inset = (ui.app.slot - ui.app.plate) / 2;
@@ -736,6 +743,9 @@ function WindowButton(props: {
       onContextMenu={onContextMenu}
       onHover={onHover}
       {...props.drag}
+      onFileDragEnter={() => dragHoverApp(item.key, true, win.hwnd)}
+      onFileDragLeave={() => dragHoverApp(item.key, false)}
+      onFileDrop={(event) => dropOnApp(item, event.paths)}
         style={{ position: "relative", width, height: ui.tile.height, cursor: "pointer", radius: 0, group: true, opacity: appDrag.source === item.orderKey ? 0.4 : 1 }}
       >
       <HitReach height={ui.tile.height} onClick={onClick} onContextMenu={onContextMenu} onHover={onHover} drag={props.drag} />
@@ -756,8 +766,12 @@ function WindowButton(props: {
           {win.title || item.name}
         </Text>
       </Row>
-      <AppProgress appKey={item.key} windows={[hwnd]} />
-      <View style={{ ...indicatorBox(), opacity: config.runningIndicator && !appProgress(item.key, [hwnd]) ? 1 : 0 }}>
+      {/* On the icon's corner, as on an app's icon slot; an overlay names a window, so only this one's. */}
+      <View style={{ position: "absolute", top: 0, left: 0, width: ui.app.slot, height: ui.tile.height }}>
+        <AppBadge item={{ ...item, hwnds: [hwnd] }} whole={whole} />
+      </View>
+      <AppProgress appKey={item.key} windows={[hwnd]} whole={whole} />
+      <View style={{ ...indicatorBox(), opacity: config.runningIndicator && !appProgress(item.key, [hwnd], whole) ? 1 : 0 }}>
         <View
           style={{
             width: pillLength(active, attention),
@@ -965,7 +979,8 @@ export default defineWidget({
   setup(ctx) {
     watchTaskbarPins();
     ctx.onDispose(windowsPoller.acquire());
-    ctx.onDispose(acquireBadges());
+    // Badges come with hosting the task band: a gallery preview draws what is already hosted.
+    if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(acquireBadges());
     // The app handle is set right after the first render; until then the presses are not needed.
     let unwatch: (() => void) | null = null;
     let disposed = false;
@@ -990,7 +1005,7 @@ export default defineWidget({
   View({ ctx }) {
     // Pins come from the Windows taskbar itself (same apps, same order); pin, unpin and reorder there.
     const running = new Map(desktop.apps.map((a) => [a.key, a]));
-    const attention = (key: string) => !!running.get(key)?.windows.some((w) => desktop.flashing.includes(w.hwnd as unknown as number));
+    const attention = (key: string) => !!running.get(key)?.windows.some((w) => flashing(Number(w.hwnd)));
     const hwnds = (app: RunningApp | undefined) => app?.windows.map((w) => Number(w.hwnd)) ?? [];
     const items: Item[] = [];
     for (const pin of taskbarPins.items) {

@@ -9,6 +9,8 @@ const kernel32 = dlopen("kernel32.dll", {
   GetTimeFormatEx: { args: ["ptr", "u32", "ptr", "ptr", "ptr", "i32"], returns: "i32" },
   GetDateFormatEx: { args: ["ptr", "u32", "ptr", "ptr", "ptr", "i32", "ptr"], returns: "i32" },
   GetUserDefaultUILanguage: { args: [], returns: "u16" },
+  GetUserDefaultLocaleName: { args: ["ptr", "i32"], returns: "i32" },
+  GetLocaleInfoEx: { args: ["ptr", "u32", "ptr", "i32"], returns: "i32" },
 });
 
 /** Windows' display language (Settings > Time & language > Language & region) is Portuguese. */
@@ -22,6 +24,9 @@ const advapi32 = dlopen("advapi32.dll", {
 const TIME_NOSECONDS = 0x2;
 const DATE_SHORTDATE = 0x1;
 const DATE_LONGDATE = 0x2;
+const LOCALE_NOUSEROVERRIDE = 0x80000000;
+const LOCALE_SLONGDATE = 0x20;
+const LOCALE_SMONTHDAY = 0x78;
 
 const out = new Uint16Array(128);
 const system = new Uint16Array(8);
@@ -56,9 +61,48 @@ export function formatDayMonth(d: Date): string {
   return formatDate(d, "short").replace(/^\d{4}[./-]|[./-]\d{2,4}$/, "");
 }
 
-/** A date picture in the user's language, e.g. "ddd" for the abbreviated weekday. */
-export function formatDatePicture(d: Date, picture: string): string {
-  return text(kernel32.symbols.GetDateFormatEx(null, 0, systemTime(d), Buffer.from(`${picture}\0`, "utf16le"), new Uint8Array(out.buffer), out.length, null));
+/** A date picture, e.g. "ddd" for the abbreviated weekday, in `locale` (a BCP 47 name) or else the user's regional format. */
+export function formatDatePicture(d: Date, picture: string, locale?: string): string {
+  const name = locale ? Buffer.from(`${locale}\0`, "utf16le") : null;
+  return text(kernel32.symbols.GetDateFormatEx(name, 0, systemTime(d), Buffer.from(`${picture}\0`, "utf16le"), new Uint8Array(out.buffer), out.length, null));
+}
+
+/** A LOCALE_S* date picture: Windows' default one for `locale`, or with no locale the user's own. */
+function localePicture(type: number, locale?: string): string {
+  const name = locale ? Buffer.from(`${locale}\0`, "utf16le") : null;
+  return text(kernel32.symbols.GetLocaleInfoEx(name, (locale ? type | LOCALE_NOUSEROVERRIDE : type) >>> 0, new Uint8Array(out.buffer), out.length));
+}
+
+/** The user's regional format: its locale name ("pt-BR") and their own long date picture. */
+export type Region = { locale: string; longDate: string };
+
+export function userRegion(): Region {
+  const locale = text(kernel32.symbols.GetUserDefaultLocaleName(new Uint8Array(out.buffer), out.length));
+  return { locale, longDate: localePicture(LOCALE_SLONGDATE) };
+}
+
+const languageOf = (locale: string) => locale.split("-")[0]!.toLowerCase();
+
+/**
+ * A date with weekday or month names, in the interface language `ui` (a BCP 47 name). "long" uses
+ * the user's own long date picture when their regional format shares the interface's language,
+ * else the interface locale's default one; "monthDay" ("December 23", "23 de dezembro"),
+ * "shortMonthDay" ("Dec 23", "23 dez") and "weekdayMonthDay" ("Wed, Dec 23", "Qua, 23 dez") follow
+ * the interface locale. Dates made only of numbers, and times, stay in the regional format
+ * (formatDate, formatTime).
+ */
+export function formatNamedDate(d: Date, style: "long" | "monthDay" | "shortMonthDay" | "weekdayMonthDay", ui: string, region?: Region): string {
+  if (style === "long") {
+    const own = region ?? userRegion();
+    return formatDatePicture(d, languageOf(own.locale) === languageOf(ui) ? own.longDate : localePicture(LOCALE_SLONGDATE, ui), ui);
+  }
+  const monthDay = localePicture(LOCALE_SMONTHDAY, ui);
+  if (style === "monthDay") return formatDatePicture(d, monthDay, ui);
+  // Abbreviated, the quoted connecting words go: "d 'de' MMMM" → "d MMM".
+  const short = monthDay.replace(/\s*'[^']*'\s*/g, " ").replace("MMMM", "MMM").trim();
+  if (style === "shortMonthDay") return formatDatePicture(d, short, ui);
+  const line = formatDatePicture(d, `ddd, ${short}`, ui);
+  return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
 const HKCU = 0xffffffff80000001n;

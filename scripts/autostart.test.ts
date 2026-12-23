@@ -8,6 +8,9 @@ const realFfi = { ...ffi };
 const realProc = { ...proc };
 const running: { args: readonly string[]; end: () => void }[] = [];
 let task = false;
+/** schtasks verbs that fail, as when Task Scheduler refuses. */
+const refused = new Set<string>();
+let runEntryRemovals = 0;
 mock.module("../src/runtime/proc", () => ({
   ...realProc,
   output: (args: readonly string[]) =>
@@ -15,13 +18,15 @@ mock.module("../src/runtime/proc", () => ({
       running.push({
         args,
         end: () => {
+          if ([...refused].some((verb) => args.includes(verb))) return resolve({ code: 1, stdout: "" });
+          if (args.includes("/Query")) return resolve({ code: task ? 0 : 1, stdout: "" });
           task = args.includes("/Create");
           resolve({ code: 0, stdout: "" });
         },
       }),
     ),
 }));
-mock.module("../src/native/ffi", () => ({ ...realFfi, dlopen: () => ({ symbols: { RegGetValueW: () => 2, RegDeleteKeyValueW: () => 0 } }) }));
+mock.module("../src/native/ffi", () => ({ ...realFfi, dlopen: () => ({ symbols: { RegGetValueW: () => 2, RegDeleteKeyValueW: () => (runEntryRemovals++, 0) } }) }));
 const root = process.env.SystemRoot;
 process.env.SystemRoot = "Z:\\no-such-windows";
 const { setAutostart } = await import("../src/services/autostart");
@@ -42,4 +47,18 @@ test("start with Windows turned on and off in a row ends off, whichever schtasks
   }
   await Promise.all(changes);
   expect(task).toBe(false);
+});
+
+test("a task Windows refuses to create reaches the caller and leaves the old Run entry", async () => {
+  refused.add("/Create");
+  runEntryRemovals = 0;
+  try {
+    const change = setAutostart(true);
+    await settle();
+    running.pop()!.end();
+    await expect(change).rejects.toThrow("/Create");
+    expect(runEntryRemovals).toBe(0);
+  } finally {
+    refused.clear();
+  }
 });

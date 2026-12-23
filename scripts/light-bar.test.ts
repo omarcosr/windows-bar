@@ -147,3 +147,26 @@ test("the pointer adds no light of its own to the app in front, which has one", 
     process.exit(0);`);
   expect(lit).toEqual({ noneInFront: 1, onTheAppInFront: 0, onAnotherApp: 1 });
 }, 30_000);
+
+test("with Windows' flashing off, an app in front asking for attention keeps its light and the pointer gives way", () => {
+  const lit = run<Record<string, number>>(`
+    import { config } from "./src/config.ts";
+    import { desktop } from "./src/services/windows.ts";
+    import { taskbarPrefs } from "./src/services/taskbar-prefs.ts";
+    import { PointerLight, pointerLightProps, pointerOnApp } from "./src/widgets/lights.tsx";
+    Object.assign(config, { material: "light", hoverEffect: "wave", appLight: true, pointerLight: true });
+    const light = () => PointerLight().props.style.opacity;
+    pointerLightProps().onPointerMove({ x: 100, y: 10 });
+    pointerOnApp("a", true);
+    desktop.apps = [{ key: "a", windows: [{ hwnd: 7 }] }];
+    desktop.activeKey = "a";
+    desktop.flashing = [7];
+    taskbarPrefs.flashing = true;
+    const lit = { flashingShown: light() };
+    taskbarPrefs.flashing = false;
+    lit.flashingOff = light();
+    console.log(JSON.stringify(lit));
+    process.exit(0);`);
+  // Shown, the attention plate replaces the app's light, so the pointer keeps its own.
+  expect(lit).toEqual({ flashingShown: 1, flashingOff: 0 });
+}, 30_000);

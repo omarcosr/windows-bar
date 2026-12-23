@@ -4,15 +4,27 @@ import { HoverTip } from "../../../menu/hover-tip";
 import { RoundButton, Tile, glyphs } from "../../ui";
 import { defineWidget } from "../../types";
 import type { DockMenuItem } from "../../../menu/dock-menu";
-import { Stack, buttonSize, clock, endsAt, flashBackground, minuteOptions, ring, Ring } from "./shared";
+import { FLASH_MS, Stack, buttonSize, clock, endsAt, flashBackground, minuteOptions, persist, ring, Ring } from "./shared";
 import { onClock } from "../../../services/clock";
+import { formatTime } from "../../../native/locale-format";
 
 import { t } from "../../../i18n";
 const PRESETS = [1, 3, 5, 10, 15, 20, 25, 30, 45, 60];
 
+interface Run {
+  active: boolean;
+  running: boolean;
+  endsAt: number;
+  left: number;
+  total: number;
+  /** When a countdown ran out unseen (the bar was closed), until dismissed; 0: none. */
+  endedAt?: number;
+}
+
 interface Config {
   preset: string;
   sound: boolean;
+  run?: Run;
 }
 
 const actions = new WeakMap<object, { click(): void; startFor(min: number): void; add(min: number): void; cancel(): void; toggle(): void }>();
@@ -28,13 +40,20 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
     { kind: "toggle", key: "sound", label: t("widgets.productivity.timer.soundWhenDone") },
   ],
   setup(ctx) {
-    const state = makeState();
+    const state = makeState(ctx.config.run);
+    const save = persist(ctx, () => ({ active: state.active, running: state.running, endsAt: state.endsAt, left: state.left, total: state.total, endedAt: state.endedAt }));
     const finish = () => {
       state.running = false;
       state.active = false;
       state.left = 0;
       ring(state, ctx.config.sound);
     };
+    // Ran out while the bar was closed: finished and silent, flashing only for what its end flash had
+    // left, then saying when it ended until a click or another countdown.
+    if (state.running && state.endsAt <= Date.now()) {
+      Object.assign(state, { running: false, active: false, left: 0, flashUntil: state.endsAt + FLASH_MS, endedAt: state.endsAt });
+      save();
+    }
     // On the shared clock, only when the shown value changes: the next whole second of the countdown
     // (its end rings even behind a full-screen app) and each half-second frame of the end flash.
     // An idle one wakes nothing.
@@ -44,19 +63,24 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       if (state.now < state.flashUntil) return covered ? null : Math.min(Math.floor(now / 500) * 500 + 500, state.flashUntil);
       return null;
     }, (now) => {
-      if (state.running && now >= state.endsAt) finish();
+      if (state.running && now >= state.endsAt) {
+        finish();
+        save();
+      }
       // While counting, redraw when the shown second changes; while flashing, each frame and its end.
       if (state.running) {
         if (Math.ceil((state.endsAt - now) / 1000) !== Math.ceil((state.endsAt - state.now) / 1000)) state.now = now;
       } else if (state.now < state.flashUntil) state.now = now;
     });
     ctx.onDispose(sub.cancel);
-    /** Runs an action, then re-plans the wake (started, paused, cancelled). */
+    /** Runs an action, then re-plans the wake (started, paused, cancelled) and saves the new state. */
     const replan = <A extends unknown[]>(fn: (...args: A) => void) => (...args: A) => {
       fn(...args);
       sub.update();
+      save();
     };
     const startFor = (min: number) => {
+      state.endedAt = 0;
       state.total = state.left = min * 60_000;
       state.endsAt = Date.now() + state.left;
       state.running = true;
@@ -82,8 +106,9 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
     };
     actions.set(toRaw(state), {
       click: replan(() => {
-        if (Date.now() < state.flashUntil) {
+        if (Date.now() < state.flashUntil || state.endedAt) {
           state.flashUntil = 0;
+          state.endedAt = 0;
           state.now = Date.now();
         } else toggle();
       }),
@@ -123,10 +148,12 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
     const left = preview && idle ? 3 * 60_000 + 12_000 : idle ? (Number(ctx.config.preset) || 5) * 60_000 : state.running ? state.endsAt - state.now : state.left;
     const progress = preview && idle ? 0.36 : idle ? 0 : 1 - left / state.total;
     const flashing = state.now < state.flashUntil;
+    const ended = !flashing && !!state.endedAt;
     const b = buttonSize();
       const tip = () => {
         const preset = Number(ctx.config.preset) || 5;
         if (Date.now() < state.flashUntil) return [t("widgets.productivity.timer.timesUp"), t("widgets.productivity.timer.clickToMute")];
+        if (state.endedAt) return [t("widgets.productivity.timer.endedAt", { p0: formatTime(new Date(state.endedAt)) }), t("widgets.productivity.timer.clickToDismiss")];
         if (!state.active) return [t("widgets.productivity.timer.minTimer", { preset }), t("widgets.productivity.timer.clickToStartOther")];
         const rest = state.running ? state.endsAt - Date.now() : state.left;
         return [
@@ -138,11 +165,11 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       return (
         <HoverTip id={`tip:${ctx.instanceId}`} tip={tip} disabled={preview}>
           <Tile onClick={a?.click} background={flashBackground(state)} style={{ minWidth: 124 }}>
-            <Ring value={flashing ? 1 : progress} size={Math.min(26, ui.tile.control)} color={flashing ? ui.amber : ui.blue} />
+            <Ring value={flashing || ended ? 1 : progress} size={Math.min(26, ui.tile.control)} color={flashing || ended ? ui.amber : ui.blue} />
             <Stack
-              label={flashing ? t("widgets.productivity.timer.timesUp") : idle && !preview ? "Timer" : state.running || preview ? t("widgets.productivity.timer.left") : t("widgets.productivity.timer.paused")}
-            value={flashing ? "0:00" : clock(left)}
-            valueColor={idle && !preview ? ui.muted : ui.text}
+              label={flashing || ended ? t("widgets.productivity.timer.timesUp") : idle && !preview ? "Timer" : state.running || preview ? t("widgets.productivity.timer.left") : t("widgets.productivity.timer.paused")}
+            value={flashing ? "0:00" : ended ? formatTime(new Date(state.endedAt)) : clock(left)}
+            valueColor={idle && !preview && !ended ? ui.muted : ui.text}
           />
           {state.active ? (
             <RoundButton size={b} onClick={() => a?.toggle()}>
@@ -155,6 +182,6 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
   },
 });
 
-function makeState() {
-  return store({ active: false, running: false, endsAt: 0, left: 0, total: 1, now: Date.now(), flashUntil: 0 });
+function makeState(saved?: Run) {
+  return store({ active: false, running: false, endsAt: 0, left: 0, total: 1, endedAt: 0, ...saved, now: Date.now(), flashUntil: 0 });
 }

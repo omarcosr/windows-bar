@@ -1,4 +1,4 @@
-import { Pressable, Row, Text, store, toRaw } from "@tarve/core";
+import { Pressable, Row, Text } from "@tarve/core";
 import { launch } from "../../../services/windows";
 import { config } from "../../../config";
 import { toggleChartPanel, type ChartSource, type PanelOption } from "../../../menu/chart-panel";
@@ -8,7 +8,6 @@ import {
   convertQuote,
   cryptoHistory,
   cryptoQuote,
-  errorText,
   fxHistory,
   fxHistoryBefore,
   fxSeries,
@@ -42,17 +41,18 @@ import {
   dayLabel,
   demoSeries,
   displayCurrencyOptions,
+  duration,
   momentLabel,
-  poll,
+  parseAmount,
   quoteSetup,
   refreshItem,
   refreshSetting,
-  refreshers,
+  remote,
   tileAnchor,
-  type QuoteState,
+  type Remote,
 } from "./shared";
 
-import { t as tr, formatDecimal } from "../../../i18n";
+import { t as tr, formatDecimal, language } from "../../../i18n";
 /** The symbols other tiles of these types show, for "Comparar com" (up to 3, without `self`). */
 function otherSymbols(types: readonly string[], self: string, of: (config: Record<string, unknown>) => string[]) {
   const out: string[] = [];
@@ -75,7 +75,7 @@ function shownCurrency(display: string, state: { currency: string }) {
 const amountText = (value: number, currency?: string, digits?: number) => (currency ? priceIn(value, currency, digits) : price(value, digits));
 
 /** The source line of a market tip: where the numbers come from, or why they are samples. */
-const sourceLine = (state: QuoteState, source: string) =>
+const sourceLine = (state: Remote<Quote>, source: string) =>
   state.demo ? tr("widgets.finance.markets.sampleDataHasntResponded", { p0: source.split(",")[0] }) : state.error ? `${source.split(",")[0]}: ${state.error}` : tr("widgets.finance.markets.source", { source });
 
 // ---------- crypto ----------
@@ -103,11 +103,19 @@ const CRYPTO_RANGES: readonly PanelOption[] = [
   { value: "30d", label: "1M" },
   { value: "90d", label: "3M" },
   { value: "180d", label: "6M" },
-  { value: "1y", label: "1A" },
-  { value: "5y", label: "5A" },
+  { value: "1y", label: tr("widgets.finance.markets.yearsShort", { n: 1 }) },
+  { value: "5y", label: tr("widgets.finance.markets.yearsShort", { n: 5 }) },
 ];
 
-const CRYPTO_SPAN: Record<string, string> = { "24h": "24 h", "7d": "7 dias", "30d": "30 dias", "90d": "3 meses", "180d": "6 meses", "1y": "1 ano", "5y": "5 anos" };
+const CRYPTO_SPAN: Record<string, string> = {
+  "24h": "24 h",
+  "7d": duration(7, "day"),
+  "30d": duration(30, "day"),
+  "90d": duration(3, "month"),
+  "180d": duration(6, "month"),
+  "1y": duration(1, "year"),
+  "5y": duration(5, "year"),
+};
 
 /** A typed symbol as a Binance pair: ETH with the tile's quote asset, or a whole pair as typed. */
 function pairFrom(text: string, quote: string) {
@@ -134,7 +142,7 @@ export function cryptoSource(ctx: { instanceId: string; config: CryptoConfig; sa
     range: asCryptoWindow(c.window),
     compares: [{ value: "none", label: tr("widgets.finance.markets.none") }, ...others.map((p) => ({ value: `sym:${p}`, label: p.endsWith(quote) ? p.slice(0, -quote.length) : p }))],
     compare: "none",
-    symbolInput: "Outra: SOL",
+    symbolInput: tr("widgets.finance.markets.otherCoin"),
     intraday: (r) => r === "24h" || r === "7d" || r === "30d",
     load: (r) => cryptoHistory(pair, asCryptoWindow(r)),
     loadCompare: async (r, compare) => (compare.startsWith("sym:") ? cryptoHistory(pairFrom(compare.slice(4), quote), asCryptoWindow(r)) : null),
@@ -151,10 +159,10 @@ export function cryptoSource(ctx: { instanceId: string; config: CryptoConfig; sa
 }
 
 function binanceUrl(c: { symbol: string; quote: string }) {
-  return `https://www.binance.com/pt-BR/trade/${baseOf(c.symbol)}_${String(c.quote || "USDT").toUpperCase()}`;
+  return `https://www.binance.com/${language === "pt-BR" ? "pt-BR" : "en"}/trade/${baseOf(c.symbol)}_${String(c.quote || "USDT").toUpperCase()}`;
 }
 
-export const crypto = defineWidget<CryptoConfig, QuoteState>({
+export const crypto = defineWidget<CryptoConfig, Remote<Quote>>({
   type: "finance-crypto",
   name: tr("widgets.finance.markets.crypto"),
   description: tr("widgets.finance.markets.priceOfCryptoOn"),
@@ -200,8 +208,9 @@ export const crypto = defineWidget<CryptoConfig, QuoteState>({
     }
     return quoteSetup(
       ctx,
-      { price: 64_850, change: 1.84, series: demoSeries(64_850, 24), currency: "USDT", reference: 63_678, referenceAt: Date.now() - 86_400_000 },
+      () => ({ price: 64_850, change: 1.84, series: demoSeries(64_850, 24), currency: "USDT", reference: 63_678, referenceAt: Date.now() - 86_400_000 }),
       (c) => cryptoQuote(pairOf(c), asCryptoWindow(c.window), (c.change as CryptoChange) || "24h"),
+      pairOf,
       (c) => `binance:${pairOf(c)}:`,
     );
   },
@@ -213,10 +222,11 @@ export const crypto = defineWidget<CryptoConfig, QuoteState>({
     const change = (c.change as CryptoChange) || "24h";
     const window = CRYPTO_WINDOWS[c.window] ?? CRYPTO_WINDOWS["24h"]!;
     const tip = () => {
-      const lines = [`${base}/${quote}: ${price(state.price)} ${quote}`];
-      if (change !== "none" && state.reference)
+      const q = state.data;
+      const lines = [`${base}/${quote}: ${q ? `${price(q.price)} ${quote}` : "—"}`];
+      if (q && change !== "none" && q.reference)
         lines.push(
-          `${changeText(state.change)} ${change === "24h" ? tr("widgets.finance.markets.inLast24H") : tr("widgets.finance.markets.sinceStartOfChart2", { p0: window.split(" (")[0] })}${tr("widgets.finance.markets.from", { p0: price(state.reference) })}${state.referenceAt ? ` (${momentLabel(state.referenceAt)})` : ""}`,
+          `${changeText(q.change)} ${change === "24h" ? tr("widgets.finance.markets.inLast24H") : tr("widgets.finance.markets.sinceStartOfChart2", { p0: window.split(" (")[0] })}${tr("widgets.finance.markets.from", { p0: price(q.reference) })}${q.referenceAt ? ` (${momentLabel(q.referenceAt)})` : ""}`,
         );
       if (c.chart !== "none") lines.push(tr("widgets.finance.markets.chart", { window }));
       lines.push(sourceLine(state, tr("widgets.finance.markets.binanceLastTradePrice")), c.click === "site" ? tr("widgets.finance.markets.clickToOpenOn") : tr("widgets.finance.markets.clickToOpenChart"));
@@ -242,7 +252,15 @@ export const crypto = defineWidget<CryptoConfig, QuoteState>({
 
 // ---------- stocks ----------
 
-const RANGE_LABELS: Record<string, string> = { "1d": tr("widgets.finance.markets.todaysSession"), "5d": "5 dias", "1mo": tr("widgets.finance.markets.n1Month"), "3mo": "3 meses", "6mo": "6 meses", "1y": "1 ano", "5y": "5 anos" };
+const RANGE_LABELS: Record<string, string> = {
+  "1d": tr("widgets.finance.markets.todaysSession"),
+  "5d": duration(5, "day"),
+  "1mo": tr("widgets.finance.markets.n1Month"),
+  "3mo": duration(3, "month"),
+  "6mo": duration(6, "month"),
+  "1y": duration(1, "year"),
+  "5y": duration(5, "year"),
+};
 
 /** The chart panel's ranges for stocks (Yahoo's own ranges). */
 const STOCK_RANGES: readonly PanelOption[] = [
@@ -251,8 +269,8 @@ const STOCK_RANGES: readonly PanelOption[] = [
   { value: "1mo", label: "1M" },
   { value: "3mo", label: "3M" },
   { value: "6mo", label: "6M" },
-  { value: "1y", label: "1A" },
-  { value: "5y", label: "5A" },
+  { value: "1y", label: tr("widgets.finance.markets.yearsShort", { n: 1 }) },
+  { value: "5y", label: tr("widgets.finance.markets.yearsShort", { n: 5 }) },
 ];
 
 /** The chart panel of one ticker; `apply` saves the range into the tile. */
@@ -269,7 +287,7 @@ function stockSource(o: { key: string; anchor: string; ticker: string; range: st
     range: asStockRange(o.range),
     compares: [{ value: "none", label: tr("widgets.finance.markets.none") }, ...others.map((s) => ({ value: `sym:${s}`, label: s.replace(/\.SA$/, "") }))],
     compare: "none",
-    symbolInput: "Outro: MSFT",
+    symbolInput: tr("widgets.finance.markets.otherTicker"),
     intraday: (r) => r === "1d" || r === "5d" || r === "1mo",
     load: (r) => stockHistory(t, asStockRange(r)),
     loadCompare: async (r, compare) => (compare.startsWith("sym:") ? stockHistory(compare.slice(4), asStockRange(r)) : null),
@@ -286,13 +304,13 @@ const rangeSetting = {
   key: "range" as const,
   label: tr("widgets.finance.markets.window"),
   options: [
-    { value: "1d", label: "1 dia" },
-    { value: "5d", label: "5 dias" },
+    { value: "1d", label: duration(1, "day") },
+    { value: "5d", label: duration(5, "day") },
     { value: "1mo", label: tr("widgets.finance.markets.n1Month") },
-    { value: "3mo", label: "3 meses" },
-      { value: "6mo", label: "6 meses" },
-      { value: "1y", label: "1 ano" },
-    { value: "5y", label: "5 anos" },
+    { value: "3mo", label: duration(3, "month") },
+      { value: "6mo", label: duration(6, "month") },
+      { value: "1y", label: duration(1, "year") },
+    { value: "5y", label: duration(5, "year") },
   ],
 };
 
@@ -321,13 +339,13 @@ const stockChange = (value: string): StockChange => (value === "window" ? "windo
 /** "▼ 0,47% desde o fechamento anterior (US$ 352,79)". */
 function stockChangeLine(q: Quote, change: string, range: string, currency?: string) {
   if (change === "none" || !q.reference) return "";
-  const since = change === "window" && range !== "1d" ? tr("widgets.finance.markets.sinceStartOfWindow2", { p0: RANGE_LABELS[range] ?? range }) : "desde o fechamento anterior";
+  const since = change === "window" && range !== "1d" ? tr("widgets.finance.markets.sinceStartOfWindow2", { p0: RANGE_LABELS[range] ?? range }) : tr("widgets.finance.markets.sincePreviousClose2");
   return `${changeText(q.change)} ${since} (${amountText(q.reference, currency)})`;
 }
 
 const yahooUrl = (ticker: string) => `https://finance.yahoo.com/quote/${encodeURIComponent(ticker)}`;
 
-export const stockChart = defineWidget<{ ticker: string; range: string; display: string; change: string; chart: string; click: string; refresh: string }, QuoteState>({
+export const stockChart = defineWidget<{ ticker: string; range: string; display: string; change: string; chart: string; click: string; refresh: string }, Remote<Quote>>({
   type: "finance-stock",
   name: tr("widgets.finance.markets.stockChart"),
   description: tr("widgets.finance.markets.quoteOfStockOr"),
@@ -345,20 +363,22 @@ export const stockChart = defineWidget<{ ticker: string; range: string; display:
   setup: (ctx) =>
     quoteSetup(
       ctx,
-      { price: 351.13, change: -0.47, series: demoSeries(351.13, 48, 2), currency: "USD", reference: 352.79 },
+      () => ({ price: 351.13, change: -0.47, series: demoSeries(351.13, 48, 2), currency: "USD", reference: 352.79 }),
       async (c) => convertQuote(await stockQuote(c.ticker || "AAPL", asStockRange(c.range), stockChange(c.change)), c.display),
+      (c) => String(c.ticker || "AAPL").trim().toUpperCase(),
       (c) => `yahoo:${String(c.ticker || "AAPL").trim().toUpperCase()}:`,
     ),
   menu: ({ state, ctx }) => [[refreshItem(state), ...chartMenu(() => singleStockSource(ctx), yahooUrl(String(ctx.config.ticker || "AAPL")))]],
   View({ state, ctx, preview }) {
     const c = ctx.config;
     const ticker = String(c.ticker || "AAPL").toUpperCase();
-    const currency = shownCurrency(c.display, state);
+    const currency = state.data ? shownCurrency(c.display, state.data) : undefined;
     const tip = () => {
-      const lines = [`${ticker}${state.name ? ` (${state.name})` : ""}: ${amountText(state.price, currency ?? state.currency)}`];
-      const change = stockChangeLine(state, c.change, c.range, currency ?? state.currency);
+      const q = state.data;
+      const lines = [q ? `${ticker}${q.name ? ` (${q.name})` : ""}: ${amountText(q.price, currency ?? q.currency)}` : `${ticker}: —`];
+      const change = q ? stockChangeLine(q, c.change, c.range, currency ?? q.currency) : "";
       if (change) lines.push(change);
-      if (state.closed) lines.push(tr("widgets.finance.markets.marketClosedPriceFrom"));
+      if (q?.closed) lines.push(tr("widgets.finance.markets.marketClosedPriceFrom"));
       if (c.chart !== "none") lines.push(tr("widgets.finance.markets.chart2", { p0: RANGE_LABELS[c.range] ?? tr("widgets.finance.markets.todaysSession") }));
       if (currency) lines.push(tr("widgets.finance.markets.convertedToAtTodays", { currency }));
       lines.push(sourceLine(state, tr("widgets.finance.markets.yahooFinanceMayBe")), c.click === "site" ? tr("widgets.finance.markets.clickToOpenOnYahoo") : tr("widgets.finance.markets.clickToOpenChart"));
@@ -373,7 +393,7 @@ export const stockChart = defineWidget<{ ticker: string; range: string; display:
         currency={currency}
         chart={asChart(c.chart)}
         delta={c.change !== "none"}
-        caption={c.change === "window" && c.range !== "1d" ? tr("widgets.finance.markets.in", { p0: RANGE_LABELS[c.range] ?? c.range }) : "desde o fechamento"}
+        caption={c.change === "window" && c.range !== "1d" ? tr("widgets.finance.markets.in", { p0: RANGE_LABELS[c.range] ?? c.range }) : tr("widgets.finance.markets.sinceClose")}
         tip={tip}
         tipId={`tip:${ctx.instanceId}`}
         preview={preview}
@@ -397,12 +417,6 @@ export function singleStockSource(ctx: { instanceId: string; config: { ticker: s
     },
     applied: () => appliedRange(c.change, asStockRange(c.range)),
   });
-}
-
-interface WatchState {
-  quotes: Record<string, Quote>;
-  demo: boolean;
-  error: string;
 }
 
 const tickersOf = (text: string) =>
@@ -439,7 +453,10 @@ function watchSource(ctx: { instanceId: string; config: WatchConfig; save(): voi
 
 const toggleWatch = (ctx: { instanceId: string; config: WatchConfig; save(): void }, ticker: string) => toggleChartPanel(watchSource(ctx, ticker));
 
-export const watchlist = defineWidget<WatchConfig, WatchState>({
+/** The tickers' last quotes; `failed`: those whose last read failed (their quote, if any, is older). */
+type Watch = { quotes: Record<string, Quote>; failed: string[] };
+
+export const watchlist = defineWidget<WatchConfig, Remote<Watch>>({
   type: "finance-watchlist",
   name: tr("widgets.finance.markets.stockList"),
   description: tr("widgets.finance.markets.upTo4Tickers"),
@@ -454,34 +471,36 @@ export const watchlist = defineWidget<WatchConfig, WatchState>({
     refreshSetting,
   ],
   setup(ctx) {
-    const state = store<WatchState>({ quotes: DEMO_WATCH, demo: true, error: "" });
-    let seq = 0;
-    const load = async () => {
-      const id = ++seq;
-      const c = ctx.config;
-      const tickers = tickersOf(String(c.tickers || ""));
-      if (tickers.length === 0) return;
-      const change = stockChange(c.change);
-      const range: StockRange = change === "window" ? asStockRange(c.range || "5d") : "1d";
-      const results = await Promise.allSettled(tickers.map(async (t) => convertQuote(await stockQuote(t, range, change), c.display)));
-      if (id !== seq) return;
-      const quotes: Record<string, Quote> = {};
-      let error: unknown;
-      results.forEach((r, i) => {
-        if (r.status === "fulfilled") quotes[tickers[i]!] = r.value;
-        else error ??= r.reason;
-      });
-      if (Object.keys(quotes).length === 0) {
-        state.error = errorText(error);
-        return;
-      }
-      Object.assign(state, { quotes, demo: false, error: error ? errorText(error) : "" });
-    };
-    refreshers.set(toRaw(state), () => {
-      invalidate("yahoo:");
-      return load();
+    const state: Remote<Watch> = remote(ctx, {
+      sample: () => ({ quotes: DEMO_WATCH, failed: [] }),
+      load(c) {
+        const tickers = tickersOf(String(c.tickers || ""));
+        if (tickers.length === 0) return null;
+        const change = stockChange(c.change);
+        const range: StockRange = change === "window" ? asStockRange(c.range || "5d") : "1d";
+        return Promise.allSettled(tickers.map(async (t) => convertQuote(await stockQuote(t, range, change), c.display))).then((results) => {
+          const before = state.demo ? {} : (state.data?.quotes ?? {});
+          const quotes: Record<string, Quote> = {};
+          const failed: string[] = [];
+          let error: unknown;
+          results.forEach((r, i) => {
+            const t = tickers[i]!;
+            if (r.status === "fulfilled") quotes[t] = r.value;
+            else {
+              failed.push(t);
+              error ??= r.reason;
+              if (before[t]) quotes[t] = before[t];
+            }
+          });
+          // None read is a failed read (the last quotes stay, marked by the error).
+          if (failed.length === tickers.length) throw error;
+          return { quotes, failed };
+        });
+      },
+      account: (c) => tickersOf(String(c.tickers || "")),
+      minutes: 5,
+      expire: () => invalidate("yahoo:"),
     });
-    poll(ctx, load, 5, { failed: () => !!state.error });
     return state;
   },
   menu: ({ state, ctx }) => [
@@ -494,27 +513,31 @@ export const watchlist = defineWidget<WatchConfig, WatchState>({
   View({ state, ctx, preview }) {
     const c = ctx.config;
     const configured = tickersOf(String(c.tickers || ""));
-    const tickers = state.demo ? Object.keys(DEMO_WATCH) : configured.filter((t) => state.quotes[t]);
+    const quotes = state.data?.quotes ?? {};
+    const tickers = state.demo ? Object.keys(quotes) : configured.filter((t) => quotes[t]);
+    const failed = state.demo ? [] : state.error ? configured : (state.data?.failed ?? []);
+    const error = state.error || (failed.length ? tr("widgets.finance.markets.failedCount", { count: failed.length }) : "");
     const showChange = c.change !== "none";
     const tip = () => [
       ...tickers.map((t) => {
-        const q = state.quotes[t]!;
+        const q = quotes[t]!;
         const currency = shownCurrency(c.display, q) ?? q.currency;
         const change = stockChangeLine(q, c.change, c.range, currency);
-        return `${t}: ${amountText(q.price, currency)}${change ? ` · ${change}` : ""}${q.closed ? " · mercado fechado" : ""}`;
+        return `${t}: ${amountText(q.price, currency)}${change ? ` · ${change}` : ""}${q.closed ? tr("widgets.finance.markets.marketClosedTag") : ""}${failed.includes(t) ? tr("widgets.finance.markets.couldntReadTag") : ""}`;
       }),
+      ...failed.filter((t) => !quotes[t]).map((t) => `${t}: —${tr("widgets.finance.markets.couldntReadTag")}`),
       state.demo ? tr("widgets.finance.markets.sampleDataYahooFinance") : tr("widgets.finance.markets.sourceYahooFinanceMay"),
       c.click === "site" ? tr("widgets.finance.markets.clickTickerToOpen") : tr("widgets.finance.markets.clickTickerToOpenIts"),
     ];
     // Minimal tile: the first ticker's change.
-    const lead = tickers[0] ? state.quotes[tickers[0]] : undefined;
+    const lead = tickers[0] ? quotes[tickers[0]] : undefined;
     return (
       <Tile
         icon={<FluentGlyph code={0xe9d2} size={ui.app.icon - 4} color={ui.blue} />}
         value={lead ? `${lead.change >= 0 ? "+" : "−"}${formatDecimal(Math.abs(lead.change), 1)}%` : undefined}
         valueColor={lead ? (lead.change >= 0 ? ui.green : ui.danger) : undefined} gap={4} tip={{ id: tileAnchor(ctx), lines: tip }} preview={preview}>
         {tickers.map((t) => {
-          const q = state.quotes[t]!;
+          const q = quotes[t]!;
           const up = q.change >= 0;
           const currency = shownCurrency(c.display, q);
           return (
@@ -542,13 +565,18 @@ export const watchlist = defineWidget<WatchConfig, WatchState>({
                   </Text>
                 ) : null}
               </Row>
-              <Text size={12} weight={700} color={ui.text} style={{ ...numeric, lineHeight: 1.15 }}>
+              <Text size={12} weight={700} color={failed.includes(t) ? ui.faint : ui.text} style={{ ...numeric, lineHeight: 1.15 }}>
                 {currency ? priceIn(q.price, currency) : price(q.price)}
               </Text>
             </Pressable>
           );
         })}
-        {tickers.length === 0 || state.demo ? <Status demo={state.demo} error={state.error} /> : null}
+        {state.data ? null : (
+          <Text size={12} weight={700} color={ui.muted} style={numeric}>
+            {"—"}
+          </Text>
+        )}
+        {tickers.length === 0 || state.demo || error ? <Status demo={state.demo} error={error} /> : null}
       </Tile>
     );
   },
@@ -560,24 +588,31 @@ export const watchlist = defineWidget<WatchConfig, WatchState>({
 const FX_CODES = ["BRL", "USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "MXN", "CNY", "INR", "KRW", "TRY", "ZAR", "SEK", "NOK", "DKK", "PLN", "NZD", "SGD", "HKD"];
 
 const amountOf = (text: string) => {
-  const n = Number(String(text || "1").replace(/\s/g, "").replace(/\.(?=\d{3}(\D|$))/g, "").replace(",", "."));
+  const n = parseAmount(String(text || "1"));
   return Number.isFinite(n) && n > 0 ? n : 1;
 };
 
-const FX_CHANGE_TEXT: Record<FxChange, string> = { close: "desde o fechamento anterior", "7d": tr("widgets.finance.markets.in7Days"), "30d": tr("widgets.finance.markets.in30Days"), window: tr("widgets.finance.markets.sinceStartOfChart3"), none: "" };
-const FX_WINDOW_TEXT: Record<FxWindow, string> = { "1w": "1 semana", "1m": tr("widgets.finance.markets.n1Month"), "3m": "3 meses", "6m": "6 meses", "1y": "1 ano", "5y": "5 anos" };
+const FX_CHANGE_TEXT: Record<FxChange, string> = { close: tr("widgets.finance.markets.sincePreviousClose2"), "7d": tr("widgets.finance.markets.in7Days"), "30d": tr("widgets.finance.markets.in30Days"), window: tr("widgets.finance.markets.sinceStartOfChart3"), none: "" };
+const FX_WINDOW_TEXT: Record<FxWindow, string> = {
+  "1w": duration(1, "week"),
+  "1m": tr("widgets.finance.markets.n1Month"),
+  "3m": duration(3, "month"),
+  "6m": duration(6, "month"),
+  "1y": duration(1, "year"),
+  "5y": duration(5, "year"),
+};
 
 const asFxChange = (v: unknown): FxChange => (v === "7d" || v === "30d" || v === "window" || v === "none" ? v : "close");
 const asFxWindow = (v: unknown): FxWindow => (typeof v === "string" && v in FX_WINDOW_TEXT ? (v as FxWindow) : "1m");
 
 /** The chart panel's ranges for currencies (Frankfurter's time series, one fix per business day). */
 const FX_RANGES: readonly PanelOption[] = [
-  { value: "1w", label: "1S" },
+  { value: "1w", label: tr("widgets.finance.markets.weeksShort", { n: 1 }) },
   { value: "1m", label: "1M" },
   { value: "3m", label: "3M" },
   { value: "6m", label: "6M" },
-  { value: "1y", label: "1A" },
-  { value: "5y", label: "5A" },
+  { value: "1y", label: tr("widgets.finance.markets.yearsShort", { n: 1 }) },
+  { value: "5y", label: tr("widgets.finance.markets.yearsShort", { n: 5 }) },
 ];
 
 const FX_COMPARES: readonly PanelOption[] = [
@@ -642,7 +677,7 @@ function googleFxUrl(c: CurrencyConfig) {
 
 const DAY = 86_400_000;
 
-export const currency = defineWidget<CurrencyConfig, QuoteState>({
+export const currency = defineWidget<CurrencyConfig, Remote<Quote>>({
   type: "finance-currency",
   name: tr("widgets.finance.markets.exchangeRate"),
   description: tr("widgets.finance.markets.europeanCentralBankReference"),
@@ -669,8 +704,8 @@ export const currency = defineWidget<CurrencyConfig, QuoteState>({
       description: tr("widgets.finance.markets.everythingComesFromEcb"),
       options: [
         { value: "close", label: tr("widgets.finance.markets.sincePreviousClose") },
-        { value: "7d", label: "7 dias" },
-        { value: "30d", label: "30 dias" },
+        { value: "7d", label: duration(7, "day") },
+        { value: "30d", label: duration(30, "day") },
         { value: "window", label: tr("widgets.finance.markets.sinceStartOfChart") },
           { value: "none", label: tr("widgets.finance.markets.none2") },
         ],
@@ -702,7 +737,7 @@ export const currency = defineWidget<CurrencyConfig, QuoteState>({
     if (!ctx.config.show) ctx.config.show = amountOf(ctx.config.amount) === 1 ? "rate" : "amount";
     return quoteSetup(
       ctx,
-      {
+      () => ({
         price: 5.78,
         change: 0.42,
         series: [5.43, 5.44, 5.49, 5.47, 5.47, 5.5, 5.52, 5.55, 5.56, 5.62, 5.66, 5.71, 5.76, 5.78],
@@ -710,11 +745,12 @@ export const currency = defineWidget<CurrencyConfig, QuoteState>({
         reference: 5.7558,
         referenceAt: Date.now() - DAY,
         asOf: Date.now(),
-      },
+      }),
       (c) => {
         const [a, b] = pairShown(c);
         return fxSeries(a, b, asFxWindow(c.window), asFxChange(c.change));
       },
+      pairShown,
       () => "fx",
       60,
     );
@@ -728,18 +764,20 @@ export const currency = defineWidget<CurrencyConfig, QuoteState>({
     const change = asFxChange(c.change);
     const amountLabel = price(amount, Number.isInteger(amount) ? 0 : 2);
     const title = amount === 1 ? `${from}/${to}` : `${amountLabel} ${from}`;
+    const q = state.data;
     const tip = () => {
-      const lines = [`1 ${from} = ${priceIn(state.price, to, 4)}`];
-      if (amount !== 1) lines.push(`${amountLabel} ${from} = ${priceIn(state.price * amount, to, 2)}`);
-      if (change !== "none" && state.reference)
-        lines.push(`${changeText(state.change)} ${FX_CHANGE_TEXT[change]}${tr("widgets.finance.markets.was", { p0: priceIn(state.reference, to, 4) })}${state.referenceAt ? ` (${dayLabel(state.referenceAt)})` : ""}`);
+      const q = state.data;
+      const lines = [`1 ${from} = ${q ? priceIn(q.price, to, 4) : "—"}`];
+      if (q && amount !== 1) lines.push(`${amountLabel} ${from} = ${priceIn(q.price * amount, to, 2)}`);
+      if (q && change !== "none" && q.reference)
+        lines.push(`${changeText(q.change)} ${FX_CHANGE_TEXT[change]}${tr("widgets.finance.markets.was", { p0: priceIn(q.reference, to, 4) })}${q.referenceAt ? ` (${dayLabel(q.referenceAt)})` : ""}`);
       if (c.chart !== "none") lines.push(tr("widgets.finance.markets.chartOnePointPer", { p0: FX_WINDOW_TEXT[asFxWindow(c.window)] }));
       lines.push(
         state.demo
           ? tr("widgets.finance.markets.sampleDataEcbHasnt")
           : state.error
             ? tr("widgets.finance.markets.europeanCentralBank", { error: state.error })
-            : tr("widgets.finance.markets.sourceEuropeanCentralBank", { p0: state.asOf ? dayLabel(state.asOf) : tr("widgets.finance.markets.today") }),
+            : tr("widgets.finance.markets.sourceEuropeanCentralBank", { p0: q?.asOf ? dayLabel(q.asOf) : tr("widgets.finance.markets.today") }),
         c.click === "site" ? tr("widgets.finance.markets.clickToOpenOnGoogle") : tr("widgets.finance.markets.clickToOpenChart"),
       );
       return lines;
@@ -747,14 +785,14 @@ export const currency = defineWidget<CurrencyConfig, QuoteState>({
     return (
       <QuoteTile
         title={title}
-        state={{ ...state, price: state.price * amount }}
+        state={{ ...state, data: q && { ...q, price: q.price * amount } }}
         color="#0a84ff"
         letter={from === "USD" ? "$" : from === "EUR" ? "€" : from === "GBP" ? "£" : from.slice(0, 1)}
         currency={amount === 1 ? undefined : to}
         digits={digits}
         chart={asChart(c.chart)}
         delta={change !== "none"}
-        caption={change === "close" ? "desde o fechamento" : FX_CHANGE_TEXT[change]}
+        caption={change === "close" ? tr("widgets.finance.markets.sinceClose") : FX_CHANGE_TEXT[change]}
         tip={tip}
         tipId={`tip:${ctx.instanceId}`}
         preview={preview}

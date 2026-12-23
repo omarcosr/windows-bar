@@ -3,7 +3,7 @@ import { ui } from "../../../theme";
 import { HoverTip } from "../../../menu/hover-tip";
 import { RoundButton, Tile, glyphs } from "../../ui";
 import { defineWidget, type WidgetContext } from "../../types";
-import { Stack, buttonSize, clock, endsAt, flashBackground, minuteOptions, ring, Ring } from "./shared";
+import { FLASH_MS, Stack, buttonSize, clock, endsAt, flashBackground, minuteOptions, persist, ring, Ring } from "./shared";
 import { onConfigSaved } from "../../../config";
 import { onClock } from "../../../services/clock";
 
@@ -12,6 +12,15 @@ type Phase = "focus" | "short" | "long";
 const PHASE_LABEL: Record<Phase, string> = { focus: t("widgets.productivity.pomodoro.focus"), short: t("widgets.productivity.pomodoro.break"), long: t("widgets.productivity.pomodoro.longBreak") };
 const phaseColor = (phase: Phase) => ({ focus: ui.red, short: ui.green, long: ui.blue })[phase];
 
+interface Run {
+  phase: Phase;
+  running: boolean;
+  endsAt: number;
+  left: number;
+  total: number;
+  round: number;
+}
+
 interface Config {
   focus: string;
   short: string;
@@ -19,6 +28,7 @@ interface Config {
   rounds: string;
   autoStart: boolean;
   sound: boolean;
+  run?: Run;
 }
 
 const actions = new WeakMap<object, { toggle(): void; skip(): void; reset(): void }>();
@@ -41,13 +51,14 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       kind: "choice",
       key: "rounds",
       label: t("widgets.productivity.pomodoro.longBreakEvery"),
-      options: [2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: `${n} rodadas` })),
+      options: [2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: t("widgets.productivity.pomodoro.rounds", { count: n }) })),
     },
     { kind: "toggle", key: "autoStart", label: t("widgets.productivity.pomodoro.startNextPhaseAutomatically") },
     { kind: "toggle", key: "sound", label: t("widgets.productivity.pomodoro.soundWhenPhaseEnds") },
   ],
   setup(ctx) {
-    const state = makeState(minutes(ctx, "focus"));
+    const state = makeState(minutes(ctx, "focus"), ctx.config.run);
+    const save = persist(ctx, () => ({ phase: state.phase, running: state.running, endsAt: state.endsAt, left: state.left, total: state.total, round: state.round }));
     // On the shared clock, only when the shown value changes: the next whole second of the countdown
     // (its end rings even behind a full-screen app) and each half-second frame of the end flash.
     // An idle one wakes nothing.
@@ -57,17 +68,21 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       if (state.now < state.flashUntil) return covered ? null : Math.min(Math.floor(now / 500) * 500 + 500, state.flashUntil);
       return null;
     }, (now) => {
-      if (state.running && now >= state.endsAt) finish();
+      if (state.running && now >= state.endsAt) {
+        finish();
+        save();
+      }
       // While counting, redraw when the shown second changes; while flashing, each frame and its end.
       if (state.running) {
         if (Math.ceil((state.endsAt - now) / 1000) !== Math.ceil((state.endsAt - state.now) / 1000)) state.now = now;
       } else if (state.now < state.flashUntil) state.now = now;
     });
     ctx.onDispose(sub.cancel);
-    /** Runs an action, then re-plans the wake (started, paused, cancelled). */
+    /** Runs an action, then re-plans the wake (started, paused, cancelled) and saves the new state. */
     const replan = <A extends unknown[]>(fn: (...args: A) => void) => (...args: A) => {
       fn(...args);
       sub.update();
+      save();
     };
     const start = () => {
       state.endsAt = Date.now() + state.left;
@@ -92,13 +107,22 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       ring(state, ctx.config.sound);
       next(true);
     };
-    // Durations changed in the settings while idle: show the new length.
-    ctx.onDispose(
-      onConfigSaved(() => {
-        if (!state.running && state.left === state.total && state.total !== minutes(ctx, state.phase))
-          state.total = state.left = minutes(ctx, state.phase);
-      }),
-    );
+    // Its phase ran out while the bar was closed: the next one is ready, silent and not started (no
+    // chain of phases run unseen), flashing only for what the end flash had left.
+    if (state.running && state.endsAt <= Date.now()) {
+      const endedAt = state.endsAt;
+      state.running = false;
+      next(false);
+      state.flashUntil = endedAt + FLASH_MS;
+      save();
+    }
+    // Durations changed in the settings while idle (also before a restart): show the new length.
+    const fit = () => {
+      if (!state.running && state.left === state.total && state.total !== minutes(ctx, state.phase))
+        state.total = state.left = minutes(ctx, state.phase);
+    };
+    fit();
+    ctx.onDispose(onConfigSaved(fit));
     actions.set(toRaw(state), {
       toggle: replan(() => {
         state.flashUntil = 0;
@@ -163,7 +187,7 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
   },
 });
 
-function makeState(total: number) {
+function makeState(total: number, saved?: Run) {
   return store({
     phase: "focus" as Phase,
     running: false,
@@ -171,6 +195,7 @@ function makeState(total: number) {
     left: total,
     total,
     round: 0,
+    ...saved,
     now: Date.now(),
     flashUntil: 0,
   });

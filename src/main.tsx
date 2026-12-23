@@ -1,6 +1,6 @@
 import { createApp, requestSingleInstance, type AppHandle, type ScreenInfo } from "@tarve/core";
 import appIcon from "../assets/icon.png";
-import { config, followsAppColor, onConfigSaved, reservesSpace, saveConfig } from "./config";
+import { config, followsAppColor, onConfigSaved, reservesSpace, saveConfig, sealPlainSecrets } from "./config";
 import { startAutoHide } from "./dock/auto-hide";
 import { DOCK_TITLE, DockView } from "./dock/Dock";
 import { dockUi, placeTrayOverDock } from "./dock/state";
@@ -37,6 +37,7 @@ import "./widgets/builtin";
 import { disposeWidget, setWidgetApp } from "./widgets/host";
 import { dockRoom } from "./widgets/magnify";
 import { allWidgets } from "./widgets/registry";
+import { confirmTyped } from "./widgets/settings";
 // A stray network error (e.g. ECONNRESET from a widget's fetch) must not take the whole dock down.
 process.on("unhandledRejection", (error) => console.error("[unhandledRejection]", error));
 process.on("uncaughtException", (error) => console.error("[uncaughtException]", error));
@@ -47,7 +48,9 @@ process.on("uncaughtException", (error) => console.error("[uncaughtException]", 
 const argv = process.argv.slice(2);
 if (argv.includes("--autostart")) {
   const on = argv[argv.indexOf("--autostart") + 1] !== "off";
-  await setAutostart(on);
+  // Always 0: any other code makes Tarve reject the installed update pack as one that failed to start,
+  // and stops the uninstaller.
+  await setAutostart(on).catch((error: unknown) => console.error("[autostart]", error));
   exitApp(0);
 }
 
@@ -76,6 +79,7 @@ if (argv.includes("--quit")) {
 if (!instance?.primary) exitApp(instance ? 0 : 1);
 const primary = instance;
 watchStalls();
+sealPlainSecrets();
 
 let dockWindow: DockWindow | undefined;
 let pendingSize: [number, number] | undefined;
@@ -109,6 +113,7 @@ function openGallery(page: GalleryPage = "placed") {
   gallery.ready.then(() => gallery?.activate());
   gallery.closed.then(() => {
     gallery = undefined;
+    if (confirmTyped(config.widgets.map((w) => w.config))) saveConfig();
     dockUi.editing = false;
     surfaceChanged();
     for (const w of allWidgets()) disposeWidget(PREVIEW_PREFIX + w.type);

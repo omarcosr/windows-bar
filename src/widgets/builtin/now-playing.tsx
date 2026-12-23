@@ -151,7 +151,7 @@ export default defineWidget({
       description: t("widgets.nowPlaying.whatHappensWhenYou"),
       options: [
         { value: "open", label: t("widgets.nowPlaying.openPlayer2") },
-        { value: "playPause", label: "Tocar/pausar" },
+        { value: "playPause", label: t("widgets.nowPlaying.playPause") },
         { value: "none", label: t("widgets.nowPlaying.nothing") },
       ],
     },

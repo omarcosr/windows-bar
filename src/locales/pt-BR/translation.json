@@ -162,6 +162,8 @@
     "blockHoverPlate": "Placa",
     "blockHoverOutline": "Contorno",
     "blockHoverGlow": "Brilho",
+    "previewInputLanguage": "POR",
+    "previewKeyboardLayout": "PTB1",
     "blockHoverColor": "Cor",
     "blockHoverAuto": "Automática",
     "materialPearl": "Pérola",
@@ -249,7 +251,8 @@
       "noSessions": "sem sessões",
       "noLimitData": "sem dados de limite",
       "unreadableDatabase": "banco ilegível",
-      "now": "agora"
+      "now": "agora",
+      "openClaudeCode": "abra o Claude Code"
     },
     "clockTooltip": {
       "localTime": "Hora local",
@@ -275,6 +278,9 @@
       "games": "Jogos",
       "other": "Outros"
     },
+    "onlineHttp": {
+      "emptyResponse": "{{label}}: resposta vazia"
+    },
     "onlineIcal": {
       "untitled": "(sem título)"
     },
@@ -284,7 +290,8 @@
       "notSignedIn": "sem login",
       "error": "erro {{status}}",
       "noProject": "sem projeto",
-      "noConnection": "sem conexão"
+      "noConnection": "sem conexão",
+      "openGeminiCli": "abra o Gemini CLI"
     },
     "thermal": {
       "thermalZoneAcpi": "Zona térmica (ACPI)"
@@ -351,6 +358,7 @@
         "items_other": "{{count, number}} itens"
       },
       "shellActions": {
+        "lightDarkMode": "Modo claro/escuro",
         "switchesWindowsAndApps": "Alterna o Windows e os apps entre o modo claro e o escuro.",
         "useDarkMode": "Usar modo escuro",
         "useLightMode": "Usar modo claro",
@@ -424,6 +432,7 @@
         "last5H": "Últimas 5 h",
         "last7Days": "Últimos 7 dias",
         "last7Days2": "últimos 7 dias",
+        "sevenDays": "7 dias",
         "last5H2": "últimas 5 h",
         "usCostRecordedBy": " · US$ {{p0}} (custo que o OpenCode registrou)",
         "last5HLast": "Últimas 5 h: {{p0}} · últimos 7 dias: {{p1}}, {{messages7d}} mensagens",
@@ -493,7 +502,7 @@
         "today": "Hoje",
         "weekdayDateTimeAnd": "Dia da semana, data, hora e o clima atual.",
         "showWeather": "Mostrar clima",
-        "de": "{{p0}} de {{p1}}",
+        "sevenDays": "7 dias",
         "weekAsStripWith": "A semana em faixa, com o dia de hoje destacado e a temperatura atual.",
         "showTodaysTemperature": "Mostrar temperatura de hoje",
         "today2": "hoje"
@@ -504,11 +513,11 @@
         "showSeconds": "Mostrar segundos",
         "showDate": "Mostrar data",
         "dateFormat": "Formato da data",
-        "datesInWindowsRegional": "Datas no formato regional do Windows.",
+        "datesInWindowsRegional": "Dias da semana e meses no idioma da interface, números no formato regional do Windows.",
         "weekdayAndShortDate": "Dia da semana e data curta (Qua, 18/11/2026)",
         "windowsShortDate11": "Data curta do Windows (18/11/2026)",
         "weekdayDayAndMonth": "Dia da semana, dia e mês (Qua, 18 nov)",
-        "windowsLongDate": "Data longa do Windows",
+        "windowsLongDate": "Data longa",
         "flipClock": "Relógio flip",
         "flippingCardDigitsLike": "Dígitos de placas viradas, como um painel de aeroporto.",
         "segmentClock": "Relógio de segmentos",
@@ -523,6 +532,8 @@
       "shared": {
         "timeFormat": "Formato da hora",
         "fromWindowsRegionalFormat": "Do Windows (formato regional)",
+        "hours24": "24 horas",
+        "hours12": "12 horas",
         "notificationsAndCalendar": "Notificações e calendário",
         "openWindowsClock": "Abrir Relógio do Windows",
         "adjustDateAndTime": "Ajustar data e hora"
@@ -541,6 +552,7 @@
         "tokyo": "Tóquio",
         "worldClocks": "Relógios mundiais",
         "threeAnalogDialsFor": "Três mostradores analógicos para fusos horários à sua escolha.",
+        "timeZoneN": "Fuso {{n}}",
         "worldTime": "Hora mundial",
         "oneExtraCityIn": "Uma cidade extra em dígitos grandes, com o deslocamento UTC.",
         "city": "Cidade",
@@ -582,6 +594,16 @@
         "in": "em {{p0}}",
         "todaysSession": "o pregão de hoje",
         "n1Month": "1 mês",
+        "yearsShort": "{{n}}A",
+        "weeksShort": "{{n}}S",
+        "otherCoin": "Outra: SOL",
+        "otherTicker": "Outro: MSFT",
+        "sincePreviousClose2": "desde o fechamento anterior",
+        "sinceClose": "desde o fechamento",
+        "marketClosedTag": " · mercado fechado",
+        "couldntReadTag": " · falha ao ler agora",
+        "failedCount_one": "{{count}} falhou",
+        "failedCount_other": "{{count}} falharam",
         "yahooFinanceMayBe": "Yahoo Finance, pode atrasar até 15 min",
         "window": "Janela",
         "sincePreviousClose": "Desde o fechamento anterior",
@@ -638,6 +660,7 @@
       "providers": {
         "title": "Título",
         "production": "Produção",
+        "testSandbox": "Teste (sandbox)",
         "stripeChart": "Stripe (gráfico)",
         "stripeRevenueInChosen": "Receita do Stripe no período escolhido, com gráfico diário e variação.",
         "restrictedKey": "Chave restrita",
@@ -728,9 +751,14 @@
         "inLast12Months": "nos últimos 12 meses",
         "previous12Months": "os 12 meses anteriores",
         "net2": " líquidos",
+        "gross2": " brutos",
+        "poundSterling": "Libra esterlina",
+        "compactExample": "Compacto (R$ 12,3 mil)",
         "vs": "{{p0}} contra {{p1}} ({{p2}})",
         "samePeriodLastYear2": "o mesmo período do ano passado",
         "couldntRead": "Falha ao ler: {{error}}",
+        "partial": "parcial",
+        "partialBefore": "Parcial: o histórico do provedor só foi lido por inteiro a partir de {{p0}}",
         "sampleDataEnterKey": "Dados de exemplo: informe a chave nas configurações ({{source}})",
         "source": "Fonte: {{source}}"
       },
@@ -762,18 +790,21 @@
         "couldntRead2": "Falha ao ler: {{p0}}",
         "sampleDataEnterKeys": "Dados de exemplo: informe as chaves nas configurações",
         "source": "Fonte: {{source}}",
-        "onPace2": "no ritmo"
+        "onPace2": "no ritmo",
+        "behindPace2": "abaixo",
+        "failedCount_one": "{{count}} falhou",
+        "failedCount_other": "{{count}} falharam"
       }
     },
     "hardware": {
       "battery": {
         "battery": "Bateria",
-        "batteryChargeInIcon": "Carga da bateria num ícone que enche, com raio quando está carregando.",
+        "batteryChargeInIcon": "Carga da bateria num ícone que enche, com raio quando está carregando e tomada quando está na tomada sem carregar.",
         "batteryRing": "Anel de bateria",
-        "chargeInRingSpark": "Carga num anel; uma faísca acende enquanto está na tomada.",
+        "chargeInRingSpark": "Carga num anel; um raio pulsa enquanto carrega, uma tomada aparece quando está na tomada sem carregar.",
         "pluggedIn": "Na tomada",
         "liquidBattery": "Bateria líquida",
-        "squareThatFillsWith": "Um quadrado que se enche de água até a carga, com o número e um raio quando está na tomada.",
+        "squareThatFillsWith": "Um quadrado que se enche de água até a carga, com o número, um raio quando está carregando e uma tomada quando está na tomada sem carregar.",
         "batteryCore": "Núcleo de bateria",
         "twelveCellsLightUp": "Doze células acendem com a carga; a próxima pisca enquanto carrega.",
         "dotBattery": "Bateria em pontos",
@@ -806,6 +837,7 @@
         "batteryPluggedIn": "Bateria: {{percent}}% ({{p1}}, na tomada)",
         "charged2": "carregada",
         "charging2": "carregando",
+        "notCharging2": "não está carregando",
         "batteryRemaining": "Bateria: {{percent}}% restante",
         "clickQuickSettings": "Clique: Configurações rápidas",
         "powerBattery": "Energia e bateria",
@@ -852,7 +884,8 @@
         "allApps": "Todos os apps",
         "typeProgramFolderOr": "Digite um programa, pasta ou endereço",
         "mostUsedAppsOn": "Apps mais usados no botão direito",
-        "run2": "Executar"
+        "run2": "Executar",
+        "runWinR": "Executar (Win+R)"
       },
       "dayTimeline": {
         "dayTimeline": "Linha do dia",
@@ -873,7 +906,9 @@
         "whenOffBlockShows": "Desligado, o bloco mostra só o ícone.",
         "clickToSeeList": "Clique para ver a lista",
         "recent": "Recentes",
-        "filesAndFolders": "Arquivos e pastas"
+        "filesAndFolders": "Arquivos e pastas",
+        "items_one": "{{count}} item",
+        "items_other": "{{count}} itens"
       },
       "screenTime": {
         "screenTime": "Tempo de tela",
@@ -925,6 +960,7 @@
       "buttons": "Botões",
       "previousPlayAndNext": "Anterior, tocar e próxima",
       "playPauseOnly": "Só tocar/pausar",
+      "playPause": "Tocar/pausar",
       "showProgressBar": "Mostrar barra de progresso",
       "clickOnSong": "Clique na música",
       "whatHappensWhenYou": "O que acontece ao clicar na capa ou no título.",
@@ -955,6 +991,7 @@
         "tomorrow2": "amanhã {{p0}}",
         "teamDaily": "Daily do time",
         "designReview": "Revisão de design",
+        "oneOnOne": "1:1 com a gestora",
         "nextEventAndHow": "Próximo compromisso e em quanto tempo, de um ou mais links iCal secretos. Clique abre o Calendário.",
         "secretIcalLinks": "Links iCal secretos",
         "oneOrMoreIcs": "Um ou mais endereços .ics (Google: endereço secreto no formato iCal; Outlook: publicar calendário → ICS), separados por espaço ou vírgula. Vazio mostra dados de exemplo.",
@@ -994,6 +1031,7 @@
         "unreadDemo": "não lidas · demo",
         "unread": "não lidas",
         "githubOverview": "GitHub: visão geral",
+        "githubActivity": "GitHub: atividade",
         "unreadNotificationsYourOpen": "Notificações não lidas, seus PRs abertos e o total de estrelas dos seus repositórios.",
         "myPullRequests": "Meus pull requests",
         "unreadNotifications2": "{{p0}}: {{unread}} notificações não lidas",
@@ -1028,6 +1066,8 @@
         "enterUsernameInSettings": "informe o usuário nas configurações",
         "error": "erro",
         "solvedDemo": "resolvidos · demo",
+        "solved": "resolvidos",
+        "usernamePlaceholder": "seu-usuario",
         "currentStreakLongestThis_one": "Sequência atual: {{count}} dia · maior no ano: {{best}}",
         "currentStreakLongestThis_other": "Sequência atual: {{count}} dias · maior no ano: {{best}}"
       },
@@ -1120,6 +1160,8 @@
         "longBreak": "Pausa longa",
         "roundsOfFocusAnd": "Rodadas de foco e pausas. Clique para iniciar ou pausar; pule a fase pelo botão ou pelo menu.",
         "longBreakEvery": "Pausa longa a cada",
+        "rounds_one": "{{count}} rodada",
+        "rounds_other": "{{count}} rodadas",
         "startNextPhaseAutomatically": "Emendar a próxima fase automaticamente",
         "soundWhenPhaseEnds": "Som ao terminar uma fase",
         "pause": "Pausar",
@@ -1206,6 +1248,8 @@
         "startMin": "Iniciar {{m}} min",
         "timesUp": "Tempo esgotado",
         "clickToMute": "Clique para silenciar",
+        "endedAt": "Tempo esgotado às {{p0}}",
+        "clickToDismiss": "Clique para dispensar · outros tempos no menu",
         "minTimer": "Timer de {{preset}} min",
         "clickToStartOther": "Clique para iniciar · outros tempos no menu",
         "leftOfDone": "Faltam {{p0}} de {{p1}} ({{p2}}% feito)",
@@ -1253,6 +1297,8 @@
         "sourceDeepseekBalanceApi": "Fonte: API de saldo do DeepSeek (/user/balance)",
         "clickToOpenUsage": "Clique para abrir o uso no DeepSeek",
         "noBalance": "sem saldo",
+        "balance": "saldo",
+        "ofTotal": " ({{current}} de {{total}})",
         "bonus": "bônus {{p0}}",
         "usageOf5Hour": "Uso da janela de 5 h de tokens e das chamadas MCP do mês no GLM Coding Plan, pela mesma consulta do plugin oficial glm-plan-usage.",
         "planApiKey": "Chave de API do plano",
@@ -1328,7 +1374,8 @@
       "change2": "Variação: {{p0}}{{p1}}% ({{p0}}{{p2}})",
       "error": "Erro: {{error}}",
       "clickOpenStripeDashboard": "Clique: abrir o painel do Stripe",
-      "vsPrevD": "vs {{span}} d ant."
+      "vsPrevD": "vs {{span}} d ant.",
+      "revenueStripe": "Receita (Stripe)"
     },
     "start": {
       "signOut": "Sair",
@@ -1359,6 +1406,7 @@
       "accentColor": "Cor de destaque",
       "custom": "Personalizada",
       "customLogoColor": "Cor personalizada do logo",
+      "hexadecimalLike": "Hexadecimal, como {{example}}.",
       "tileBackground": "Fundo do cartão",
       "graphite": "Grafite",
       "blue": "Azul",
@@ -1413,6 +1461,8 @@
       "speakers": "Alto-falantes",
       "muted": "{{device}}: sem áudio",
       "batteryAvailablePluggedIn": "Bateria: {{pct}}% disponível (conectado)",
+      "batteryPluggedInCharged": "Bateria: {{pct}}% disponível (conectado, carregada)",
+      "batteryPluggedInNotCharging": "Bateria: {{pct}}% disponível (conectado, não está carregando)",
       "batteryRemaining": "Bateria: {{pct}}% restante",
       "networkVolumeAndBattery": "Rede, volume e bateria",
       "connectionVolumeAndBattery": "Status da conexão, do volume e da bateria. Clique abre as configurações rápidas (Win+A).",
@@ -1456,6 +1506,7 @@
       "shared": {
         "unit": "Unidade",
         "weatherLoading": "Clima: carregando…",
+        "sourceOpenMeteo": "Fonte: Open-Meteo",
         "feelsLikeHumidityWind": "Sensação {{p0}}° · umidade {{humidity}}% · vento {{p2}}",
         "openMeteoLocationFrom": "Open-Meteo, local pelo IP · dados das {{p0}} (a cada 15 min)",
         "clickToOpenWeather": "Clique para abrir o app Clima"

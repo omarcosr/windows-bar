@@ -17,7 +17,8 @@ const openWeather = () => launch("msnweather:");
 
 /** `now` moves on the shared clock at the coarsest boundary the face shows (none when it shows no time). */
 function setup<C extends object>(ctx: WidgetContext<C>, unit: ClockUnit | null): { now: number } {
-  ctx.onDispose(forecastPoller.acquire());
+  // A gallery preview shows forecastData's sample, or what the dock already fetched.
+  if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(forecastPoller.acquire());
   const state = store({ now: Date.now() });
   if (unit) ctx.onDispose(onClock(every(unit), (now) => (state.now = now)).cancel);
   return state;

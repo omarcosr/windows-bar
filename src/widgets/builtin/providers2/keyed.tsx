@@ -1,45 +1,15 @@
-import { Column, Row, Text, View, store, toRaw } from "@tarve/core";
+import { Column, Row, Text, View } from "@tarve/core";
 import { launch } from "../../../services/windows";
-import { errorText } from "../../../services/finance-providers";
 import { datafastVisitors, deepseekBalance, zaiQuota, type DeepseekBalance, type ZaiQuota } from "../../../services/providers2-keyed";
 import { resetLabel } from "../../../services/ai-usage";
 import { rowGap, tight } from "../ai/shared";
 import { lineBox, numeric, ui } from "../../../theme";
 import { Meter, Tile } from "../../ui";
 import { BrandIcon } from "../../brand-icons";
-import { defineWidget, type WidgetContext } from "../../types";
-import { Badge, Bars, Delta, TITLE_ROW, TileTitle, chartRow, oneRow, changeText, momentLabel, poll, refreshItem, refreshers } from "../finance/shared";
+import { defineWidget } from "../../types";
+import { Badge, Bars, Delta, TITLE_ROW, TileTitle, chartRow, duration, oneRow, changeText, momentLabel, refreshItem, remote, textOf } from "../finance/shared";
 
-import { t, language } from "../../../i18n";
-interface Keyed<T> {
-  data: T;
-  demo: boolean;
-  error: string;
-}
-
-/**
- * The state of a keyed tile: demo data until a key is set (and always in the gallery), then the
- * provider's answer, refreshed every `minutes` through services/remote.ts's refreshLoop.
- */
-function keyed<C extends object, T>(ctx: WidgetContext<C>, demo: () => T, load: (c: C) => Promise<T> | null, minutes: number) {
-  const state = store<Keyed<T>>({ data: demo(), demo: true, error: "" });
-  if (ctx.instanceId.startsWith("preview:")) return state;
-  let seq = 0;
-  const run = async () => {
-    const id = ++seq;
-    const pending = load(ctx.config);
-    try {
-      const data = pending ? await pending : demo();
-      if (id === seq) Object.assign(state, { data, demo: !pending, error: "" });
-    } catch (error) {
-      if (id === seq) state.error = errorText(error);
-    }
-  };
-  refreshers.set(toRaw(state), run);
-  poll(ctx, run, minutes, { failed: () => !!state.error });
-  return state;
-}
-
+import { t, language, formatDecimal } from "../../../i18n";
 const tone = (used: number) => (used >= 90 ? ui.danger : used >= 70 ? ui.amber : ui.green);
 
 function Title(props: { color: string; letter: string; title: string; demo: boolean; error: string; right?: string; value?: { text: string; color: string } }) {
@@ -65,7 +35,7 @@ function money(value: number, currency: string) {
   try {
     return new Intl.NumberFormat(language, { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
   } catch {
-    return `${currency} ${value.toFixed(2)}`;
+    return `${currency} ${formatDecimal(value, 2)}`;
   }
 }
 
@@ -91,19 +61,31 @@ const deepseek = defineWidget({
       secret: true,
     },
   ],
-  setup: (ctx) => keyed(ctx, deepseekDemo, (c) => (c.key ? deepseekBalance(c.key) : null), 15),
+  setup: (ctx) =>
+    remote(ctx, {
+      sample: deepseekDemo,
+      load: (c) => (textOf(c.key) ? deepseekBalance(textOf(c.key)) : null),
+      account: (c) => c.key,
+      minutes: 15,
+    }),
   menu: ({ state }) => [[refreshItem(state), { label: t("widgets.providers2.keyed.openUsageOnDeepseek"), icon: "star", onSelect: () => launch(DEEPSEEK_URL) }]],
   View({ state, ctx, preview }) {
     const b = state.data;
+    const total = b ? money(b.total, b.currency) : "—";
+    const color = !b || b.available ? ui.text : ui.danger;
     const tip = () => [
-      t("widgets.providers2.keyed.deepseekApiBalance", { p0: money(b.total, b.currency), p1: b.available ? "" : t("widgets.providers2.keyed.notEnoughForCalls") }),
-      t("widgets.providers2.keyed.toppedUpBonus", { p0: money(b.toppedUp, b.currency), p1: money(b.granted, b.currency) }),
-      t("widgets.providers2.keyed.apiReportsOnlyCurrent"),
+      ...(b
+        ? [
+            t("widgets.providers2.keyed.deepseekApiBalance", { p0: money(b.total, b.currency), p1: b.available ? "" : t("widgets.providers2.keyed.notEnoughForCalls") }),
+            t("widgets.providers2.keyed.toppedUpBonus", { p0: money(b.toppedUp, b.currency), p1: money(b.granted, b.currency) }),
+            t("widgets.providers2.keyed.apiReportsOnlyCurrent"),
+          ]
+        : []),
       state.demo ? t("widgets.providers2.keyed.sampleDataEnterKey") : state.error ? `DeepSeek: ${state.error}` : t("widgets.providers2.keyed.sourceDeepseekBalanceApi"),
       t("widgets.providers2.keyed.clickToOpenUsage"),
     ];
     return (
-      <Tile icon={<BrandIcon brand="deepseek" />} value={money(b.total, b.currency)} valueColor={b.available ? ui.text : ui.danger} width={oneRow() ? 196 : 170} onClick={() => launch(DEEPSEEK_URL)} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
+      <Tile icon={<BrandIcon brand="deepseek" />} value={total} valueColor={color} width={oneRow() ? 196 : 170} onClick={() => launch(DEEPSEEK_URL)} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         <Column style={{ flex: 1, gap: 2 }}>
           <Title
             color="#4d6bfe"
@@ -112,14 +94,14 @@ const deepseek = defineWidget({
             demo={state.demo}
             error={state.error}
             // One row on a 28 px tile (oneRow): the balance beside the title; the bonus is in the tip.
-            value={oneRow() ? { text: money(b.total, b.currency), color: b.available ? ui.text : ui.danger } : undefined}
+            value={oneRow() ? { text: total, color } : undefined}
           />
           <Row style={{ align: "center", gap: 6, height: chartRow(), display: oneRow() ? "none" : "flex" }}>
-            <Text size={13} weight={700} color={b.available ? ui.text : ui.danger} style={numeric}>
-              {money(b.total, b.currency)}
+            <Text size={13} weight={700} color={color} style={numeric}>
+              {total}
             </Text>
             <Text size={9} color={ui.faint} style={{ flex: 1 }}>
-              {!b.available ? t("widgets.providers2.keyed.noBalance") : b.granted > 0 ? t("widgets.providers2.keyed.bonus", { p0: money(b.granted, b.currency) }) : "saldo"}
+              {!b ? "" : !b.available ? t("widgets.providers2.keyed.noBalance") : b.granted > 0 ? t("widgets.providers2.keyed.bonus", { p0: money(b.granted, b.currency) }) : t("widgets.providers2.keyed.balance")}
             </Text>
           </Row>
         </Column>
@@ -182,14 +164,21 @@ const zai = defineWidget({
       ],
     },
   ],
-  setup: (ctx) => keyed(ctx, zaiDemo, (c) => (c.key ? zaiQuota(c.key, c.region) : null), 5),
+  setup: (ctx) =>
+    remote(ctx, {
+      sample: zaiDemo,
+      load: (c) => (textOf(c.key) ? zaiQuota(textOf(c.key), c.region) : null),
+      account: (c) => [c.key, c.region],
+      minutes: 5,
+    }),
   menu: ({ state, ctx }) => [[refreshItem(state), { label: t("widgets.providers2.keyed.openSubscription"), icon: "star", onSelect: () => launch(zaiUrl(ctx.config.region)) }]],
   View({ state, ctx, preview }) {
-    const q = state.data;
+    // Nothing read yet: no plan, and dashes for its quotas.
+    const q: ZaiQuota = state.data ?? { plan: "", tokens: null, mcp: null };
     const tip = () => [
       `GLM Coding Plan${q.plan ? ` ${q.plan}` : ""}`,
       q.tokens ? t("widgets.providers2.keyed.tokensIn5Hour", { used: q.tokens.used, p1: q.tokens.resetsAt ? t("widgets.providers2.keyed.resets", { p0: momentLabel(q.tokens.resetsAt) }) : "" }) : t("widgets.providers2.keyed.tokensNoData"),
-      ...(q.mcp ? [t("widgets.providers2.keyed.mcpCallsThisMonth", { used: q.mcp.used, p1: q.mcp.total ? ` (${q.mcp.current} de ${q.mcp.total})` : "" })] : []),
+      ...(q.mcp ? [t("widgets.providers2.keyed.mcpCallsThisMonth", { used: q.mcp.used, p1: q.mcp.total ? t("widgets.providers2.keyed.ofTotal", { current: q.mcp.current, total: q.mcp.total }) : "" })] : []),
       state.demo ? t("widgets.providers2.keyed.sampleDataEnterKey") : state.error ? `Z.ai: ${state.error}` : t("widgets.providers2.keyed.sourceQuotaQueryFrom"),
       t("widgets.providers2.keyed.clickToOpenSubscription"),
     ];
@@ -243,37 +232,48 @@ const datafast = defineWidget({
         { value: "5", label: "5 min" },
         { value: "15", label: "15 min" },
         { value: "30", label: "30 min" },
-        { value: "60", label: "1 hora" },
+        { value: "60", label: duration(1, "hour") },
       ],
     },
   ],
-  setup: (ctx) => keyed(ctx, datafastDemo, (c) => (c.key ? datafastVisitors(c.key, c.websiteId, 14) : null), 15),
+  setup: (ctx) =>
+    remote(ctx, {
+      sample: datafastDemo,
+      load: (c) => (textOf(c.key) ? datafastVisitors(textOf(c.key), textOf(c.websiteId), 14) : null),
+      account: (c) => [c.key, c.websiteId],
+      minutes: 15,
+    }),
   menu: ({ state }) => [[refreshItem(state), { label: t("widgets.providers2.keyed.openDatafast"), icon: "star", onSelect: () => launch("https://datafa.st/dashboard") }]],
   View({ state, ctx, preview }) {
-    const days = state.data;
+    const days = state.data ?? [];
     const week = days.slice(-7).reduce((a, b) => a + b, 0);
     const before = days.slice(-14, -7).reduce((a, b) => a + b, 0);
+    const shown = state.data ? compact.format(week) : "—";
     const tip = () => [
-      t("widgets.providers2.keyed.visitorsInLast7", { p0: String(ctx.config.label || "DataFast"), p1: week.toLocaleString(language) }),
-      before > 0 ? t("widgets.providers2.keyed.againstPrevious7Days", { p0: changeText(((week - before) / before) * 100, 1), p1: before.toLocaleString(language) }) : t("widgets.providers2.keyed.noDataFromPrevious"),
-      t("widgets.providers2.keyed.barsVisitorsPerDay"),
+      ...(state.data
+        ? [
+            t("widgets.providers2.keyed.visitorsInLast7", { p0: String(ctx.config.label || "DataFast"), p1: week.toLocaleString(language) }),
+            before > 0 ? t("widgets.providers2.keyed.againstPrevious7Days", { p0: changeText(((week - before) / before) * 100, 1), p1: before.toLocaleString(language) }) : t("widgets.providers2.keyed.noDataFromPrevious"),
+            t("widgets.providers2.keyed.barsVisitorsPerDay"),
+          ]
+        : []),
       state.demo ? t("widgets.providers2.keyed.sampleDataEnterKey") : state.error ? `DataFast: ${state.error}` : t("widgets.providers2.keyed.sourceDatafastApi"),
       t("widgets.providers2.keyed.clickToOpenDatafast"),
     ];
     return (
-      <Tile icon={<Badge color="#e7663b" letter="D" size={ui.app.icon} />} value={compact.format(week)} width={196} onClick={() => launch("https://datafa.st/dashboard")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
+      <Tile icon={<Badge color="#e7663b" letter="D" size={ui.app.icon} />} value={shown} width={196} onClick={() => launch("https://datafa.st/dashboard")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         <Column style={{ flex: 1, gap: 2 }}>
           <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
             <Badge color="#e7663b" letter="D" />
             <TileTitle text={String(ctx.config.label || "DataFast")} demo={state.demo} error={state.error} />
             <Text size={12} weight={700} color={ui.text} style={numeric}>
-              {compact.format(week)}
+              {shown}
             </Text>
           </Row>
           {/* 18 px, less where both rows would not fit inside the tile's border. */}
           <Row style={{ align: "center", gap: 6, height: Math.min(18, chartRow()), display: oneRow() ? "none" : "flex" }}>
             <Bars values={days} width={112} height={Math.min(16, chartRow() - 2)} color="#e7663b" />
-            {before > 0 ? <Delta value={((week - before) / before) * 100} /> : <View style={{ flex: 1, align: "end" }}><Text size={10} color={ui.faint}>{"7 dias"}</Text></View>}
+            {before > 0 ? <Delta value={((week - before) / before) * 100} /> : <View style={{ flex: 1, align: "end" }}><Text size={10} color={ui.faint}>{duration(7, "day")}</Text></View>}
           </Row>
         </Column>
       </Tile>

@@ -2,7 +2,8 @@ import { asOnBar } from "../widgets/form";
 import { Column, Image, Input, Pressable, Row, Text, View, store, type Child } from "@tarve/core";
 import { attentionPresets, config, defaultConfig, followsAppColor, glassBar, glassPresets, lightBar, pearlBar, reservesSpace, saveConfig, type BarMaterial, type BlockHover, type DockConfig, type DockMode } from "../config";
 import { languagePending, restartApp, t } from "../i18n";
-import { setAutostart } from "../services/autostart";
+import { formatDate, formatTime } from "../native/locale-format";
+import { readAutostart, setAutostart } from "../services/autostart";
 import { turnInto } from "../glass/cover";
 import { iconFor } from "../services/icons";
 import { taskbarPrefs } from "../services/taskbar-prefs";
@@ -19,6 +20,21 @@ import { BarPicture, PICTURE_WIDTH } from "./pictures";
 function set<K extends keyof DockConfig>(key: K, value: DockConfig[K]) {
   config[key] = value;
   saveConfig();
+}
+
+/** Counts the "start with Windows" changes: only the last one asked sets the switch from what Windows ended with. */
+let autostartAsked = 0;
+
+/** Turns "start with Windows" on or off; the switch then shows what Windows has, also when it refused. */
+function setStartWithWindows(on: boolean) {
+  set("autostart", on);
+  const asked = ++autostartAsked;
+  void setAutostart(on)
+    .catch((error) => console.error("[autostart]", error))
+    .then(readAutostart)
+    .then((real) => {
+      if (asked === autostartAsked && config.autostart !== real) set("autostart", real);
+    });
 }
 
 /** The material clicked, until the bar turns into it. */
@@ -329,8 +345,8 @@ const BlockHoverPreview = () => asOnBar(() => {
   return (
     <Stage width={330}>
       <Row style={{ gap: 4, align: "center" }}>
-        {block("lang", "POR", "PTB1")}
-        {block("time", now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), now.toLocaleDateString())}
+        {block("lang", t("settings.previewInputLanguage"), t("settings.previewKeyboardLayout"))}
+        {block("time", formatTime(now), formatDate(now))}
         {block("cpu", "CPU", "12%")}
       </Row>
     </Stage>
@@ -649,10 +665,7 @@ export function SystemPage() {
         <ToggleSetting
           label={t("settings.startWithWindows")}
           checked={config.autostart}
-          onChange={(v) => {
-            set("autostart", v);
-            void setAutostart(v);
-          }}
+          onChange={setStartWithWindows}
         />
         <Setting label={t("settings.language")} description={languagePending() ? t("settings.interfaceLanguageAppliesAfter") : undefined}>
           <Row style={{ gap: 8, align: "center" }}>

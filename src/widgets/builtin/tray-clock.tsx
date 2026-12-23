@@ -11,6 +11,8 @@ import { onWatchChange } from "../../native/shell-events";
 import { every, onClock } from "../../services/clock";
 
 import { t } from "../../i18n";
+const windowsTip = () => clockTip(true);
+
 /** Time over date, right-aligned, as at the end of the Windows 11 taskbar. */
 export default defineWidget({
   type: "tray-clock",
@@ -55,7 +57,7 @@ export default defineWidget({
     const vertical = dockVertical() && !preview;
     const date = vertical ? formatDayMonth(now) : formatDate(now, "short");
     return (
-      <Tile onClick={openNotificationCenter} preview={preview} side="full" tip={{ id: `tip:${ctx.instanceId}`, lines: clockTip }}>
+      <Tile onClick={openNotificationCenter} preview={preview} side="full" tip={{ id: `tip:${ctx.instanceId}`, lines: windowsTip }}>
         <Column style={{ align: vertical ? "center" : "end", gap: ui.tile.lines.gap }}>
           <Text size={ui.tile.lines.primary} weight={400} color={ui.text} style={{ ...numeric, lineHeight: ui.tile.lines.lineHeight }}>
             {time}

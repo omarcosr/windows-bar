@@ -15,6 +15,7 @@ import { defineWidget } from "../types";
 import { MAGNIFIED, dockIndex, dockMetrics, magnifyBitmap, magnifying, magnifyStyles, spreading, waving } from "../magnify";
 import { run as runProcess } from "../../runtime/proc";
 import { followForeground } from "../../native/shell-events";
+import { dlopen } from "../../native/ffi";
 
 import { t } from "../../i18n";
 /** Segoe Fluent Icons characters, as Windows draws these entries' icons. */
@@ -71,6 +72,42 @@ function run(...args: string[]) {
     runProcess(args);
 }
 
+const advapi32 = dlopen("advapi32.dll", {
+  RegGetValueW: { args: ["u64", "ptr", "ptr", "u32", "ptr", "ptr", "ptr"], returns: "i32" },
+});
+
+/** A DWORD under HKEY_LOCAL_MACHINE, or null when it is missing. */
+function machineDword(sub: string, name: string): number | null {
+  const wide = (text: string) => Buffer.from(`${text}\0`, "utf16le");
+  const value = new Uint32Array(1);
+  const size = new Uint32Array([4]);
+  const status = advapi32.symbols.RegGetValueW(0xffffffff80000002n /* HKEY_LOCAL_MACHINE */, wide(sub), wide(name), 0x10 /* RRF_RT_REG_DWORD */, null, new Uint8Array(value.buffer), new Uint8Array(size.buffer));
+  return status === 0 ? value[0]! : null;
+}
+
+const powrprof = dlopen("powrprof.dll", {
+  GetPwrCapabilities: { args: ["ptr"], returns: "u8" },
+});
+
+/** A hibernation file exists (SYSTEM_POWER_CAPABILITIES.HiberFilePresent): `powercfg /h off` leaves HiberbootEnabled as it was. */
+function hiberFilePresent(): boolean {
+  const caps = new Uint8Array(76); // sizeof(SYSTEM_POWER_CAPABILITIES)
+  return powrprof.symbols.GetPwrCapabilities(caps) !== 0 && caps[8] !== 0;
+}
+
+/**
+ * Fast Startup, which Start's Shut down keeps with a hybrid shutdown: Power Options' "Turn on fast
+ * startup", or the "Require use of fast startup" policy, which can only force it on; either way
+ * only while hibernation is on, as Power Options offers it.
+ */
+function fastStartup(): boolean {
+  return (
+    (machineDword("SOFTWARE\\Policies\\Microsoft\\Windows\\System", "HiberbootEnabled") === 1 ||
+      machineDword("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power", "HiberbootEnabled") === 1) &&
+    hiberFilePresent()
+  );
+}
+
 /** A Win+X entry's icon: the shell item a shell: argument opens (Run, Search…), else the shortcut's own. */
 function winxIcon(entry: WinXEntry): DockMenuItem["icon"] {
   const image = iconFor(/^shell:/i.test(entry.args) ? entry.args : entry.path, 16);
@@ -97,7 +134,7 @@ export function showStartMenu() {
         { label: t("widgets.start.sleep"), icon: glyphs.moon, onSelect: sleep },
         { label: t("widgets.start.restart"), icon: glyphs.restart, onSelect: () => run("shutdown.exe", "/r", "/t", "0") },
         // Start's "Desligar" keeps Fast Startup (a hybrid shutdown) when it is on.
-        { label: t("widgets.start.shutDown"), icon: glyphs.power, danger: true, onSelect: () => run("shutdown.exe", "/s", "/hybrid", "/t", "0") },
+        { label: t("widgets.start.shutDown"), icon: glyphs.power, danger: true, onSelect: () => run("shutdown.exe", "/s", ...(fastStartup() ? ["/hybrid"] : []), "/t", "0") },
       ];
       const last = groups.length ? [groups[groups.length - 1]!] : [];
       return { id: WINX_MENU, title: t("widgets.start.start"), subtitle: t("widgets.start.quickLinkMenu"), sections: [...groups.slice(0, -1), power, ...last] };
@@ -217,7 +254,7 @@ export default defineWidget({
       kind: "text",
       key: "logoHex",
       label: t("widgets.start.customLogoColor"),
-      description: "Hexadecimal, como #ff8800.",
+      description: t("widgets.start.hexadecimalLike", { example: "#ff8800" }),
       placeholder: "#ff8800",
       when: (c) => c.logo !== "image" && c.logoColor === "custom",
     },
@@ -238,7 +275,7 @@ export default defineWidget({
       kind: "text",
       key: "cardHex",
       label: t("widgets.start.customTileColor"),
-      description: "Hexadecimal, como #202020.",
+      description: t("widgets.start.hexadecimalLike", { example: "#202020" }),
       placeholder: "#202020",
       when: (c) => c.look !== "windows" && c.cardColor === "custom",
     },

@@ -9,7 +9,7 @@ import type { WidgetContext } from "../../types";
 import { every, onClock, type ClockUnit } from "../../../services/clock";
 import { onConfigSaved } from "../../../config";
 
-import { t as tr } from "../../../i18n";
+import { t as tr, language } from "../../../i18n";
 /**
  * A store with `now`, moved on the shared clock at each `unit` boundary (the coarsest the face
  * shows: seconds, minutes, or the day for date-only faces) while the dock is visible.
@@ -38,8 +38,8 @@ export const hourFormatSetting = {
   label: tr("widgets.clocks.shared.timeFormat"),
   options: [
     { value: "system", label: tr("widgets.clocks.shared.fromWindowsRegionalFormat") },
-    { value: "24", label: "24 horas" },
-    { value: "12", label: "12 horas" },
+    { value: "24", label: tr("widgets.clocks.shared.hours24") },
+    { value: "12", label: tr("widgets.clocks.shared.hours12") },
   ],
 };
 
@@ -73,10 +73,10 @@ export function timeText(d: Date, format: HourFormat, options: { seconds?: boole
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Windows' weekday name in the user's language: "ddd" → "Seg", "dddd" → "Segunda-feira". */
-export const weekdayName = (d: Date, long = false) => capital(formatDatePicture(d, long ? "dddd" : "ddd").replace(/\.$/, ""));
-/** Windows' month name: "MMM" → "Nov", "MMMM" → "Novembro". */
-export const monthName = (d: Date, long = false) => capital(formatDatePicture(d, long ? "MMMM" : "MMM").replace(/\.$/, ""));
+/** Windows' weekday name in the UI language: "ddd" → "Seg", "dddd" → "Segunda-feira". */
+export const weekdayName = (d: Date, long = false) => capital(formatDatePicture(d, long ? "dddd" : "ddd", language).replace(/\.$/, ""));
+/** Windows' month name in the UI language: "MMM" → "Nov", "MMMM" → "Novembro". */
+export const monthName = (d: Date, long = false) => capital(formatDatePicture(d, long ? "MMMM" : "MMM", language).replace(/\.$/, ""));
 
 /** Menu entries every clock widget shares, the same targets as the Windows clock. */
 export function clockMenu(): DockMenuItem[][] {

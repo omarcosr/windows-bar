@@ -1,14 +1,9 @@
 import { Row, Text, View, toRaw, type Child } from "@tarve/core";
 import { ui } from "../../../theme";
+import { refreshers } from "../finance/shared";
 
 import { t, language } from "../../../i18n";
-/** Each instance's "refresh now", keyed by its raw state (menu() only receives the state). */
-export const refreshers = new WeakMap<object, () => Promise<void>>();
-
-export function registerRefresh(state: object, load: () => Promise<void>) {
-  refreshers.set(toRaw(state), load);
-}
-
+/** The instance's "refresh now" (finance/shared's remote() registers it). */
 export function refreshNow(state: object) {
   void refreshers.get(toRaw(state))?.();
 }

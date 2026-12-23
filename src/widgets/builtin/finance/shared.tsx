@@ -1,6 +1,6 @@
 import { Column, Row, Svg, SvgRect, Text, View, store, toRaw, type Child } from "@tarve/core";
 import type { DockMenuItem } from "../../../menu/dock-menu";
-import { toggleChartPanel, type ChartSource, type PanelOption } from "../../../menu/chart-panel";
+import { toggleChartPanel, type ChartMark, type ChartSource, type PanelOption } from "../../../menu/chart-panel";
 import { launch } from "../../../services/windows";
 import { onConfigSaved } from "../../../config";
 import { refreshWidget } from "../../../services/remote";
@@ -33,6 +33,7 @@ import { numeric, ui } from "../../../theme";
 import { Sparkline, Tile, compactView } from "../../ui";
 import { BrandIcon, type BrandName } from "../../brand-icons";
 import { defineWidget, type WidgetContext, type WidgetSetting } from "../../types";
+import { readsTyping, TYPING } from "../../settings";
 
 import { t, language, formatDecimal } from "../../../i18n";
 /**
@@ -68,14 +69,14 @@ export function BadgeRows(props: { color: string; letter: string; children: Chil
   );
 }
 
-/** The tile's title with its "demo" / error tag after it, on one baseline; it gives way (clips) before the value on its right. */
-export function TileTitle(props: { text: string; demo: boolean; error: string }) {
+/** The tile's title with its "demo" / error / "partial" tag after it, on one baseline; it gives way (clips) before the value on its right. */
+export function TileTitle(props: { text: string; demo: boolean; error: string; partial?: boolean }) {
   return (
     <Row style={{ flex: 1, align: "center", gap: 4, overflow: "hidden" }}>
       <Text size={11} weight={600} color={ui.text} style={{ shrink: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
         {props.text}
       </Text>
-      <Status demo={props.demo} error={props.error} />
+      <Status demo={props.demo} error={props.error} partial={props.partial} />
     </Row>
   );
 }
@@ -83,11 +84,14 @@ export function TileTitle(props: { text: string; demo: boolean; error: string })
 
 // ---------- shared options ----------
 
+/** "7 days" / "7 dias": a span in the interface language. */
+export const duration = (n: number, unit: "hour" | "day" | "week" | "month" | "year") => new Intl.NumberFormat(language, { style: "unit", unit, unitDisplay: "long" }).format(n);
+
 const CURRENCY_NAMES: Record<string, string> = {
   BRL: t("widgets.finance.shared.brazilianReal"),
   USD: t("widgets.finance.shared.usDollar"),
   EUR: "Euro",
-  GBP: "Libra esterlina",
+  GBP: t("widgets.finance.shared.poundSterling"),
   JPY: t("widgets.finance.shared.japaneseYen"),
   CAD: t("widgets.finance.shared.canadianDollar"),
   AUD: t("widgets.finance.shared.australianDollar"),
@@ -125,7 +129,7 @@ export const refreshSetting = {
     { value: "5", label: "5 min" },
     { value: "15", label: "15 min" },
     { value: "30", label: "30 min" },
-    { value: "60", label: "1 hora" },
+    { value: "60", label: duration(1, "hour") },
   ],
 };
 
@@ -164,12 +168,12 @@ const periodSetting = {
   key: "period" as const,
   label: t("widgets.finance.shared.period"),
   options: [
-    { value: "7d", label: "7 dias" },
-    { value: "30d", label: "30 dias" },
+    { value: "7d", label: duration(7, "day") },
+    { value: "30d", label: duration(30, "day") },
     { value: "month", label: t("widgets.finance.shared.currentMonth") },
     { value: "prevmonth", label: t("widgets.finance.shared.previousMonth") },
-      { value: "90d", label: "90 dias" },
-      { value: "365d", label: "12 meses" },
+      { value: "90d", label: duration(90, "day") },
+      { value: "365d", label: duration(12, "month") },
   ],
 };
 
@@ -236,7 +240,7 @@ export function revenueSettings(options: { original: boolean; gross: boolean; si
       key: "format",
       label: t("widgets.finance.shared.format"),
       options: [
-        { value: "compact", label: "Compacto (R$ 12,3 mil)" },
+        { value: "compact", label: t("widgets.finance.shared.compactExample") },
         { value: "full", label: t("widgets.finance.shared.fullWithCents") },
       ],
     },
@@ -256,19 +260,44 @@ export function revenueSettings(options: { original: boolean; gross: boolean; si
   return out;
 }
 
+/** A text setting as a request uses it: blank when it holds only spaces. */
+export const textOf = (value: unknown) => String(value || "").trim();
+
+/**
+ * A typed amount in either convention ("10.000,50", "10,000.50", "R$ 10.000", "1,5"): of two
+ * different marks the last is the decimal one; a lone mark before exactly 3 digits groups
+ * thousands after a non-zero integer part ("10,000" and "10.000" are ten thousand in any language,
+ * as saved before) and is decimal after a 0 ("0,125"). NaN when it holds no number.
+ */
+export function parseAmount(text: string): number {
+  const s = String(text).replace(/[^\d.,]/g, "");
+  const marks = s.replace(/\d/g, "");
+  let decimal = "";
+  if (marks.includes(".") && marks.includes(",")) decimal = marks[marks.length - 1]!;
+  else if (marks.length === 1) {
+    const [int, frac] = s.split(marks);
+    if (!(frac!.length === 3 && /^[1-9]\d{0,2}$/.test(int!))) decimal = marks;
+  }
+  const [int, frac, ...more] = decimal ? s.split(decimal) : [s];
+  if (more.length) return NaN;
+  const digits = int!.replace(/[.,]/g, "") + (frac === undefined ? "" : `.${frac}`);
+  return digits ? Number(digits) : NaN;
+}
+
 /**
  * Loads now, again every config.refresh minutes (default `minutes`), and about a second after
- * any setting changes (debounced so typing a key does not fire a request per keystroke). The period
- * is services/remote.ts's refreshLoop: it rests while the dock is covered, backs off after a failed
- * load (`failed`) and, while every quote shown is of a closed market (`closed`), waits an hour.
+ * the settings `signature` reads change (debounced so a burst of saves fires one request; `changed`
+ * runs first). The period is services/remote.ts's refreshLoop: it rests while the dock is covered,
+ * backs off after a failed load (`failed`) and, while every quote shown is of a closed market
+ * (`closed`), waits an hour.
  */
 export function poll<C extends object>(
   ctx: WidgetContext<C>,
   load: () => Promise<void>,
   minutes: number,
-  options: { failed?: () => boolean; closed?: () => boolean } = {},
+  options: { failed?: () => boolean; closed?: () => boolean; changed?: () => void; signature?: () => string } = {},
 ) {
-  const signature = () => JSON.stringify(toRaw(ctx.config));
+  const signature = options.signature ?? (() => JSON.stringify(toRaw(ctx.config)));
   let applied = signature();
   let settle: ReturnType<typeof setTimeout> | undefined;
   const period = () => {
@@ -283,6 +312,7 @@ export function poll<C extends object>(
       const sig = signature();
       if (sig === applied) return;
       applied = sig;
+      options.changed?.();
       void loop.now();
     }, 1000);
   });
@@ -290,6 +320,87 @@ export function poll<C extends object>(
     off();
     clearTimeout(settle);
   });
+}
+
+/** The state of a tile fed by a remote service. */
+export interface Remote<T> {
+  /** The last answer; the sample while `demo`; null before the first answer of the account shown. */
+  data: T | null;
+  /** `data` is the sample: the gallery preview, or a tile without its account yet. */
+  demo: boolean;
+  /** The last read failed: `data`, if any, is from an earlier one. */
+  error: string;
+}
+
+export interface RemoteOptions<C, T> {
+  /** Shown as "demo" in the gallery preview and while the tile has no account. */
+  sample(config: C): T;
+  /** The request; null while the tile has no account. */
+  load(config: C): Promise<T> | null;
+  /**
+   * The settings naming what the data is of (account, ticker…): when they change, the data shown
+   * goes at once. They must include every setting that decides where a credential goes.
+   */
+  account(config: C): unknown;
+  /** The default refresh period. */
+  minutes: number;
+  /** "Atualizar agora": drops what the caches hold first. */
+  expire?(config: C): void;
+  /** The data is of a closed market: the refresh waits an hour. */
+  closed?(data: T): boolean;
+}
+
+/** Settings only the tiles' look reads: changing one neither clears nor reloads the data. */
+const VIEW_SETTINGS = new Set(["label", "format", "chart", "click", TYPING]);
+
+/**
+ * Feeds `state` with poll(): without an account the sample, else each answer. A failed read keeps
+ * the last answer and sets `error`. After a setting the request reads changes, answers to requests
+ * made before are dropped; after the account changes, its data too. While an account setting is
+ * still being typed (settings.ts TYPING) the tile has no account yet. A gallery preview only shows
+ * the sample: it neither reads the network nor uses the credentials.
+ */
+export function remote<C extends object, T>(ctx: WidgetContext<C>, o: RemoteOptions<C, T>, state = store<Remote<T>>({ data: null, demo: false, error: "" })) {
+  if (ctx.instanceId.startsWith("preview:")) return Object.assign(state, { data: o.sample(ctx.config), demo: true });
+  const typing = () => readsTyping(ctx.config, o.account);
+  const account = () => (typing() ? "typing" : JSON.stringify(o.account(ctx.config) ?? null));
+  let shown = account();
+  let seq = 0;
+  const run = async () => {
+    const id = ++seq;
+    const of = account();
+    const pending = typing() ? null : o.load(ctx.config);
+    if (!pending) {
+      shown = of;
+      Object.assign(state, { data: o.sample(ctx.config), demo: true, error: "" });
+      return;
+    }
+    try {
+      const data = await pending;
+      if (id !== seq) return;
+      shown = of;
+      Object.assign(state, { data, demo: false, error: "" });
+    } catch (error) {
+      if (id === seq) state.error = errorText(error);
+    }
+  };
+  refreshers.set(toRaw(state), () => {
+    o.expire?.(ctx.config);
+    return run();
+  });
+  poll(ctx, run, o.minutes, {
+    failed: () => !!state.error,
+    closed: () => !state.demo && !!state.data && !!o.closed?.(state.data),
+    signature: () => JSON.stringify([Object.entries(toRaw(ctx.config)).filter(([key]) => !VIEW_SETTINGS.has(key)), typing()]),
+    changed: () => {
+      seq++;
+      const now = account();
+      if (now === shown) return;
+      shown = now;
+      Object.assign(state, { data: null, demo: false, error: "" });
+    },
+  });
+  return state;
 }
 
 /** Deterministic, gently rising demo days for the gallery and keyless tiles (186 days, today last). */
@@ -413,18 +524,18 @@ export function Badge(props: { color: string; letter: string; size?: number }) {
   );
 }
 
-/** "demo" or the short error after a title. */
-export function Status(props: { demo: boolean; error: string }) {
+/** "demo", the short error or "partial" after a title. */
+export function Status(props: { demo: boolean; error: string; partial?: boolean }) {
   if (props.error)
     return (
       <Text size={10} color={ui.danger} style={{ shrink: 0 }}>
         {props.error}
       </Text>
     );
-  if (props.demo)
+  if (props.demo || props.partial)
     return (
       <Text size={10} color={ui.faint} style={{ shrink: 0 }}>
-        {"demo"}
+        {props.demo ? "demo" : t("widgets.finance.shared.partial")}
       </Text>
     );
   return null;
@@ -472,26 +583,36 @@ export function Trend(props: { daily: readonly number[]; config: Pick<RevenueOpt
   );
 }
 
+/** Days of revenue as a tile shows them; `completeFrom` as in Revenue. */
+export interface Shown {
+  daily: number[];
+  currency: string;
+  completeFrom?: number;
+}
+
 /** Revenue in the display currency; on a failed rate it stays in the account currency. */
-async function displayed(r: Revenue, target: string, gross: boolean): Promise<{ daily: number[]; currency: string }> {
+async function displayed(r: Revenue, target: string, gross: boolean): Promise<Shown> {
   const values = gross && r.gross ? r.gross : r.daily;
-  if (!target || target === "original" || target.toUpperCase() === r.currency.toUpperCase()) return { daily: values, currency: r.currency };
+  const { completeFrom } = r;
+  if (!target || target === "original" || target.toUpperCase() === r.currency.toUpperCase()) return { daily: values, currency: r.currency, completeFrom };
   try {
     const rate = await fxRate(r.currency, target);
-    return { daily: values.map((v) => v * rate), currency: target };
+    return { daily: values.map((v) => v * rate), currency: target, completeFrom };
   } catch {
-    return { daily: values, currency: r.currency };
+    return { daily: values, currency: r.currency, completeFrom };
   }
 }
 
-// ---------- revenue providers ----------
-
-export interface RevenueState {
-  daily: number[];
-  currency: string;
-  demo: boolean;
-  error: string;
+/**
+ * The period's total, or with `compareTo` the span its change compares with (always earlier), starts
+ * before `completeFrom`: what is shown counts only part of those days.
+ */
+export function partialRevenue(completeFrom: number | undefined, period: Period, compareTo: CompareTo | false) {
+  if (completeFrom === undefined) return false;
+  return dayAt((compareTo ? compareSpan(period, compareTo) : periodSpan(period))[0]) < completeFrom;
 }
+
+// ---------- revenue providers ----------
 
 interface RevenueSpec<C extends { label: string }> {
   type: string;
@@ -516,49 +637,44 @@ interface RevenueSpec<C extends { label: string }> {
   gross?: boolean;
 }
 
+/** The provider's own settings but the title: its keys, store and environment. */
+const providerAccount = <C extends { label: string }>(spec: RevenueSpec<C>, c: C) =>
+  Object.keys(spec.defaultConfig).filter((key) => key !== "label").map((key) => (c as unknown as Record<string, unknown>)[key]);
+
 /** A provider tile: revenue of the chosen period, its chart and the change vs the period before. */
 export function revenueWidget<C extends { label: string }>(spec: RevenueSpec<C>) {
   type Config = C & RevenueOptions;
-  return defineWidget<Config, RevenueState>({
+  return defineWidget<Config, Remote<Shown>>({
     type: spec.type,
     name: spec.name,
     description: spec.description,
     category: "finance",
     defaultConfig: { ...revenueDefaults, chart: spec.chart ?? "bars", ...spec.defaultConfig } as Config,
     settings: [...spec.settings, ...revenueSettings({ original: true, gross: !!spec.gross, site: true })] as unknown as WidgetSetting<Config>[],
-    setup(ctx) {
-      const state = store<RevenueState>({ daily: demoDaily(), currency: "usd", demo: true, error: "" });
-      let seq = 0;
-      const load = async () => {
-        const id = ++seq;
-        const c = ctx.config;
-        const pending = spec.load(c, historyDays(asPeriod(c.period), c.compare !== false && asCompareTo(c.compareTo)));
-        try {
-          const r: Revenue = pending ? await pending : { daily: demoDaily(), currency: "usd" };
-          const shown = await displayed(r, c.currency, c.value === "gross");
-          if (id === seq) Object.assign(state, shown, { demo: !pending, error: "" });
-        } catch (error) {
-          if (id === seq) state.error = errorText(error);
-        }
-      };
-      refreshers.set(toRaw(state), () => {
-        invalidate(spec.cacheKey);
-        return load();
-      });
-      poll(ctx, load, 15, { failed: () => !!state.error });
-      return state;
-    },
+    setup: (ctx) =>
+      remote(ctx, {
+        sample: (c) => ({ daily: demoDaily(), currency: c.currency && c.currency !== "original" ? c.currency : "usd" }),
+        load: (c) => spec.load(c, historyDays(asPeriod(c.period), c.compare !== false && asCompareTo(c.compareTo)))?.then((r) => displayed(r, c.currency, c.value === "gross")) ?? null,
+        account: (c) => providerAccount(spec, c),
+        minutes: 15,
+        expire: () => invalidate(spec.cacheKey),
+      }),
     menu({ state, ctx }) {
       return [[refreshItem(state), ...chartMenu(() => providerSource(spec, ctx), spec.dashboard)]];
     },
     View({ state, ctx, preview }) {
       const c = ctx.config;
+      const r = state.data;
       const label = String(c.label || spec.name);
+      const total = (format: MoneyFormat) => (r ? money(periodSum(r.daily, asPeriod(c.period)), r.currency, format) : "—");
+      const change = r && c.compare !== false ? periodChange(r.daily, asPeriod(c.period), asCompareTo(c.compareTo)) : null;
+      const partial = !!r && partialRevenue(r.completeFrom, asPeriod(c.period), change !== null && asCompareTo(c.compareTo));
       const tip = () =>
         revenueTip({
           label,
-          daily: state.daily,
-          currency: state.currency,
+          daily: state.data?.daily ?? null,
+          currency: state.data?.currency ?? "",
+          completeFrom: state.data?.completeFrom,
           config: c,
           source: spec.source ?? t("widgets.finance.shared.api", { p0: spec.name.replace(/ \(.*\)$/, "") }),
           gross: spec.gross,
@@ -571,14 +687,14 @@ export function revenueWidget<C extends { label: string }>(spec: RevenueSpec<C>)
         return (
           <Tile
             icon={spec.logo ? <BrandIcon brand={spec.logo} /> : <Badge {...spec.brand} size={ui.app.icon} />}
-            value={money(periodSum(state.daily, asPeriod(c.period)), state.currency, "compact")}
+            value={total("compact")}
             onClick={preview ? undefined : chartClick(c.click, spec.dashboard, () => providerSource(spec, ctx))}
             tip={{ id: `tip:${ctx.instanceId}`, lines: tip }}
             preview={preview}
           >
             <Badge {...spec.brand} size={BIG_BADGE} />
             <Text size={11} weight={700} color={ui.text} style={numeric}>
-              {money(periodSum(state.daily, asPeriod(c.period)), state.currency, "compact")}
+              {total("compact")}
             </Text>
           </Tile>
         );
@@ -587,13 +703,13 @@ export function revenueWidget<C extends { label: string }>(spec: RevenueSpec<C>)
           <BadgeRows {...spec.brand}>
             <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
               {oneRow() ? <Badge {...spec.brand} /> : null}
-              <TileTitle text={label} demo={state.demo} error={state.error} />
-              {oneRow() && c.compare !== false && periodChange(state.daily, asPeriod(c.period), asCompareTo(c.compareTo)) !== null ? <Delta value={periodChange(state.daily, asPeriod(c.period), asCompareTo(c.compareTo))!} inline /> : null}
+              <TileTitle text={label} demo={state.demo} error={state.error} partial={partial} />
+              {oneRow() && change !== null ? <Delta value={change} inline /> : null}
               <Text size={12} weight={700} color={ui.text} style={numeric}>
-                {money(periodSum(state.daily, asPeriod(c.period)), state.currency, c.format === "full" ? "full" : "compact")}
+                {total(c.format === "full" ? "full" : "compact")}
               </Text>
             </Row>
-            {oneRow() ? null : <Trend daily={state.daily} config={{ ...c, chart: c.chart || spec.chart || "bars" }} width={112} />}
+            {oneRow() ? null : <Trend daily={r?.daily ?? []} config={{ ...c, chart: c.chart || spec.chart || "bars" }} width={112} />}
           </BadgeRows>
         </Tile>
       );
@@ -643,11 +759,16 @@ export function revenueSource(o: {
   url?: string;
   config: Pick<RevenueOptions, "period" | "compare" | "compareTo" | "format">;
   save(): void;
-  loadDaily(days: number): Promise<{ daily: number[]; currency: string; demo: boolean }>;
+  /** `marks`: what else leaves the days incomplete (providers that could not be read). */
+  loadDaily(days: number): Promise<{ daily: number[]; currency: string; demo: boolean; completeFrom?: number; marks?: ChartMark[] }>;
 }): ChartSource {
   const c = o.config;
   const format: MoneyFormat = c.format === "full" ? "full" : "compact";
   const current = () => (c.compare === false ? "none" : asCompareTo(c.compareTo));
+  const marks = (r: { completeFrom?: number; marks?: ChartMark[] }, period: Period, to: CompareTo | false): ChartMark[] => [
+    ...(partialRevenue(r.completeFrom, period, to) ? [{ tag: t("widgets.finance.shared.partial"), note: t("widgets.finance.shared.partialBefore", { p0: dayLabel(r.completeFrom!) }) }] : []),
+    ...(r.marks ?? []),
+  ];
   return {
     key: o.key,
     anchor: o.anchor,
@@ -661,7 +782,7 @@ export function revenueSource(o: {
     load: async (range) => {
       const period = asPeriod(range);
       const r = await o.loadDaily(historyDays(period, false));
-      return { points: spanPoints(r.daily, periodSpan(period)), currency: r.currency, asOf: Date.now(), demo: r.demo };
+      return { points: spanPoints(r.daily, periodSpan(period)), currency: r.currency, asOf: Date.now(), demo: r.demo, marks: marks(r, period, false) };
     },
     loadCompare: async (range, compare) => {
       const period = asPeriod(range);
@@ -669,7 +790,7 @@ export function revenueSource(o: {
       const r = await o.loadDaily(historyDays(period, to));
       const span = compareSpan(period, to);
       if (span[0] >= r.daily.length) return null;
-      return { points: spanPoints(r.daily, span), currency: r.currency, asOf: dayAt(span[1]) + DAY - 1 };
+      return { points: spanPoints(r.daily, span), currency: r.currency, asOf: dayAt(span[1]) + DAY - 1, marks: marks(r, period, to) };
     },
     format: (v, currency) => money(v, currency, format),
     source: o.source,
@@ -684,9 +805,9 @@ export function revenueSource(o: {
   };
 }
 
-/** A provider's days in the display currency, or demo days without credentials. */
+/** A provider's days in the display currency, or demo days without credentials (or while they are typed). */
 async function revenueDaily<C extends { label: string }>(spec: RevenueSpec<C>, c: C & RevenueOptions, days: number) {
-  const pending = spec.load(c, days);
+  const pending = readsTyping(c, (config) => providerAccount(spec, config)) ? null : spec.load(c, days);
   const r: Revenue = pending ? await pending : { daily: demoDaily(90, 1, days), currency: "usd" };
   return { ...(await displayed(r, c.currency, c.value === "gross")), demo: !pending };
 }
@@ -707,18 +828,13 @@ function providerSource<C extends { label: string }>(spec: RevenueSpec<C>, ctx: 
 
 // ---------- markets ----------
 
-export interface QuoteState extends Quote {
-  demo: boolean;
-  error: string;
-}
-
 /**
  * A price tile: symbol, price, change and a line. `currency` shows the price with its symbol
  * (used when it was converted to a display currency).
  */
 export function QuoteTile(props: {
   title: string;
-  state: QuoteState;
+  state: Remote<Quote>;
   color: string;
   letter: string;
   prefix?: string;
@@ -736,17 +852,19 @@ export function QuoteTile(props: {
   onClick?: () => void;
 }) {
   const { state } = props;
-  const up = state.change >= 0;
+  const q = state.data;
+  const up = (q?.change ?? 0) >= 0;
   const chart = props.chart ?? "line";
-  const delta = props.delta !== false;
+  const delta = props.delta !== false && !!q;
   const color = !delta ? ui.blue : up ? ui.green : ui.danger;
   const second = !oneRow() && (chart !== "none" || delta);
+  const value = !q ? "—" : props.currency ? priceIn(q.price, props.currency, props.digits) : `${props.prefix ?? ""}${price(q.price, props.digits)}`;
   // Compact (side-edge column): the badge, the price and the change under it.
   if (compactView(props.preview ?? false))
     return (
       <Tile
         icon={<Badge color={props.color} letter={props.letter} size={ui.app.icon} />}
-        value={props.currency ? priceIn(state.price, props.currency, props.digits) : `${props.prefix ?? ""}${price(state.price, props.digits)}`}
+        value={value}
         valueColor={delta ? color : undefined}
         onClick={props.onClick}
         tip={props.tip && props.tipId ? { id: props.tipId, lines: props.tip } : undefined}
@@ -754,11 +872,11 @@ export function QuoteTile(props: {
       >
         <Badge color={props.color} letter={props.letter} size={BIG_BADGE} />
         <Text size={11} weight={700} color={ui.text} style={numeric}>
-          {props.currency ? priceIn(state.price, props.currency, props.digits) : `${props.prefix ?? ""}${price(state.price, props.digits)}`}
+          {value}
         </Text>
-        {delta ? (
+        {q && delta ? (
           <Text size={9} weight={700} color={color} style={numeric}>
-            {`${up ? "▲" : "▼"} ${formatDecimal(Math.abs(state.change), 1)}%`}
+            {`${up ? "▲" : "▼"} ${formatDecimal(Math.abs(q.change), 1)}%`}
           </Text>
         ) : null}
       </Tile>
@@ -769,23 +887,23 @@ export function QuoteTile(props: {
         <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
           {oneRow() ? <Badge color={props.color} letter={props.letter} /> : null}
           <TileTitle text={props.title} demo={state.demo} error={state.error} />
-          {oneRow() && delta ? <Delta value={state.change} digits={1} inline /> : null}
+          {q && oneRow() && delta ? <Delta value={q.change} digits={1} inline /> : null}
           <Text size={12} weight={700} color={ui.text} style={numeric}>
-            {props.currency ? priceIn(state.price, props.currency, props.digits) : `${props.prefix ?? ""}${price(state.price, props.digits)}`}
+            {value}
           </Text>
         </Row>
         {second ? (
           <Row style={{ align: "center", gap: 6, height: chartRow() }}>
             {chart === "line" ? (
-              <Sparkline values={state.series} width={delta ? 86 : 140} height={chartRow()} color={color} />
+              <Sparkline values={q?.series ?? []} width={delta ? 86 : 140} height={chartRow()} color={color} />
             ) : chart === "bars" ? (
-              <Bars values={state.series} width={delta ? 86 : 140} height={chartRow() - 2} color={color} relative />
+              <Bars values={q?.series ?? []} width={delta ? 86 : 140} height={chartRow() - 2} color={color} relative />
             ) : (
               <Text size={10} color={ui.muted}>
                 {props.caption ?? ""}
               </Text>
             )}
-            {delta ? <Delta value={state.change} digits={2} /> : null}
+            {q && delta ? <Delta value={q.change} digits={2} /> : null}
           </Row>
         ) : null}
       </BadgeRows>
@@ -794,31 +912,16 @@ export function QuoteTile(props: {
   return tile;
 }
 
-/** Polls `fetch` (every config.refresh minutes, and on setting changes) into a QuoteState that starts as demo. */
+/** A price tile's state: `fetch` of the item `account` names, refreshed every config.refresh minutes. */
 export function quoteSetup<C extends object>(
   ctx: WidgetContext<C>,
-  demo: Quote,
+  sample: () => Quote,
   fetch: (config: C) => Promise<Quote>,
+  account: (config: C) => unknown,
   cacheKey: (config: C) => string,
   minutes = 5,
 ) {
-  const state = store<QuoteState>({ ...demo, demo: true, error: "" });
-  let seq = 0;
-  const load = async () => {
-    const id = ++seq;
-    try {
-      const q = await fetch(ctx.config);
-      if (id === seq) Object.assign(state, q, { demo: false, error: "" });
-    } catch (error) {
-      if (id === seq) state.error = errorText(error);
-    }
-  };
-  refreshers.set(toRaw(state), () => {
-    invalidate(cacheKey(ctx.config));
-    return load();
-  });
-  poll(ctx, load, minutes, { failed: () => !!state.error, closed: () => !state.demo && !!state.closed });
-  return state;
+  return remote(ctx, { sample, load: fetch, account, minutes, expire: (c) => invalidate(cacheKey(c)), closed: (q) => !!q.closed });
 }
 
 /** A smooth demo intraday line ending at `last`. */
@@ -840,8 +943,10 @@ const PERIOD_TEXT: Record<Period, { now: string; before: string }> = {
  */
 export function revenueTip(options: {
   label: string;
-  daily: readonly number[];
+  /** null: nothing read yet. */
+  daily: readonly number[] | null;
   currency: string;
+  completeFrom?: number;
   config: Pick<RevenueOptions, "period" | "compare" | "compareTo" | "format" | "value">;
   source: string;
   gross?: boolean;
@@ -851,15 +956,16 @@ export function revenueTip(options: {
 }): string[] {
   const period = asPeriod(options.config.period);
   const format = options.config.format === "full" ? "full" : "compact";
-  const total = periodSum(options.daily, period);
-  const kind = options.gross ? (options.config.value === "gross" ? " brutos" : t("widgets.finance.shared.net2")) : "";
-  const lines = [`${options.label}: ${money(total, options.currency, format)}${kind} ${PERIOD_TEXT[period].now}`];
+  const { daily } = options;
+  const kind = options.gross ? (options.config.value === "gross" ? t("widgets.finance.shared.gross2") : t("widgets.finance.shared.net2")) : "";
+  const lines = [daily ? `${options.label}: ${money(periodSum(daily, period), options.currency, format)}${kind} ${PERIOD_TEXT[period].now}` : `${options.label}: —`];
   const to = asCompareTo(options.config.compareTo);
-  const change = options.config.compare !== false ? periodChange(options.daily, period, to) : null;
-  if (change !== null) {
-    const before = compareSum(options.daily, period, to);
+  const change = daily && options.config.compare !== false ? periodChange(daily, period, to) : null;
+  if (daily && change !== null) {
+    const before = compareSum(daily, period, to);
     lines.push(t("widgets.finance.shared.vs", { p0: changeText(change, 1), p1: to === "year" ? t("widgets.finance.shared.samePeriodLastYear2") : PERIOD_TEXT[period].before, p2: money(before, options.currency, format) }));
   }
+  if (daily && partialRevenue(options.completeFrom, period, change !== null && to)) lines.push(t("widgets.finance.shared.partialBefore", { p0: dayLabel(options.completeFrom!) }));
   if (options.error) lines.push(t("widgets.finance.shared.couldntRead", { error: options.error }));
   lines.push(options.demo ? t("widgets.finance.shared.sampleDataEnterKey", { source: options.source }) : t("widgets.finance.shared.source", { source: options.source }));
   if (options.click) lines.push(options.click);

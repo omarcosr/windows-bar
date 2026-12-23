@@ -1,23 +1,23 @@
 import { Column, Row, Text, View } from "@tarve/core";
 import { HoverTip } from "../../../menu/hover-tip";
 import { openNotificationCenter } from "../../../native/desktop";
-import { formatDate, formatDayMonth } from "../../../native/locale-format";
+import { formatDate, formatDayMonth, formatNamedDate } from "../../../native/locale-format";
 import { clockTip } from "../../../services/clock-tooltip";
 import { lineBox, numeric, ui, risen, onWhite, LIGHT_TEXT } from "../../../theme";
 import { Tile, compactView } from "../../ui";
 import { defineWidget } from "../../types";
-import { Colon, SegmentDigit, clockMenu, clockParts, clockState, hourFormatSetting, monthName, timeText, weekdayName, type HourFormat } from "./shared";
+import { Colon, SegmentDigit, clockMenu, clockParts, clockState, hourFormatSetting, timeText, weekdayName, type HourFormat } from "./shared";
 
-import { t } from "../../../i18n";
-/** The clock's date line in the chosen style, from Windows' regional formats. */
+import { t, language } from "../../../i18n";
+/** The clock's date line in the chosen style: names in the UI language, numbers in Windows' regional format. */
 function dateText(now: Date, style: string) {
   switch (style) {
     case "short":
       return formatDate(now, "short");
     case "long":
-      return formatDate(now, "long");
+      return formatNamedDate(now, "long", language);
     case "dayMonth":
-      return `${weekdayName(now)}, ${now.getDate()} ${monthName(now).toLowerCase()}`;
+      return formatNamedDate(now, "weekdayMonthDay", language);
     default:
       return `${weekdayName(now)}, ${formatDate(now, "short")}`;
   }
@@ -197,7 +197,7 @@ export const segment = defineWidget({
               {p.suffix && !third ? `${day} ${p.suffix}` : day}
             </Text>
             <Text size={9} weight={600} color={ui.muted} style={{ ...numeric, lineHeight: 1.15 }}>
-              {`${now.getDate()} ${monthName(now).toUpperCase()}`}
+              {formatNamedDate(now, "shortMonthDay", language).toUpperCase()}
             </Text>
             {third ? (
               <Text size={9} weight={600} color={ui.muted} style={{ lineHeight: 1.15 }}>

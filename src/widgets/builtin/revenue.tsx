@@ -1,13 +1,13 @@
-import { Text, View, store, toRaw } from "@tarve/core";
+import { Text, View } from "@tarve/core";
 import { launch } from "../../services/windows";
 import { numeric, ui } from "../../theme";
 import { Lines, Sparkline, Tile } from "../ui";
 import { defineWidget } from "../types";
-import { refreshWidget } from "../../services/remote";
+import { refreshNow } from "./online/common";
+import { remote, textOf } from "./finance/shared";
 
 import { t, language } from "../../i18n";
 const DAY = 86_400;
-const refreshers = new WeakMap<object, () => Promise<void>>();
 const DEMO = [62, 70, 66, 74, 71, 80, 77, 84, 82, 90, 86, 95, 99, 94, 104, 101, 110, 108, 118, 115, 124, 131, 127, 138];
 
 interface StripeTx {
@@ -32,13 +32,37 @@ async function stripeTransactions(key: string, since: number) {
   return out;
 }
 
+/** Net revenue of the last `span` days (running total per day) and of the `span` days before. */
+async function netRevenue(key: string, span: number) {
+  const now = Math.floor(Date.now() / 1000);
+  const txs = await stripeTransactions(key, now - 2 * span * DAY);
+  const days = new Array<number>(span).fill(0);
+  let current = 0;
+  let previous = 0;
+  for (const tx of txs) {
+    const age = Math.floor((now - tx.created) / DAY);
+    if (age < span) {
+      current += tx.net;
+      days[span - 1 - age]! += tx.net;
+    } else previous += tx.net;
+  }
+  let running = 0;
+  return {
+    series: days.map((d) => (running += d) / 100),
+    total: current / 100,
+    previous: previous / 100,
+    change: previous ? Math.round(((current - previous) / Math.abs(previous)) * 100) : 0,
+    currency: txs[0]?.currency ?? "usd",
+  };
+}
+
 function money(amount: number, currency: string) {
   return new Intl.NumberFormat(language, { style: "currency", currency: currency.toUpperCase(), maximumFractionDigits: 0 }).format(amount);
 }
 
 export default defineWidget({
   type: "revenue",
-  name: "Receita (Stripe)",
+  name: t("widgets.revenue.revenueStripe"),
   description: t("widgets.revenue.netRevenueForLast"),
   category: "finance",
   defaultConfig: { stripeKey: "", label: t("widgets.revenue.revenue"), period: "30", change: "percent" },
@@ -74,55 +98,29 @@ export default defineWidget({
       ],
     },
   ],
-  setup(ctx) {
-    const state = store({ total: 2980, previous: 2275, change: 31, series: DEMO, currency: "usd", demo: true, error: "" });
-    const load = async () => {
-      const key = String(ctx.config.stripeKey || "");
-      if (!key) return;
-      try {
-        const now = Math.floor(Date.now() / 1000);
-        const span = Math.max(1, Number(ctx.config.period) || 30);
-        const txs = await stripeTransactions(key, now - 2 * span * DAY);
-        const days = new Array(span).fill(0);
-        let current = 0;
-        let previous = 0;
-        for (const tx of txs) {
-          const age = Math.floor((now - tx.created) / DAY);
-          if (age < span) {
-            current += tx.net;
-            days[span - 1 - age] += tx.net;
-          } else previous += tx.net;
-        }
-        let running = 0;
-        state.series = days.map((d) => (running += d) / 100);
-        state.total = current / 100;
-        state.previous = previous / 100;
-        state.change = previous ? Math.round(((current - previous) / Math.abs(previous)) * 100) : 0;
-        state.currency = txs[0]?.currency ?? "usd";
-        state.demo = false;
-        state.error = "";
-      } catch (error) {
-        state.error = String(error);
-      }
-    };
-    refreshers.set(toRaw(state), load);
-    refreshWidget(ctx, 10 * 60_000, load, () => !!state.error);
-    return state;
-  },
+  setup: (ctx) =>
+    remote(ctx, {
+      sample: () => ({ total: 2980, previous: 2275, change: 31, series: DEMO, currency: "usd" }),
+      load: (c) => (textOf(c.stripeKey) ? netRevenue(textOf(c.stripeKey), Math.max(1, Number(c.period) || 30)) : null),
+      account: (c) => c.stripeKey,
+      minutes: 10,
+    }),
   menu({ state }) {
     return [
       [
-        { label: t("widgets.revenue.refreshNow"), icon: "download", onSelect: () => void refreshers.get(toRaw(state))?.() },
+        { label: t("widgets.revenue.refreshNow"), icon: "download", onSelect: () => refreshNow(state) },
         { label: t("widgets.revenue.openStripeDashboard"), icon: "star", onSelect: () => launch("https://dashboard.stripe.com") },
       ],
     ];
   },
   View({ state, ctx, preview }) {
-    const up = state.change >= 0;
+    const d = state.data;
+    const up = (d?.change ?? 0) >= 0;
     const span = Number(ctx.config.period) || 30;
     const mode = String(ctx.config.change || "percent");
-    const delta = mode === "amount" ? money(Math.abs(state.total - state.previous), state.currency) : `${Math.abs(state.change)}%`;
+    const delta = !d ? "—" : mode === "amount" ? money(Math.abs(d.total - d.previous), d.currency) : `${Math.abs(d.change)}%`;
     const spark = Math.max(14, Math.round(ui.tile.height - 16));
+    const label = String(ctx.config.label);
     return (
       <Tile
         lead="round"
@@ -131,9 +129,13 @@ export default defineWidget({
         tip={{
           id: `tip:${ctx.instanceId}`,
           lines: () => [
-            t("widgets.revenue.netRevenueForLastDays", { p0: String(ctx.config.label), span, p2: state.demo ? t("widgets.revenue.sample") : "" }),
-            t("widgets.revenue.nowDaysBefore", { p0: money(state.total, state.currency), span, p2: money(state.previous, state.currency) }),
-            t("widgets.revenue.change2", { p0: up ? "+" : "−", p1: Math.abs(state.change), p2: money(Math.abs(state.total - state.previous), state.currency) }),
+            t("widgets.revenue.netRevenueForLastDays", { p0: label, span, p2: state.demo ? t("widgets.revenue.sample") : "" }),
+            ...(d
+              ? [
+                  t("widgets.revenue.nowDaysBefore", { p0: money(d.total, d.currency), span, p2: money(d.previous, d.currency) }),
+                  t("widgets.revenue.change2", { p0: up ? "+" : "−", p1: Math.abs(d.change), p2: money(Math.abs(d.total - d.previous), d.currency) }),
+                ]
+              : []),
             state.error ? t("widgets.revenue.error", { error: state.error }) : t("widgets.revenue.clickOpenStripeDashboard"),
           ],
         }}
@@ -143,12 +145,9 @@ export default defineWidget({
             S
           </Text>
         </View>
-        <Lines
-          label={state.demo ? `${String(ctx.config.label)} · demo` : `${String(ctx.config.label)} · ${span} d`}
-          value={money(state.total, state.currency)}
-        />
-        <Sparkline values={state.series} width={52} height={spark} color={up ? ui.green : ui.danger} />
-        {mode === "none" ? null : (
+        <Lines label={state.demo ? `${label} · demo` : `${label} · ${span} d`} value={d ? money(d.total, d.currency) : "—"} />
+        <Sparkline values={d?.series ?? []} width={52} height={spark} color={up ? ui.green : ui.danger} />
+        {mode === "none" || !d ? null : (
           <Lines align="end" valueFirst value={`${up ? "▲" : "▼"} ${delta}`} valueColor={up ? ui.green : ui.danger} label={t("widgets.revenue.vsPrevD", { span })} />
         )}
       </Tile>

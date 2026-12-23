@@ -1,16 +1,17 @@
-import { Column, Row, Text, View, store, type Child } from "@tarve/core";
+import { Column, Row, Text, View, type Child } from "@tarve/core";
 import { launch } from "../../../services/windows";
 import { graphql } from "../../../services/online-http";
-import { nextLinkOf, refreshWidget, remoteJson as getJson } from "../../../services/remote";
+import { nextLinkOf, remoteJson as getJson } from "../../../services/remote";
 import { numeric, ui, onWhite } from "../../../theme";
 import { Tile, compactView, compactWidth } from "../../ui";
 import { BrandIcon } from "../../brand-icons";
 import { defineWidget } from "../../types";
-import { Badge, Stat, Title, compact, errorText, refreshNow, registerRefresh, sourceLines } from "./common";
-import { TITLE_ROW, oneRow } from "../finance/shared";
+import { Badge, Stat, Title, compact, refreshNow, sourceLines } from "./common";
+import { TITLE_ROW, oneRow, remote } from "../finance/shared";
 
 import { t, language } from "../../../i18n";
 const API = "https://api.github.com";
+const tokenOf = (c: { token: string }) => String(c.token || "").trim();
 const headers = (token: string) => ({
   Authorization: `Bearer ${token}`,
   Accept: "application/vnd.github+json",
@@ -51,26 +52,13 @@ const github = defineWidget({
   category: "productivity",
   defaultConfig: { token: "" },
   settings: [tokenSetting],
-  setup(ctx) {
-    const state = store({ unread: 7, demo: true, error: "" });
-    const load = async () => {
-      const token = String(ctx.config.token || "").trim();
-      if (!token) {
-        Object.assign(state, { unread: 7, demo: true, error: "" });
-        return;
-      }
-      try {
-        state.unread = await unreadNotifications(token);
-        state.demo = false;
-        state.error = "";
-      } catch (error) {
-        state.error = errorText(error);
-      }
-    };
-    registerRefresh(state, load);
-    refreshWidget(ctx, 2 * 60_000, load, () => !!state.error);
-    return state;
-  },
+  setup: (ctx) =>
+    remote(ctx, {
+      sample: () => 7,
+      load: (c) => (tokenOf(c) ? unreadNotifications(tokenOf(c)) : null),
+      account: tokenOf,
+      minutes: 2,
+    }),
   menu({ state }) {
     return [
       [
@@ -81,16 +69,18 @@ const github = defineWidget({
   },
   View({ state, ctx, preview }) {
     const l = ui.tile.lines;
+    const unread = state.data;
+    const value = unread === null ? "—" : unread > 499 ? "500+" : String(unread);
     const tip = () => [
-      t("widgets.online.github.unreadNotifications", { unread: state.unread }),
+      ...(state.data === null ? [] : [t("widgets.online.github.unreadNotifications", { unread: state.data })]),
       ...sourceLines(state, t("widgets.online.github.githubApiNotifications"), t("widgets.online.github.clickToOpenNotifications"), t("widgets.online.github.enterTokenInSettings")),
     ];
     return (
-      <Tile icon={<BrandIcon brand="github" />} value={state.unread > 499 ? "500+" : String(state.unread)} valueColor={state.unread ? ui.text : ui.muted} onClick={() => launch("https://github.com/notifications")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview} style={{ minWidth: 112 }}>
+      <Tile icon={<BrandIcon brand="github" />} value={value} valueColor={unread ? ui.text : ui.muted} onClick={() => launch("https://github.com/notifications")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview} style={{ minWidth: 112 }}>
         <GithubMark size={18} />
         <Column style={{ flex: 1, gap: l.gap, lineHeight: l.lineHeight }}>
-          <Text size={l.primary} weight={700} color={state.unread ? ui.text : ui.muted} style={numeric}>
-            {state.unread > 499 ? "500+" : String(state.unread)}
+          <Text size={l.primary} weight={700} color={unread ? ui.text : ui.muted} style={numeric}>
+            {value}
           </Text>
           <Text size={l.secondary - 2} color={state.error ? ui.danger : ui.muted}>
             {state.error ? t("widgets.online.github.error") : state.demo ? t("widgets.online.github.unreadDemo") : t("widgets.online.github.unread")}
@@ -111,39 +101,35 @@ const overview = defineWidget({
   defaultConfig: { token: "" },
   settings: [tokenSetting],
   setup(ctx) {
-    const state = store({ login: "", unread: 7, prs: 3, stars: 1284, demo: true, error: "" });
-    const load = async () => {
-      const token = String(ctx.config.token || "").trim();
-      if (!token) {
-        Object.assign(state, { login: "", unread: 7, prs: 3, stars: 1284, demo: true, error: "" });
-        return;
-      }
-      try {
-        const h = headers(token);
-        if (!state.login) state.login = (await getJson<{ login: string }>(`${API}/user`, h, "GitHub")).body.login;
-        const q = encodeURIComponent(`is:pr is:open author:${state.login}`);
-        const [unread, prs, stars] = await Promise.all([
-          unreadNotifications(token),
-          getJson<{ total_count: number }>(`${API}/search/issues?q=${q}&per_page=1`, h, "GitHub").then((r) => r.body.total_count),
-          (async () => {
-            let url: string | null = `${API}/user/repos?per_page=100&affiliation=owner`;
-            let total = 0;
-            for (let page = 0; url && page < 20; page++) {
-              const { body, res } = await getJson<{ stargazers_count: number }[]>(url, h, "GitHub");
-              for (const repo of body) total += repo.stargazers_count;
-              url = nextLinkOf(res);
-            }
-            return total;
-          })(),
-        ]);
-        Object.assign(state, { unread, prs, stars, demo: false, error: "" });
-      } catch (error) {
-        state.error = errorText(error);
-      }
+    /** The login of the token last read: the pull request search names it. */
+    let user: { token: string; login: string } | undefined;
+    const read = async (token: string) => {
+      const h = headers(token);
+      if (user?.token !== token) user = { token, login: (await getJson<{ login: string }>(`${API}/user`, h, "GitHub")).body.login };
+      const { login } = user;
+      const q = encodeURIComponent(`is:pr is:open author:${login}`);
+      const [unread, prs, stars] = await Promise.all([
+        unreadNotifications(token),
+        getJson<{ total_count: number }>(`${API}/search/issues?q=${q}&per_page=1`, h, "GitHub").then((r) => r.body.total_count),
+        (async () => {
+          let url: string | null = `${API}/user/repos?per_page=100&affiliation=owner`;
+          let total = 0;
+          for (let page = 0; url && page < 20; page++) {
+            const { body, res } = await getJson<{ stargazers_count: number }[]>(url, h, "GitHub");
+            for (const repo of body) total += repo.stargazers_count;
+            url = nextLinkOf(res);
+          }
+          return total;
+        })(),
+      ]);
+      return { login, unread, prs, stars };
     };
-    registerRefresh(state, load);
-    refreshWidget(ctx, 5 * 60_000, load, () => !!state.error);
-    return state;
+    return remote(ctx, {
+      sample: () => ({ login: "", unread: 7, prs: 3, stars: 1284 }),
+      load: (c) => (tokenOf(c) ? read(tokenOf(c)) : null),
+      account: tokenOf,
+      minutes: 5,
+    });
   },
   menu({ state }) {
     return [
@@ -155,27 +141,35 @@ const overview = defineWidget({
     ];
   },
   View({ state, ctx, preview }) {
-    const tip = () => [
-      t("widgets.online.github.unreadNotifications2", { p0: state.login || "GitHub", unread: state.unread }),
-      t("widgets.online.github.ofYourPullRequests", { p0: state.prs }),
-      t("widgets.online.github.starsAcrossYourRepositories", { p0: state.stars.toLocaleString(language) }),
-      ...sourceLines(state, t("widgets.online.github.githubApi"), t("widgets.online.github.clickToOpenNotifications"), t("widgets.online.github.enterTokenInSettings")),
-    ];
+    const d = state.data;
+    const tip = () => {
+      const d = state.data;
+      return [
+        ...(d
+          ? [
+              t("widgets.online.github.unreadNotifications2", { p0: d.login || "GitHub", unread: d.unread }),
+              t("widgets.online.github.ofYourPullRequests", { p0: d.prs }),
+              t("widgets.online.github.starsAcrossYourRepositories", { p0: d.stars.toLocaleString(language) }),
+            ]
+          : []),
+        ...sourceLines(state, t("widgets.online.github.githubApi"), t("widgets.online.github.clickToOpenNotifications"), t("widgets.online.github.enterTokenInSettings")),
+      ];
+    };
     return (
-      <Tile icon={<BrandIcon brand="github" />} width={176} value={String(state.unread)} valueColor={state.unread ? ui.blue : ui.muted} onClick={() => launch("https://github.com/notifications")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
+      <Tile icon={<BrandIcon brand="github" />} width={176} value={d ? String(d.unread) : "—"} valueColor={d?.unread ? ui.blue : ui.muted} onClick={() => launch("https://github.com/notifications")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         <Column style={{ flex: 1, gap: 1 }}>
           {/* One row on a 28-32 px tile (oneRow): the mark beside the counts; the login is in the tip. */}
           {oneRow() ? null : (
             <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
               <GithubMark size={14} />
-              <Title text={state.login || "GitHub"} demo={state.demo} error={state.error} />
+              <Title text={d?.login || "GitHub"} demo={state.demo} error={state.error} />
             </Row>
           )}
           <Row style={{ align: "center", gap: 8 }}>
             {oneRow() ? <GithubMark size={14} /> : null}
-            <Stat label="notif." value={String(state.unread)} color={state.unread ? ui.blue : ui.text} />
-            <Stat label="PRs" value={String(state.prs)} />
-            <Stat label="★" value={compact(state.stars)} />
+            <Stat label="notif." value={d ? String(d.unread) : "—"} color={d?.unread ? ui.blue : ui.text} />
+            <Stat label="PRs" value={d ? String(d.prs) : "—"} />
+            <Stat label="★" value={d ? compact(d.stars) : "—"} />
           </Row>
         </Column>
       </Tile>
@@ -228,7 +222,7 @@ function WeekGrid(props: { gap: number; children: Child }) {
 
 const activity = defineWidget({
   type: "online-github-activity",
-  name: "GitHub: atividade",
+  name: t("widgets.online.github.githubActivity"),
   description: t("widgets.online.github.contributionGridForLast"),
   category: "productivity",
   defaultConfig: { token: "", weeks: "16" },
@@ -245,38 +239,31 @@ const activity = defineWidget({
       ],
     },
   ],
-  setup(ctx) {
-    const state = store({ login: "", days: demoDays(), total: 1432, demo: true, error: "" });
-    const load = async () => {
-      const token = String(ctx.config.token || "").trim();
-      if (!token) {
-        Object.assign(state, { login: "", days: demoDays(), total: 1432, demo: true, error: "" });
-        return;
-      }
-      try {
-        const data = await graphql<{
-          viewer: {
-            login: string;
-            contributionsCollection: {
-              contributionCalendar: { totalContributions: number; weeks: { contributionDays: { contributionCount: number; date: string }[] }[] };
-            };
-          };
-        }>(`${API}/graphql`, CALENDAR, {}, headers(token), "GitHub");
-        const cal = data.viewer.contributionsCollection.contributionCalendar;
-        const days = cal.weeks.flatMap((w) => w.contributionDays.map((d) => ({ count: d.contributionCount, date: d.date })));
-        Object.assign(state, { login: data.viewer.login, days, total: cal.totalContributions, demo: false, error: "" });
-      } catch (error) {
-        state.error = errorText(error);
-      }
-    };
-    registerRefresh(state, load);
-    refreshWidget(ctx, 30 * 60_000, load, () => !!state.error);
-    return state;
-  },
+  setup: (ctx) =>
+    remote(ctx, {
+      sample: () => ({ login: "", days: demoDays(), total: 1432 }),
+      load: (c) =>
+        tokenOf(c)
+          ? graphql<{
+              viewer: {
+                login: string;
+                contributionsCollection: {
+                  contributionCalendar: { totalContributions: number; weeks: { contributionDays: { contributionCount: number; date: string }[] }[] };
+                };
+              };
+            }>(`${API}/graphql`, CALENDAR, {}, headers(tokenOf(c)), "GitHub").then((data) => {
+              const cal = data.viewer.contributionsCollection.contributionCalendar;
+              const days = cal.weeks.flatMap((w) => w.contributionDays.map((d) => ({ count: d.contributionCount, date: d.date })));
+              return { login: data.viewer.login, days, total: cal.totalContributions };
+            })
+          : null,
+      account: tokenOf,
+      minutes: 30,
+    }),
   menu({ state }) {
     return [
       [
-        { label: t("widgets.online.github.openProfile"), icon: "chevron-right", onSelect: () => launch(`https://github.com/${state.login}`) },
+        { label: t("widgets.online.github.openProfile"), icon: "chevron-right", onSelect: () => launch(`https://github.com/${state.data?.login ?? ""}`) },
         { label: t("widgets.online.github.refreshNow"), icon: "download", onSelect: () => refreshNow(state) },
       ],
     ];
@@ -288,7 +275,8 @@ const activity = defineWidget({
     const fit = compactView(preview) ? Math.max(1, Math.floor((compactWidth() + gap) / (cell + gap))) : Infinity;
     const weeks = Math.min(fit, Math.max(4, Math.min(26, Number(ctx.config.weeks) || 16)));
     // Align the grid on weeks (Sunday first, like GitHub): pad the last column after today.
-    const days = state.days;
+    const data = state.data;
+    const days = data?.days ?? [];
     const lastDow = days.length ? new Date(`${days[days.length - 1]!.date}T12:00:00`).getDay() : 6;
     const tail = 6 - lastDow;
     const shown = days.slice(Math.max(0, days.length - (weeks * 7 - tail)));
@@ -315,13 +303,17 @@ const activity = defineWidget({
     return (
       <Tile
         padding={{ left: 8, right: 10 }}
-        onClick={() => launch(state.login ? `https://github.com/${state.login}` : "https://github.com")}
+        onClick={() => launch(data?.login ? `https://github.com/${data.login}` : "https://github.com")}
         tip={{
           id: `tip:${ctx.instanceId}`,
           lines: () => [
-            t("widgets.online.github.currentStreakWithContributions", { count: streak }),
-            t("widgets.online.github.contributionsInLast12", { p0: state.total.toLocaleString(language) }),
-            t("widgets.online.github.gridLastWeeksStronger", { weeks }),
+            ...(data
+              ? [
+                  t("widgets.online.github.currentStreakWithContributions", { count: streak }),
+                  t("widgets.online.github.contributionsInLast12", { p0: data.total.toLocaleString(language) }),
+                  t("widgets.online.github.gridLastWeeksStronger", { weeks }),
+                ]
+              : []),
             ...sourceLines(state, t("widgets.online.github.githubApiContributionscollection"), t("widgets.online.github.clickToOpenYour"), t("widgets.online.github.enterTokenInSettings")),
           ],
         }}
@@ -330,10 +322,10 @@ const activity = defineWidget({
         <WeekGrid gap={gap}>{columns}</WeekGrid>
         <Column style={{ gap: l.gap, lineHeight: l.lineHeight }}>
           <Text size={l.primary} weight={700} color={streak ? ui.green : ui.muted} style={numeric}>
-            {t("widgets.online.github.days", { count: streak })}
+            {data ? t("widgets.online.github.days", { count: streak }) : "—"}
           </Text>
           <Text size={l.secondary - 2} color={state.error ? ui.danger : ui.muted}>
-            {state.error ? t("widgets.online.github.error") : t("widgets.online.github.thisYear", { p0: compact(state.total), p1: state.demo ? " · demo" : "" })}
+            {state.error ? t("widgets.online.github.error") : data ? t("widgets.online.github.thisYear", { p0: compact(data.total), p1: state.demo ? " · demo" : "" }) : ""}
           </Text>
         </Column>
       </Tile>

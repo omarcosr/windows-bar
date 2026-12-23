@@ -10,7 +10,7 @@ import { fullForm } from "./form";
 import { formatDatePicture } from "../native/locale-format";
 import { tileDragProps } from "../dock/state";
 
-import { t } from "../i18n";
+import { t, language } from "../i18n";
 /**
  * The graphite card every dock widget sits on. Its content is one row, centred vertically, padded
  * 10 px on both sides (8 px on the left when it starts with a round icon or ring: `lead="round"`).
@@ -292,7 +292,7 @@ export function DayMark(props: { now?: Date }) {
   return (
     <View style={{ align: "center", gap: 0 }}>
       <Text size={9} weight={700} color={ui.red} style={{ lineHeight: 1.1, textTransform: "uppercase" }}>
-        {formatDatePicture(now, "ddd").replace(/\.$/, "")}
+        {formatDatePicture(now, "ddd", language).replace(/\.$/, "")}
       </Text>
       <Text size={16} weight={700} color={ui.text} style={{ ...numeric, lineHeight: 1.1 }}>
         {String(now.getDate())}

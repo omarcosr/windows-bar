@@ -17,6 +17,8 @@ export const status = store({
   muted: false,
   hasBattery: false,
   battery: 0,
+  /** On mains (the taskbar draws its charging glyph); `charging`: the battery takes charge. */
+  plugged: false,
   charging: false,
   language: "",
   layout: "",
@@ -33,7 +35,7 @@ function assign(next: Partial<typeof status>) {
 
 function refreshBattery() {
   const power = powerStatus();
-  assign({ hasBattery: power.hasBattery, battery: power.percent, charging: power.charging });
+  assign({ hasBattery: power.hasBattery, battery: power.percent, plugged: power.plugged, charging: power.charging });
 }
 
 let networkReads = 0;

@@ -11,7 +11,7 @@ export const system = store({
   ramUsedGb: 0,
   ramTotalGb: 0,
   cpuHistory: [] as number[],
-  battery: { hasBattery: false, percent: 0, charging: false },
+  battery: { hasBattery: false, percent: 0, plugged: false, charging: false },
 });
 
 cpuUsage(); // prime the first delta
@@ -30,7 +30,7 @@ export const systemPoller = createPoller(1500, () => {
 function readBattery() {
   const power = powerStatus();
   const b = system.battery;
-  if (power.percent !== b.percent || power.charging !== b.charging || power.hasBattery !== b.hasBattery) system.battery = power;
+  if (power.percent !== b.percent || power.plugged !== b.plugged || power.charging !== b.charging || power.hasBattery !== b.hasBattery) system.battery = power;
 }
 
 /**

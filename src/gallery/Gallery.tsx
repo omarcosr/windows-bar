@@ -1,4 +1,4 @@
-import { setDarkCards } from "../widgets/form";
+import { setDarkCards, setFullForm } from "../widgets/form";
 import { Column, Image, Pressable, Row, Scroll, Text, Theme, TitleBar, View, Window, darkTheme, store, type VNode } from "@tarve/core";
 import appIcon from "../../assets/icon.png";
 import { config } from "../config";
@@ -94,6 +94,8 @@ function NavGroup(props: { title: string; pages: GalleryPage[] }) {
 
 export function GalleryView() {
   setDarkCards(true);
+  // The previews are drawn in full, whatever form the dock gives its widgets (see widgets/form.ts).
+  setFullForm(true);
   const page = PAGES[gallery.page];
   const End = page.end;
   return (

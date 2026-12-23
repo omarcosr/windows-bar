@@ -7,8 +7,9 @@ import { defineWidget } from "../../types";
 import { launch } from "../../../services/windows";
 import { every, onClock, type ClockUnit } from "../../../services/clock";
 
+import { monthName } from "../clocks/shared";
+
 import { t, formatDecimal } from "../../../i18n";
-const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const DAY_MS = 86_400_000;
 const METER = 5;
 
@@ -144,7 +145,7 @@ export const monthProgress = defineWidget({
         preview={preview}
         style={String(ctx.config.style)}
         tip={[t("widgets.productivity.progress.dayOf", { p0: d.getDate(), days }), left === 0 ? t("widgets.productivity.progress.lastDayOfMonth") : t("widgets.productivity.progress.dayLeft", { count: left })]}
-        title={`${MONTHS[d.getMonth()]![0]!.toUpperCase()}${MONTHS[d.getMonth()]!.slice(1)} ${d.getFullYear()}`}
+        title={`${monthName(d)} ${d.getFullYear()}`}
         detail={t("widgets.productivity.progress.dayOf2", { p0: d.getDate(), days, p2: left === 0 ? t("widgets.productivity.progress.lastDay") : t("widgets.productivity.progress.left", { left }) })}
         value={value}
         color={ui.green}

@@ -120,7 +120,7 @@ export async function updateNow(): Promise<void> {
  */
 let checkedOnce = false;
 async function scheduledCheck() {
-  const probe = await remoteGet(UPDATE_URL, {}, "Atualização").catch(() => null);
+  const probe = await remoteGet(UPDATE_URL, {}, "Update").catch(() => null);
   if (probe?.notModified && checkedOnce && !updater.error) {
     updater.checkedAt = Date.now();
     return;

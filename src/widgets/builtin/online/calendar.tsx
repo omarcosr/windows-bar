@@ -4,17 +4,20 @@ import { parseIcs, type CalendarEvent } from "../../../services/online-ical";
 import { ui } from "../../../theme";
 import { Dot, Tile , DayMark } from "../../ui";
 import { defineWidget } from "../../types";
-import { errorText, refreshNow, registerRefresh } from "./common";
+import { errorText, refreshNow } from "./common";
 import { nextBoundary, onClock, type ClockSubscription } from "../../../services/clock";
-import { refreshWidget, remoteGet } from "../../../services/remote";
+import { remoteGet } from "../../../services/remote";
+import { remote } from "../finance/shared";
 
 import { t as tr, language } from "../../../i18n";
 const DAY = 86_400_000;
 const line = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const;
 
+const timeFormat = new Intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" });
+
+/** "14:30" / "2:30 PM". */
 function hhmm(t: number) {
-  const d = new Date(t);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  return timeFormat.format(t);
 }
 
 function startOfDay(t: number) {
@@ -41,7 +44,30 @@ function demoEvents(): CalendarEvent[] {
     const start = Math.round((now + minsFromNow * 60_000) / 300_000) * 300_000;
     return { uid: title, title, location: "", start, end: start + length * 60_000, allDay: false };
   };
-  return [at(25, 30, tr("widgets.online.calendar.teamDaily")), at(150, 60, tr("widgets.online.calendar.designReview")), at(60 * 22, 45, "1:1 com a gestora")];
+  return [at(25, 30, tr("widgets.online.calendar.teamDaily")), at(150, 60, tr("widgets.online.calendar.designReview")), at(60 * 22, 45, tr("widgets.online.calendar.oneOnOne"))];
+}
+
+/** The next 8 days of the calendars read; `failed`: why one of them could not be read. */
+interface Agenda {
+  events: CalendarEvent[];
+  failed: string;
+}
+
+async function agenda(urls: string[]): Promise<Agenda> {
+  const from = startOfDay(Date.now());
+  const to = from + 8 * DAY;
+  const results = await Promise.allSettled(
+    urls.map(async (url) => {
+      const res = await remoteGet(url, { Accept: "text/calendar" }, "iCal");
+      if (!res.ok) throw new Error(`iCal ${res.status}`);
+      return parseIcs(res.text, from, to);
+    }),
+  );
+  const events = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed && events.length === 0) throw failed.reason;
+  events.sort((a, b) => a.start - b.start);
+  return { events, failed: failed ? errorText(failed.reason) : "" };
 }
 
 function urlsOf(value: string) {
@@ -71,42 +97,26 @@ export default defineWidget({
   setup(ctx) {
     let clock: ClockSubscription | undefined;
     const state = store({
-      events: demoEvents(),
-      time: Date.now(),
-      demo: true,
+      data: null as Agenda | null,
+      demo: false,
       error: "",
+      time: Date.now(),
       /** Read by every render (new events, settings): re-plans the wake for what it now shows. */
       get now(): number {
         clock?.update();
         return this.time;
       },
     });
-    const load = async () => {
-      const urls = urlsOf(String(ctx.config.urls || ""));
-      if (!urls.length) {
-        Object.assign(state, { events: demoEvents(), demo: true, error: "" });
-        return;
-      }
-      const from = startOfDay(Date.now());
-      const to = from + 8 * DAY;
-      const results = await Promise.allSettled(
-        urls.map(async (url) => {
-          const res = await remoteGet(url, { Accept: "text/calendar" }, "iCal");
-          if (!res.ok) throw new Error(`iCal ${res.status}`);
-          return parseIcs(res.text, from, to);
-        }),
-      );
-      const events = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-      const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
-      if (failed && events.length === 0) {
-        state.error = errorText(failed.reason);
-        return;
-      }
-      events.sort((a, b) => a.start - b.start);
-      Object.assign(state, { events, demo: false, error: failed ? errorText(failed.reason) : "" });
-    };
-    registerRefresh(state, load);
-    refreshWidget(ctx, 15 * 60_000, load, () => !!state.error);
+    remote(
+      ctx,
+      {
+        sample: () => ({ events: demoEvents(), failed: "" }),
+        load: (c) => (urlsOf(String(c.urls || "")).length ? agenda(urlsOf(String(c.urls || ""))) : null),
+        account: (c) => urlsOf(String(c.urls || "")),
+        minutes: 15,
+      },
+      state,
+    );
     // The line under the title (howSoon) moves on the shared clock only when its text changes: the
     // rounded minutes ("em 25 min", "em 2 h 10"), the 15 min "soon" colour, the start ("agora"),
     // the end (next event) and midnight ("amanhã" -> today), not on a 30 s check.
@@ -116,7 +126,7 @@ export default defineWidget({
       const at = (t: number) => {
         if (t > now && t < next) next = t;
       };
-      const e = state.events.find((e) => e.end > now && (ctx.config.showAllDay || !e.allDay));
+      const e = state.data?.events.find((e) => e.end > now && (ctx.config.showAllDay || !e.allDay));
       if (e) {
         at(e.end);
         if (!e.allDay && e.start > now) {
@@ -133,14 +143,16 @@ export default defineWidget({
   },
   menu({ state }) {
     const today = startOfDay(Date.now());
-    const todays = state.events.filter((e) => e.start < today + DAY && e.end > today);
+    const todays = (state.data?.events ?? []).filter((e) => e.start < today + DAY && e.end > today);
     return [
       todays.length
         ? todays.map((e) => ({
             label: `${e.allDay ? tr("widgets.online.calendar.allDay") : hhmm(e.start)} · ${e.title}${e.location ? ` (${e.location})` : ""}`,
             onSelect: () => launch("outlookcal:"),
           }))
-        : [{ label: tr("widgets.online.calendar.noEventsToday"), onSelect: () => {} }],
+        : state.data
+          ? [{ label: tr("widgets.online.calendar.noEventsToday"), onSelect: () => {} }]
+          : [],
       [
         { label: tr("widgets.online.calendar.openCalendar"), icon: "chevron-right", onSelect: () => launch("outlookcal:") },
         { label: tr("widgets.online.calendar.refreshNow"), icon: "download", onSelect: () => refreshNow(state) },
@@ -149,27 +161,30 @@ export default defineWidget({
   },
   View({ state, ctx, preview }) {
     const now = state.now;
+    const read = state.data;
+    const events = read?.events ?? [];
+    const error = state.error || read?.failed || "";
     const tip = () => {
-      const upcoming = state.events.filter((e) => e.end > now && (ctx.config.showAllDay || !e.allDay)).slice(0, 4);
+      const upcoming = events.filter((e) => e.end > now && (ctx.config.showAllDay || !e.allDay)).slice(0, 4);
       return [
-        ...(upcoming.length ? upcoming.map((e) => `${e.allDay ? tr("widgets.online.calendar.allDay") : hhmm(e.start)} · ${e.title}${e.location ? ` (${e.location})` : ""}`) : [tr("widgets.online.calendar.noEventsInNext")]),
-        state.demo ? tr("widgets.online.calendar.sampleDataEnterIcal") : state.error ? tr("widgets.online.calendar.couldntRead", { error: state.error }) : tr("widgets.online.calendar.sourceYourIcalCalendars"),
+        ...(upcoming.length ? upcoming.map((e) => `${e.allDay ? tr("widgets.online.calendar.allDay") : hhmm(e.start)} · ${e.title}${e.location ? ` (${e.location})` : ""}`) : read ? [tr("widgets.online.calendar.noEventsInNext")] : []),
+        state.demo ? tr("widgets.online.calendar.sampleDataEnterIcal") : error ? tr("widgets.online.calendar.couldntRead", { error }) : tr("widgets.online.calendar.sourceYourIcalCalendars"),
         tr("widgets.online.calendar.clickToOpenCalendar"),
       ];
     };
-    const next = state.events.find((e) => e.end > now && (ctx.config.showAllDay || !e.allDay));
+    const next = events.find((e) => e.end > now && (ctx.config.showAllDay || !e.allDay));
     const l = ui.tile.lines;
     const soon = next && !next.allDay && next.start - now < 15 * 60_000;
     return (
       <Tile icon={<DayMark />} width={184} onClick={() => launch("outlookcal:")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
-        <Dot color={state.error ? ui.danger : soon ? ui.orange : ui.blue} size={8} />
+        <Dot color={error ? ui.danger : soon ? ui.orange : ui.blue} size={8} />
         <Column style={{ flex: 1, gap: l.gap }}>
           <Text size={l.primary} weight={600} color={ui.text} style={{ ...line, lineHeight: l.lineHeight }}>
-            {next ? next.title : tr("widgets.online.calendar.noEvents")}
+            {next ? next.title : read ? tr("widgets.online.calendar.noEvents") : "—"}
           </Text>
           <Text size={l.secondary - 1} color={soon ? ui.orange : ui.muted} style={{ ...line, lineHeight: l.lineHeight }}>
-            {next ? howSoon(next, now) : tr("widgets.online.calendar.inNext7Days")}
-            {state.demo ? " · demo" : state.error ? tr("widgets.online.calendar.error") : ""}
+            {next ? howSoon(next, now) : read ? tr("widgets.online.calendar.inNext7Days") : ""}
+            {state.demo ? " · demo" : error ? tr("widgets.online.calendar.error") : ""}
           </Text>
         </Column>
       </Tile>

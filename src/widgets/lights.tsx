@@ -6,7 +6,7 @@ import type { RGB } from "../services/main-colour";
 import { coverColour, iconColour } from "../services/picture-color";
 import { dockVertical } from "../services/taskbar-prefs";
 import { devicePx, ui } from "../theme";
-import { desktop } from "../services/windows";
+import { desktop, flashing } from "../services/windows";
 import { spreading, whenPointerGone } from "./magnify";
 
 /** The lights of the "light" bar: the app in front, the music and the pointer each cast one from its top edge. */
@@ -160,7 +160,7 @@ export function PointerLight() {
   if (!lightBar() || !config.pointerLight || dockVertical()) return null;
   // On the app in front that app's light is there already: both together reach further than either.
   const front = desktop.apps.find((a) => a.key === desktop.activeKey);
-  const lit = !!config.appLight && !spreading() && !!pointer.app && pointer.app === front?.key && !front.windows.some((w) => desktop.flashing.includes(Number(w.hwnd)));
+  const lit = !!config.appLight && !spreading() && !!pointer.app && pointer.app === front?.key && !front.windows.some((w) => flashing(Number(w.hwnd)));
   return (
     <View
       style={{

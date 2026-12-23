@@ -817,9 +817,14 @@ export function cpuUsage(): number {
 
 const powerBuf = new Uint8Array(12);
 
-export function powerStatus(): { hasBattery: boolean; percent: number; charging: boolean } {
+/**
+ * SYSTEM_POWER_STATUS: `plugged` is ACLineStatus 1 (on mains), `charging` BatteryFlag's bit 8, clear
+ * on mains once the battery is full or held at a charge limit. BatteryFlag 255 is "unknown", 128 "no battery".
+ */
+export function powerStatus(): { hasBattery: boolean; percent: number; plugged: boolean; charging: boolean } {
   K.GetSystemPowerStatus(powerBuf);
   const flag = powerBuf[1]!;
   const percent = powerBuf[2]!;
-  return { hasBattery: flag !== 128 && flag !== 255 && percent !== 255, percent, charging: powerBuf[0] === 1 };
+  const hasBattery = flag !== 128 && flag !== 255 && percent !== 255;
+  return { hasBattery, percent, plugged: powerBuf[0] === 1, charging: hasBattery && (flag & 8) !== 0 };
 }

@@ -6,7 +6,7 @@ import { FluentGlyph } from "../menu/dock-menu";
 import { taskbarPrefs } from "../services/taskbar-prefs";
 import { mountWidget } from "../widgets/host";
 import { allWidgets, getWidget } from "../widgets/registry";
-import { activeSettings, editWidgetSettings, setSetting, widgetSettings } from "../widgets/settings";
+import { activeSettings, confirmSetting, editWidgetSettings, setSetting, typeSetting, widgetSettings } from "../widgets/settings";
 import { categoryLabels, type WidgetCategory, type WidgetDefinition, type WidgetSetting } from "../widgets/types";
 import { Button, CARD, Card, ChoiceSetting, GlyphButton, lit, Setting, SOFT, ToggleSetting, unlit, WELL, WideSetting } from "./kit";
 
@@ -72,9 +72,19 @@ function WidgetPanel(props: { instance: WidgetInstance }) {
           return <ChoiceSetting key={s.key} id={`${instance.id}-${s.key}`} label={s.label} description={s.description} value={String(value ?? "")} options={s.options} onChange={change} />;
         }
         if (s.kind === "text") {
+          const confirm = () => confirmSetting(widget!.ctx, s.key);
           return (
             <WideSetting key={s.key} label={s.label} description={s.description}>
-              <Input type={s.secret ? "password" : "text"} aria-label={s.label} value={String(value ?? "")} placeholder={s.placeholder} onChange={change} style={{ width: "100%" }} />
+              <Input
+                type={s.secret ? "password" : "text"}
+                aria-label={s.label}
+                value={String(value ?? "")}
+                placeholder={s.placeholder}
+                onChange={(v) => typeSetting(widget!.ctx, s.key, v)}
+                onBlur={confirm}
+                onSubmit={confirm}
+                style={{ width: "100%" }}
+              />
             </WideSetting>
           );
         }
@@ -153,6 +163,8 @@ function Preview(props: { definition: WidgetDefinition }) {
   const scale = Math.min(1, SHOT_WIDTH / (previewWidths[definition.type] ?? 1));
   return (
     <View
+      // A picture: nothing in it takes the pointer, so a preview never reaches an app, a tray icon or the system.
+      inert
       onSize={({ borderBox }) => {
         if (Math.abs((previewWidths[definition.type] ?? 0) - borderBox.width) > 0.5) previewWidths[definition.type] = borderBox.width;
       }}

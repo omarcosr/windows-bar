@@ -48,7 +48,7 @@ export default defineWidget({
   },
   View({ ctx, preview }) {
     return (
-      <HoverTip id={`tip:${ctx.instanceId}`} tip={() => ["Executar (Win+R)", t("widgets.launcher.commands.typeProgramFolderOr"), t("widgets.launcher.commands.mostUsedAppsOn")]} disabled={preview}>
+      <HoverTip id={`tip:${ctx.instanceId}`} tip={() => [t("widgets.launcher.commands.runWinR"), t("widgets.launcher.commands.typeProgramFolderOr"), t("widgets.launcher.commands.mostUsedAppsOn")]} disabled={preview}>
       <Tile padding={{ left: 10, right: ctx.config.showLabel ? 12 : 10 }} onClick={preview ? undefined : openRunDialog}>
         <Glyph code={fluentGlyph.command} size={18} />
         {ctx.config.showLabel ? (

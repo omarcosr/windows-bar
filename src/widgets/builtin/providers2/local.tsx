@@ -10,7 +10,7 @@ import { defineWidget, type WidgetContext } from "../../types";
 import { Badge } from "../finance/shared";
 import { StatusLine, demo, rowGap, short, showsData, tight, tone, whenLabel } from "../ai/shared";
 
-import { t, language, formatDecimal } from "../../../i18n";
+import { t, language } from "../../../i18n";
 // ---------------------------------------------------------------- Gemini CLI
 
 /** Re-renders exactly when a shown "renova em" label changes (the shared clock, like ai/shared's ticker). */
@@ -110,6 +110,8 @@ const geminiWidget = defineWidget({
 
 // ---------------------------------------------------------------- OpenCode plan (5 h + 7 days + top model)
 
+const dollars = new Intl.NumberFormat(language, { style: "currency", currency: "USD" });
+
 function UsageLine(props: { label: string; tokens: number; cost: number }) {
   return (
     <Row style={{ align: "center", gap: 6 }}>
@@ -120,7 +122,7 @@ function UsageLine(props: { label: string; tokens: number; cost: number }) {
         {tokensLabel(props.tokens)}
       </Text>
       <Text size={10} color={ui.muted} style={{ ...numeric, ...tight() }}>
-        {props.cost > 0 ? `US$ ${formatDecimal(props.cost, 2)}` : ""}
+        {props.cost > 0 ? dollars.format(props.cost) : ""}
       </Text>
     </Row>
   );
@@ -142,8 +144,8 @@ const opencodePlan = defineWidget({
     const u = preview ? demo.opencode() : aiUsage.opencode;
     const top = u.top[0];
     const tip = () => [
-      t("widgets.providers2.local.opencodeLast5H", { p0: u.tokens5h.toLocaleString(language), p1: u.cost5h > 0 ? ` · US$ ${u.cost5h.toFixed(2)}` : "" }),
-      t("widgets.providers2.local.last7DaysTokens", { p0: u.tokens7d.toLocaleString(language), p1: u.cost7d > 0 ? ` · US$ ${u.cost7d.toFixed(2)}` : "", messages7d: u.messages7d }),
+      t("widgets.providers2.local.opencodeLast5H", { p0: u.tokens5h.toLocaleString(language), p1: u.cost5h > 0 ? ` · ${dollars.format(u.cost5h)}` : "" }),
+      t("widgets.providers2.local.last7DaysTokens", { p0: u.tokens7d.toLocaleString(language), p1: u.cost7d > 0 ? ` · ${dollars.format(u.cost7d)}` : "", messages7d: u.messages7d }),
       ...(top ? [t("widgets.providers2.local.mostUsedModelOf", { model: top.model, share: top.share })] : []),
       t("widgets.providers2.local.costIsWhatOpencode"),
       preview ? t("widgets.providers2.local.sampleData") : t("widgets.providers2.local.sourceOpencodeLocalDatabase", { p0: u.updated ? t("widgets.providers2.local.read", { p0: whenLabel(u.updated) }) : "" }),

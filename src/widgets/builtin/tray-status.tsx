@@ -8,6 +8,7 @@ import { ui, veil } from "../../theme";
 import { Tile } from "../ui";
 import { HoverTip } from "../../menu/hover-tip";
 import { defineWidget } from "../types";
+import { Plug } from "./hardware/shared";
 
 import { t } from "../../i18n";
 /*
@@ -58,7 +59,18 @@ const CHARGING = [0xe85a, 0xe85b, 0xe85c, 0xe85d, 0xe85e, 0xe85f, 0xe860, 0xe861
 
 function BatteryGlyph() {
   const step = Math.round(Math.max(0, Math.min(100, status.battery)) / 10);
-  return <Glyph code={(status.charging ? CHARGING : BATTERY)[step]!} />;
+  if (status.charging) return <Glyph code={CHARGING[step]!} />;
+  if (!status.plugged) return <Glyph code={BATTERY[step]!} />;
+  // On mains without charging (full, or held at a charge limit) Windows 11 draws a plug over the battery's
+  // top edge, a glyph of its tray's private font (SysBatt Fluent Icons) that Segoe Fluent Icons lacks.
+  return (
+    <View style={{ position: "relative", width: SIZE, height: SIZE }}>
+      <Glyph code={BATTERY[step]!} />
+      <View style={{ position: "absolute", left: 4.5, top: 0 }}>
+        <Plug size={7} color={ui.text} />
+      </View>
+    </View>
+  );
 }
 
 function networkTip() {
@@ -77,7 +89,9 @@ function volumeTip() {
 
 function batteryTip() {
   const pct = Math.round(status.battery);
-  return [status.charging ? t("widgets.trayStatus.batteryAvailablePluggedIn", { pct }) : t("widgets.trayStatus.batteryRemaining", { pct })];
+  if (!status.plugged) return [t("widgets.trayStatus.batteryRemaining", { pct })];
+  if (status.charging) return [t("widgets.trayStatus.batteryAvailablePluggedIn", { pct })];
+  return [pct >= 100 ? t("widgets.trayStatus.batteryPluggedInCharged", { pct }) : t("widgets.trayStatus.batteryPluggedInNotCharging", { pct })];
 }
 
 /** The speaker's dock node, where the wheel changes the volume. */

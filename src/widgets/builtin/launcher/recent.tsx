@@ -67,7 +67,7 @@ export default defineWidget({
             </Text>
             <Row>
               <Text size={lines.secondary} color={ui.muted} style={{ lineHeight: lines.lineHeight }}>
-                {preview ? "12 itens" : t("widgets.launcher.recent.filesAndFolders")}
+                {preview ? t("widgets.launcher.recent.items", { count: 12 }) : t("widgets.launcher.recent.filesAndFolders")}
               </Text>
             </Row>
           </Column>

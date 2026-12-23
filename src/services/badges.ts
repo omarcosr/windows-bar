@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { onWatchChange } from "../native/shell-events";
 import { acquireTaskbarHost, overlays } from "./taskbar-host";
 import { acquireExplorerButtons, explorerStateFor } from "./explorer-buttons";
+import { taskbarPrefs } from "./taskbar-prefs";
 import { openReadonly } from "../runtime/sqlite";
 import type { ReadonlyDatabase } from "../runtime/sqlite";
 
@@ -95,9 +96,12 @@ const countText = (n: number) => (n > 99 ? "99+" : String(n));
 
 /**
  * The badge to draw on the button of app `exe` grouped as `key` (its AppUserModelID key or program)
- * holding `windows`, or undefined. Reads stores, so the icon follows changes.
+ * holding `windows`, `whole` when those are all of the app's windows, or undefined, as while Windows
+ * shows no badges (TaskbarBadges). Reads stores, so the icon follows changes.
  */
-export function badgeFor(exe: string, key: string, windows: readonly number[]): Badge | undefined {
+export function badgeFor(exe: string, key: string, windows: readonly number[], whole: boolean): Badge | undefined {
+  if (!taskbarPrefs.badges) return undefined;
+  // A badge notification is the app's: Windows shows it on each of the app's buttons.
   const family = packageFamilyOf(exe);
   if (family) {
     const value = Object.entries(packageBadges).find(([key]) => key.toLowerCase() === family.toLowerCase())?.[1];
@@ -106,7 +110,8 @@ export function badgeFor(exe: string, key: string, windows: readonly number[]): 
   // SetOverlayIcon names a window: the badge shows on the button that holds it.
   const overlay = windows.map((hwnd) => overlays[String(hwnd)]).find((o) => o);
   if (overlay) return { text: "", image: overlay.image };
-  // Apps started before the dock badge Explorer's button only: take the count from there.
-  const badge = explorerStateFor(key)?.badge;
+  // Apps started before the dock badge Explorer's button only: take the count from there. Its
+  // button names the app, not the window, so it is not one window's out of several.
+  const badge = whole ? explorerStateFor(key)?.badge : undefined;
   return badge !== undefined ? { text: badge, image: "" } : undefined;
 }

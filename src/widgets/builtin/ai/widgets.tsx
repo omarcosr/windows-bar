@@ -62,7 +62,8 @@ const claude = defineWidget({
   category: "productivity",
   defaultConfig: {},
   setup(ctx) {
-    ctx.onDispose(claudePoller.acquire());
+    // A gallery preview shows sample data (demo): it reads no credentials and calls no service.
+    if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(claudePoller.acquire());
     return ticker(ctx);
   },
   hidden: () => aiUsage.claude.status === "missing",
@@ -110,8 +111,10 @@ const claudePlan = defineWidget({
   category: "productivity",
   defaultConfig: {},
   setup(ctx) {
-    ctx.onDispose(claudePoller.acquire());
-    ctx.onDispose(claudeModelsPoller.acquire());
+    if (!ctx.instanceId.startsWith("preview:")) {
+      ctx.onDispose(claudePoller.acquire());
+      ctx.onDispose(claudeModelsPoller.acquire());
+    }
     return ticker(ctx);
   },
   hidden: () => aiUsage.claude.status === "missing",
@@ -172,7 +175,7 @@ const codex = defineWidget({
   category: "productivity",
   defaultConfig: {},
   setup(ctx) {
-    ctx.onDispose(codexPoller.acquire());
+    if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(codexPoller.acquire());
     return ticker(ctx);
   },
   hidden: () => aiUsage.codex.status === "missing",
@@ -235,7 +238,7 @@ const opencode = defineWidget({
     },
   ],
   setup(ctx) {
-    ctx.onDispose(opencodePoller.acquire());
+    if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(opencodePoller.acquire());
     return {};
   },
   hidden: () => aiUsage.opencode.status === "missing",
@@ -271,7 +274,7 @@ const opencode = defineWidget({
           </>
         ) : (
         <Column style={{ flex: 1, gap: 2 }}>
-          <Header brand="opencode" right={showsData(u) ? (week ? "7 dias" : "5 h") : ""} />
+          <Header brand="opencode" right={showsData(u) ? (week ? t("widgets.ai.widgets.sevenDays") : "5 h") : ""} />
           {showsData(u) ? (
             <Row style={{ align: "end", gap: 6, ...tight() }}>
               <Text size={12} weight={700} color={ui.text} style={numeric}>
@@ -337,9 +340,11 @@ const limits = defineWidget({
     { kind: "choice", key: "secondWindow", label: t("widgets.ai.widgets.secondLineWindow"), options: windowOptions },
   ],
   setup(ctx) {
-    ctx.onDispose(claudePoller.acquire());
-    ctx.onDispose(codexPoller.acquire());
-    if (ctx.config.first === "gemini" || ctx.config.second === "gemini") ctx.onDispose(geminiPoller.acquire());
+    if (!ctx.instanceId.startsWith("preview:")) {
+      ctx.onDispose(claudePoller.acquire());
+      ctx.onDispose(codexPoller.acquire());
+      if (ctx.config.first === "gemini" || ctx.config.second === "gemini") ctx.onDispose(geminiPoller.acquire());
+    }
     return ticker(ctx);
   },
   hidden: ({ ctx }) =>

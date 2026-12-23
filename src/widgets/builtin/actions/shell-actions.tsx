@@ -10,7 +10,7 @@ const settingsItem = (label: string, uri: string) => ({ label, icon: fluent(G.se
 /** Light/dark mode, written and announced as Settings > Personalization > Colors does. */
 export const theme = defineWidget({
   type: "actions-theme",
-  name: "Modo claro/escuro",
+  name: t("widgets.actions.shellActions.lightDarkMode"),
   description: t("widgets.actions.shellActions.switchesWindowsAndApps"),
   category: "system",
   defaultConfig: {},

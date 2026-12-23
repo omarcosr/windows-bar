@@ -17,6 +17,11 @@ export interface Revenue {
   /** Gross revenue per day (same buckets), when the provider exposes it. */
   gross?: number[];
   currency: string;
+  /**
+   * Set when paging stopped at its bound before the window's start: the local midnight (epoch ms)
+   * of the first day read in full. The days before it hold only part of their revenue, or none.
+   */
+  completeFrom?: number;
 }
 
 export interface Quote {
@@ -43,7 +48,16 @@ export type Period = "7d" | "30d" | "month" | "prevmonth" | "90d" | "365d";
 /** What a revenue change compares against: the equal period before it or the same days a year earlier. */
 export type CompareTo = "previous" | "year";
 
-export const periodLabels: Record<Period, string> = { "7d": "7 dias", "30d": "30 dias", month: tr("services.financeProviders.thisMonth"), prevmonth: tr("services.financeProviders.lastMonth"), "90d": "90 dias", "365d": "12 meses" };
+const spanLabel = (n: number, unit: "day" | "month") => new Intl.NumberFormat(language, { style: "unit", unit, unitDisplay: "long" }).format(n);
+
+export const periodLabels: Record<Period, string> = {
+  "7d": spanLabel(7, "day"),
+  "30d": spanLabel(30, "day"),
+  month: tr("services.financeProviders.thisMonth"),
+  prevmonth: tr("services.financeProviders.lastMonth"),
+  "90d": spanLabel(90, "day"),
+  "365d": spanLabel(12, "month"),
+};
 
 export function asPeriod(value: unknown): Period {
   return value === "7d" || value === "month" || value === "prevmonth" || value === "90d" || value === "365d" ? value : "30d";
@@ -176,6 +190,8 @@ interface Entry {
   /** Net amount. */
   amount: number;
   gross?: number;
+  /** Lowercase ISO code, for providers whose entries can come in several currencies. */
+  currency?: string;
 }
 
 /** Sums amounts into `days` local-day buckets; entries outside the window are ignored. */
@@ -191,10 +207,58 @@ export function bucket(entries: Iterable<Entry>, days: number, pick: (e: Entry) 
   return out;
 }
 
-/** Net and gross buckets of the entries. */
-function revenue(entries: Entry[], days: number, currency: string, gross: boolean): Revenue {
-  return { daily: bucket(entries, days), gross: gross ? bucket(entries, days, (e) => e.gross) : undefined, currency };
+/** What a provider's pages hold; `completeFrom` as in Revenue. */
+interface Pages {
+  entries: Entry[];
+  /**
+   * Lowercase ISO code of the account itself (its balance, payout or shop currency, or a fixed one),
+   * never taken from the entries' mix: a new sale or a longer window must not change it.
+   */
+  currency: string;
+  completeFrom?: number;
 }
+
+/**
+ * Net and gross buckets of the pages in the account's currency: entries in others are converted at
+ * today's rate from the one table for that currency (fxTable), never added as they are. This runs
+ * outside the providers' cached reads, so a failed rate keeps their pages for the next try.
+ */
+async function revenue(read: Promise<Pages>, days: number, gross: boolean): Promise<Revenue> {
+  const { entries, currency, completeFrom } = await read;
+  const groups = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    const code = entry.currency ?? currency;
+    const list = groups.get(code);
+    if (list) list.push(entry);
+    else groups.set(code, [entry]);
+  }
+  const rates = [...groups.keys()].some((code) => code !== currency) ? await fxTable(currency) : {};
+  const daily = new Array<number>(days).fill(0);
+  const grossDaily = gross ? new Array<number>(days).fill(0) : undefined;
+  for (const [code, list] of groups) {
+    const rate = code === currency ? 1 : 1 / (rates[code.toUpperCase()] ?? NaN);
+    if (!Number.isFinite(rate)) throw new Error("Câmbio 404");
+    bucket(list, days).forEach((v, i) => (daily[i]! += v * rate));
+    if (grossDaily) bucket(list, days, (e) => e.gross).forEach((v, i) => (grossDaily[i]! += v * rate));
+  }
+  return { daily, gross: grossDaily, currency, ...(completeFrom === undefined ? {} : { completeFrom }) };
+}
+
+/** The local midnight after `at`: the first day a newest-first read that stopped at `at` holds in full. */
+function dayAfter(at: number) {
+  const d = new Date(at);
+  d.setHours(24, 0, 0, 0);
+  return d.getTime();
+}
+
+/** Minor-unit digits where they are not 2, as Stripe, Paddle and Dodo document their integer amounts. */
+const DECIMALS: Record<string, number> = {
+  bif: 0, clp: 0, djf: 0, gnf: 0, jpy: 0, kmf: 0, krw: 0, mga: 0, pyg: 0, rwf: 0, ugx: 0, vnd: 0, vuv: 0, xaf: 0, xof: 0, xpf: 0,
+  bhd: 3, iqd: 3, jod: 3, kwd: 3, lyd: 3, omr: 3, tnd: 3,
+};
+
+/** An amount in the currency's smallest unit (cents, yen, fils) in major units. */
+const major = (amount: number, currency: string) => amount / 10 ** (DECIMALS[currency.toLowerCase()] ?? 2);
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const ymd = (ms: number) => {
@@ -285,14 +349,16 @@ export function errorText(error: unknown) {
 
 /**
  * Stripe: GET /v1/balance_transactions. Net = `net` (after fees and refunds) of every
- * non-payout transaction; gross = `amount` of charges/payments and their refunds. Cents.
+ * non-payout transaction; gross = `amount` of charges/payments and their refunds. In the minor
+ * unit of each transaction's settlement currency, newest first.
  */
 export function stripeRevenue(key: string, days = 31): Promise<Revenue> {
-  return cached(`stripe:${days}:${key}`, 5 * 60_000, async () => {
+  const pages = cached(`stripe:${days}:${key}`, 5 * 60_000, async () => {
     const since = Math.floor(windowStart(days) / 1000);
     const entries: Entry[] = [];
-    let currency = "usd";
     let after = "";
+    let more = false;
+    let oldest = 0;
     for (let page = 0; page < 60; page++) {
       const url = `https://api.stripe.com/v1/balance_transactions?limit=100&created[gte]=${since}${after ? `&starting_after=${after}` : ""}`;
       const body = await json<{
@@ -302,19 +368,40 @@ export function stripeRevenue(key: string, days = 31): Promise<Revenue> {
       for (const tx of body.data) {
         if (tx.type.startsWith("payout")) continue;
         const sale = tx.type === "charge" || tx.type === "payment" || tx.type === "refund" || tx.type === "payment_refund";
-        entries.push({ at: tx.created * 1000, amount: tx.net / 100, gross: sale ? tx.amount / 100 : 0 });
+        const currency = tx.currency.toLowerCase();
+        entries.push({ at: tx.created * 1000, amount: major(tx.net, currency), gross: sale ? major(tx.amount, currency) : 0, currency });
       }
-      currency = body.data[0]?.currency ?? currency;
-      if (!body.has_more || body.data.length === 0) break;
-      after = body.data[body.data.length - 1]!.id;
+      more = body.has_more && body.data.length > 0;
+      if (!more) break;
+      const last = body.data[body.data.length - 1]!;
+      after = last.id;
+      oldest = last.created * 1000;
     }
-    return revenue(entries, days, currency, true);
+    return { entries, completeFrom: more ? dayAfter(oldest) : undefined };
+  });
+  return revenue(Promise.all([pages, stripeCurrency(key)]).then(([read, currency]) => ({ ...read, currency })), days, true);
+}
+
+/**
+ * The Stripe account's currency, read once a day: its default one from GET /v1/account. A restricted
+ * key may be refused that; its balance (the permission it has) then tells: the only currency there,
+ * the first by code when it settles in several, USD when it holds none.
+ */
+function stripeCurrency(key: string): Promise<string> {
+  return cached(`stripe:currency:${key}`, DAY_MS, async () => {
+    const headers = { Authorization: `Bearer ${key}` };
+    const account = await remoteGet("https://api.stripe.com/v1/account", headers, "Stripe");
+    if (!account.ok && account.status !== 401 && account.status !== 403) throw new Error(`Stripe ${account.status}`);
+    const main = account.ok ? (JSON.parse(account.text) as { default_currency?: string }).default_currency : undefined;
+    if (main) return main.toLowerCase();
+    const body = await json<{ available?: { currency: string }[]; pending?: { currency: string }[] }>("Stripe", "https://api.stripe.com/v1/balance", { headers });
+    return [...(body.available ?? []), ...(body.pending ?? [])].map((b) => b.currency.toLowerCase()).sort()[0] ?? "usd";
   });
 }
 
 /** Polar: GET /v1/metrics/ with interval=day; net_revenue and revenue per period, in cents (USD). */
 export function polarRevenue(token: string, days = 31): Promise<Revenue> {
-  return cached(`polar:${days}:${token}`, 5 * 60_000, async () => {
+  const pages = cached(`polar:${days}:${token}`, 5 * 60_000, async () => {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     const url =
       `https://api.polar.sh/v1/metrics/?start_date=${ymd(windowStart(days))}&end_date=${ymd(Date.now())}` +
@@ -328,8 +415,9 @@ export function polarRevenue(token: string, days = 31): Promise<Revenue> {
       const gross = (p.revenue ?? 0) / 100;
       return { at: new Date(y!, m! - 1, d!).getTime(), amount: p.net_revenue != null ? p.net_revenue / 100 : gross, gross };
     });
-    return revenue(entries, days, "usd", true);
+    return { entries, currency: "usd" };
   });
+  return revenue(pages, days, true);
 }
 
 /**
@@ -337,17 +425,18 @@ export function polarRevenue(token: string, days = 31): Promise<Revenue> {
  * and refunds; gross = total_usd.
  */
 export function lemonRevenue(key: string, days = 31): Promise<Revenue> {
-  return cached(`lemon:${days}:${key}`, 5 * 60_000, async () => {
+  const pages = cached(`lemon:${days}:${key}`, 5 * 60_000, async () => {
     const start = windowStart(days);
     const entries: Entry[] = [];
+    type Page = {
+      data: { attributes: { created_at: string; status: string; total_usd: number; tax_usd: number; refunded_amount_usd?: number } }[];
+      links?: { next?: string | null };
+    };
+    const get = (url: string) => json<Page>("Lemon Squeezy", url, { headers: { Authorization: `Bearer ${key}`, Accept: "application/vnd.api+json" } });
     let url: string | null = "https://api.lemonsqueezy.com/v1/orders?page[size]=100&sort=-created_at";
+    let oldest = 0;
     for (let page = 0; url && page < 60; page++) {
-      const body: {
-        data: { attributes: { created_at: string; status: string; total_usd: number; tax_usd: number; refunded_amount_usd?: number } }[];
-        links?: { next?: string | null };
-      } = await json("Lemon Squeezy", url, {
-        headers: { Authorization: `Bearer ${key}`, Accept: "application/vnd.api+json" },
-      });
+      const body = await get(url);
       let older = false;
       for (const { attributes: a } of body.data) {
         const at = Date.parse(a.created_at);
@@ -358,24 +447,33 @@ export function lemonRevenue(key: string, days = 31): Promise<Revenue> {
         if (a.status !== "paid" && a.status !== "partial_refund" && a.status !== "refunded") continue;
         entries.push({ at, amount: (a.total_usd - a.tax_usd - (a.refunded_amount_usd ?? 0)) / 100, gross: a.total_usd / 100 });
       }
+      const last = body.data[body.data.length - 1];
+      if (last) oldest = Date.parse(last.attributes.created_at);
       url = older ? null : (body.links?.next ?? null);
     }
-    return revenue(entries, days, "usd", true);
+    // Stopped at the bound with pages left: the window goes on only if the next one starts inside it.
+    if (url) {
+      const first = (await get(url)).data[0];
+      if (!first || Date.parse(first.attributes.created_at) < start) url = null;
+    }
+    return { entries, currency: "usd", completeFrom: url ? dayAfter(oldest) : undefined };
   });
+  return revenue(pages, days, true);
 }
 
 /**
- * Paddle Billing: GET /transactions?status=completed, in the payout currency. Net = earnings
- * (after tax and fee); gross = grand_total.
+ * Paddle Billing: GET /transactions?status=completed (30 a page at most), by billed_at (when it
+ * counts as revenue; every completed transaction has one), newest first, in the minor unit of the
+ * payout currency. Net = earnings (after tax and fee); gross = grand_total.
  */
 export function paddleRevenue(key: string, sandbox = false, days = 31): Promise<Revenue> {
-  return cached(`paddle:${sandbox}:${days}:${key}`, 5 * 60_000, async () => {
+  const pages = cached(`paddle:${sandbox}:${days}:${key}`, 5 * 60_000, async () => {
     const base = sandbox ? "https://sandbox-api.paddle.com" : "https://api.paddle.com";
     const entries: Entry[] = [];
-    let currency = "usd";
     let url: string | null =
-      `${base}/transactions?status=completed&per_page=200&order_by=created_at[DESC]` +
-      `&created_at[GTE]=${encodeURIComponent(iso(windowStart(days)))}`;
+      `${base}/transactions?status=completed&per_page=30&order_by=billed_at[DESC]` +
+      `&billed_at[GTE]=${encodeURIComponent(iso(windowStart(days)))}`;
+    let oldest = 0;
     for (let page = 0; url && page < 40; page++) {
       type Totals = { earnings?: string | null; grand_total?: string | null; total?: string | null; currency_code?: string };
       const body: {
@@ -385,58 +483,88 @@ export function paddleRevenue(key: string, sandbox = false, days = 31): Promise<
       for (const tx of body.data) {
         const totals = tx.details.payout_totals ?? tx.details.totals;
         if (totals.earnings == null) continue;
-        currency = (totals.currency_code ?? currency).toLowerCase();
+        const currency = (totals.currency_code ?? "usd").toLowerCase();
         const gross = totals.grand_total ?? totals.total;
         entries.push({
           at: Date.parse(tx.billed_at ?? tx.created_at),
-          amount: Number(totals.earnings) / 100,
-          gross: gross == null ? undefined : Number(gross) / 100,
+          amount: major(Number(totals.earnings), currency),
+          gross: gross == null ? undefined : major(Number(gross), currency),
+          currency,
         });
       }
+      const last = body.data[body.data.length - 1];
+      if (last) oldest = Date.parse(last.billed_at ?? last.created_at);
       url = body.meta?.pagination?.has_more ? (body.meta.pagination.next ?? null) : null;
     }
-    return revenue(entries, days, currency, true);
+    return { entries, currency: await paddleCurrency(base, key), completeFrom: url ? dayAfter(oldest) : undefined };
+  });
+  return revenue(pages, days, true);
+}
+
+/** Paddle's payout currency, read once a day from the newest completed transaction of any date (a window may hold none). */
+function paddleCurrency(base: string, key: string): Promise<string> {
+  return cached(`paddle:currency:${base}:${key}`, DAY_MS, async () => {
+    const body = await json<{ data: { details: { payout_totals?: { currency_code?: string } | null } }[] }>(
+      "Paddle",
+      `${base}/transactions?status=completed&per_page=1&order_by=billed_at[DESC]`,
+      { headers: { Authorization: `Bearer ${key}` } },
+    );
+    return (body.data[0]?.details.payout_totals?.currency_code ?? "usd").toLowerCase();
   });
 }
 
-/** Gumroad: GET /v2/sales (view_sales scope), in cents (USD). Net = price minus gumroad_fee; gross = price. */
+/**
+ * Gumroad: GET /v2/sales (view_sales scope), newest first, in USD cents. Net = price minus
+ * gumroad_fee; gross = price. The token goes in the Authorization header, as the official CLI sends
+ * it, so it never lands in a URL.
+ */
 export function gumroadRevenue(token: string, days = 31): Promise<Revenue> {
-  return cached(`gumroad:${days}:${token}`, 5 * 60_000, async () => {
+  const pages = cached(`gumroad:${days}:${token}`, 5 * 60_000, async () => {
     const entries: Entry[] = [];
     let pageKey = "";
+    let more = false;
+    let oldest = 0;
     for (let page = 0; page < 60; page++) {
       const url =
-        `https://api.gumroad.com/v2/sales?access_token=${encodeURIComponent(token)}&after=${ymd(windowStart(days) - DAY_MS)}` +
+        `https://api.gumroad.com/v2/sales?after=${ymd(windowStart(days) - DAY_MS)}` +
         (pageKey ? `&page_key=${encodeURIComponent(pageKey)}` : "");
       const body = await json<{
         success: boolean;
         sales: { created_at: string; price: number; gumroad_fee?: number; refunded?: boolean; chargedback?: boolean }[];
         next_page_key?: string;
-      }>("Gumroad", url);
+      }>("Gumroad", url, { headers: { Authorization: `Bearer ${token}` } });
       if (!body.success) throw new Error("Gumroad 401");
       for (const s of body.sales) {
         if (s.refunded || s.chargedback) continue;
         entries.push({ at: Date.parse(s.created_at), amount: (s.price - (s.gumroad_fee ?? 0)) / 100, gross: s.price / 100 });
       }
-      if (!body.next_page_key) break;
-      pageKey = body.next_page_key;
+      const last = body.sales[body.sales.length - 1];
+      if (last) oldest = Date.parse(last.created_at);
+      more = !!body.next_page_key;
+      if (!more) break;
+      pageKey = body.next_page_key!;
     }
-    return revenue(entries, days, "usd", true);
+    return { entries, currency: "usd", completeFrom: more ? dayAfter(oldest) : undefined };
   });
+  return revenue(pages, days, true);
 }
 
 /**
- * Shopify Admin GraphQL (read_orders), in the shop currency. Net = current total minus current
- * tax (after refunds and edits); gross = the original total price, tax included.
+ * Shopify Admin GraphQL (read_orders), newest first, in the shop currency. Net = current total
+ * minus current tax (after refunds and edits); gross = the original total price, tax included.
+ * Without read_all_orders only the orders of the last 60 days are returned; the first page asks
+ * for the granted scopes to tell.
  */
 export function shopifyRevenue(domain: string, token: string, days = 31): Promise<Revenue> {
   const shop = domain
     .trim()
     .replace(/^https?:\/\//, "")
     .replace(/\/.*$/, "");
-  return cached(`shopify:${shop}:${days}:${token}`, 5 * 60_000, async () => {
-    const query = `query($cursor: String, $q: String) {
-      orders(first: 250, after: $cursor, query: $q, sortKey: CREATED_AT) {
+  const pages = cached(`shopify:${shop}:${days}:${token}`, 5 * 60_000, async () => {
+    const query = `query($cursor: String, $q: String, $head: Boolean!) {
+      shop @include(if: $head) { currencyCode }
+      currentAppInstallation @include(if: $head) { accessScopes { handle } }
+      orders(first: 250, after: $cursor, query: $q, sortKey: CREATED_AT, reverse: true) {
         pageInfo { hasNextPage endCursor }
         nodes { createdAt cancelledAt
           totalPriceSet { shopMoney { amount } }
@@ -445,8 +573,11 @@ export function shopifyRevenue(domain: string, token: string, days = 31): Promis
       }
     }`;
     const entries: Entry[] = [];
-    let currency = "usd";
     let cursor: string | null = null;
+    let more = false;
+    let oldest = 0;
+    let currency: string | undefined;
+    let scopes: string[] | undefined;
     for (let page = 0; page < 40; page++) {
       type Node = {
         createdAt: string;
@@ -456,63 +587,125 @@ export function shopifyRevenue(domain: string, token: string, days = 31): Promis
         currentTotalTaxSet: { shopMoney: { amount: string } } | null;
       };
       const body: {
-        data?: { orders: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Node[] } };
+        data?: {
+          shop?: { currencyCode: string };
+          currentAppInstallation?: { accessScopes: { handle: string }[] };
+          orders: { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: Node[] };
+        };
         errors?: unknown;
       } = await json("Shopify", `https://${shop}/admin/api/2025-10/graphql.json`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token },
-        body: JSON.stringify({ query, variables: { cursor, q: `created_at:>='${iso(windowStart(days))}'` } }),
+        body: JSON.stringify({ query, variables: { cursor, q: `created_at:>='${iso(windowStart(days))}'`, head: page === 0 } }),
       });
       if (!body.data) throw new Error("Shopify 403");
-      for (const o of body.data.orders.nodes) {
+      if (page === 0) {
+        currency = body.data.shop?.currencyCode.toLowerCase();
+        scopes = body.data.currentAppInstallation?.accessScopes.map((s) => s.handle);
+      }
+      const nodes = body.data.orders.nodes;
+      for (const o of nodes) {
         if (o.cancelledAt) continue;
-        currency = o.currentTotalPriceSet.shopMoney.currencyCode.toLowerCase();
         const current = Number(o.currentTotalPriceSet.shopMoney.amount);
         const tax = Number(o.currentTotalTaxSet?.shopMoney.amount ?? 0);
-        entries.push({ at: Date.parse(o.createdAt), amount: current - tax, gross: Number(o.totalPriceSet?.shopMoney.amount ?? current) });
+        entries.push({
+          at: Date.parse(o.createdAt),
+          amount: current - tax,
+          gross: Number(o.totalPriceSet?.shopMoney.amount ?? current),
+          currency: o.currentTotalPriceSet.shopMoney.currencyCode.toLowerCase(),
+        });
       }
-      if (!body.data.orders.pageInfo.hasNextPage) break;
+      if (nodes.length) oldest = Date.parse(nodes[nodes.length - 1]!.createdAt);
+      more = body.data.orders.pageInfo.hasNextPage;
+      if (!more) break;
       cursor = body.data.orders.pageInfo.endCursor;
     }
-    return revenue(entries, days, currency, true);
+    let completeFrom = more ? dayAfter(oldest) : undefined;
+    if (scopes && !scopes.includes("read_all_orders")) {
+      const reach = dayAfter(Date.now() - 60 * DAY_MS);
+      if (windowStart(days) < reach) completeFrom = Math.max(completeFrom ?? reach, reach);
+    }
+    // shopMoney is always in the shop currency, so any order tells it when the shop field did not come.
+    return { entries, currency: currency ?? entries[0]?.currency ?? "usd", completeFrom };
   });
+  return revenue(pages, days, true);
 }
 
-/** Dodo Payments: GET /payments?status=succeeded; total_amount in cents, in the payment currency (no net/gross split in the list). */
+/**
+ * Dodo Payments: GET /payments?status=succeeded, newest first; total_amount in the minor unit of
+ * each payment's own currency (no net/gross split in the list).
+ */
 export function dodoRevenue(key: string, test = false, days = 31): Promise<Revenue> {
-  return cached(`dodo:${test}:${days}:${key}`, 5 * 60_000, async () => {
+  const pages = cached(`dodo:${test}:${days}:${key}`, 5 * 60_000, async () => {
     const base = test ? "https://test.dodopayments.com" : "https://live.dodopayments.com";
+    const get = (page: number) =>
+      json<{ items: { created_at: string; total_amount: number; currency: string }[] }>(
+        "Dodo",
+        `${base}/payments?status=succeeded&page_size=100&page_number=${page}&created_at_gte=${encodeURIComponent(iso(windowStart(days)))}`,
+        { headers: { Authorization: `Bearer ${key}` } },
+      );
     const entries: Entry[] = [];
-    let currency = "usd";
+    let more = false;
+    let oldest = 0;
     for (let page = 0; page < 60; page++) {
-      const url =
-        `${base}/payments?status=succeeded&page_size=100&page_number=${page}` +
-        `&created_at_gte=${encodeURIComponent(iso(windowStart(days)))}`;
-      const body = await json<{ items: { created_at: string; total_amount: number; currency: string }[] }>("Dodo", url, {
-        headers: { Authorization: `Bearer ${key}` },
-      });
+      const body = await get(page);
       for (const p of body.items) {
-        currency = p.currency.toLowerCase();
-        entries.push({ at: Date.parse(p.created_at), amount: p.total_amount / 100 });
+        const currency = p.currency.toLowerCase();
+        entries.push({ at: Date.parse(p.created_at), amount: major(p.total_amount, currency), currency });
       }
-      if (body.items.length < 100) break;
+      if (body.items.length) oldest = Date.parse(body.items[body.items.length - 1]!.created_at);
+      more = body.items.length === 100;
+      if (!more) break;
     }
-    return revenue(entries, days, currency, false);
+    // A full last page does not say whether another follows: the next one does.
+    if (more) more = (await get(60)).items.length > 0;
+    return { entries, currency: await dodoCurrency(base, key), completeFrom: more ? dayAfter(oldest) : undefined };
+  });
+  return revenue(pages, days, false);
+}
+
+/**
+ * The currency most of the newest 100 payments of any date settle in, read once a day: Dodo keeps EUR
+ * and GBP, turns every other into USD, and its list names no account currency.
+ */
+function dodoCurrency(base: string, key: string): Promise<string> {
+  return cached(`dodo:currency:${base}:${key}`, DAY_MS, async () => {
+    const body = await json<{ items: { currency: string }[] }>("Dodo", `${base}/payments?status=succeeded&page_size=100&page_number=0`, {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    const count = { usd: 0, eur: 0, gbp: 0 };
+    for (const p of body.items) {
+      const code = p.currency.toLowerCase();
+      count[code === "eur" || code === "gbp" ? code : "usd"]++;
+    }
+    return count.eur > count.usd && count.eur >= count.gbp ? "eur" : count.gbp > count.usd ? "gbp" : "usd";
   });
 }
 
 // ---------- currency ----------
 
-/** How many `to` one `from` buys today: open.er-api.com (keyless, daily; cached 1 h). */
+/**
+ * How many of each currency one `base` buys today: open.er-api.com (keyless, daily), every rate of
+ * the base in one response, cached 1 h (it rate-limits clients that ask more often).
+ */
+function fxTable(base: string): Promise<Record<string, number>> {
+  const b = base.toUpperCase();
+  return cached(`fx:${b}`, 60 * 60_000, () =>
+    json<{ result: string; rates?: Record<string, number> }>(tr("services.financeProviders.exchangeRate"), `https://open.er-api.com/v6/latest/${b}`),
+  ).then((body) => {
+    if (body.result !== "success" || !body.rates) throw new Error("Câmbio 404");
+    return body.rates;
+  });
+}
+
+/** How many `to` one `from` buys today (fxTable of `from`). */
 export function fxRate(from: string, to: string): Promise<number> {
   const f = from.toUpperCase();
   const t = to.toUpperCase();
   if (f === t) return Promise.resolve(1);
-  return cached(`fx:${f}`, 60 * 60_000, () =>
-    json<{ result: string; rates: Record<string, number> }>(tr("services.financeProviders.exchangeRate"), `https://open.er-api.com/v6/latest/${f}`),
-  ).then((body) => {
-    const rate = body.rates?.[t];
-    if (body.result !== "success" || !rate) throw new Error("Câmbio 404");
+  return fxTable(f).then((rates) => {
+    const rate = rates[t];
+    if (!rate) throw new Error("Câmbio 404");
     return rate;
   });
 }

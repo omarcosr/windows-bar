@@ -94,7 +94,7 @@ export async function refreshGemini() {
     if (type && type !== "oauth-personal") return set({ status: "missing", note: t("services.providers2Gemini.notSignedInTo") });
     const creds = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")) as OAuthCreds;
     if (!creds.access_token) return set({ status: "missing", note: t("services.providers2Gemini.notSignedIn") });
-    if (creds.expiry_date && creds.expiry_date <= Date.now()) return set({ status: "expired", note: "abra o Gemini CLI", plan });
+    if (creds.expiry_date && creds.expiry_date <= Date.now()) return set({ status: "expired", note: t("services.providers2Gemini.openGeminiCli"), plan });
     const token = creds.access_token;
     if (!project) {
       const envProject = process.env.GOOGLE_CLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT_ID || undefined;
@@ -106,7 +106,7 @@ export async function refreshGemini() {
           metadata: { ideType: "IDE_UNSPECIFIED", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI", duetProject: envProject },
         },
       );
-      if (load.status === 401 || load.status === 403) return set({ status: "expired", note: "abra o Gemini CLI" });
+      if (load.status === 401 || load.status === 403) return set({ status: "expired", note: t("services.providers2Gemini.openGeminiCli") });
       if (!load.body) return set({ status: gemini.usage.models.length ? "ok" : "error", note: t("services.providers2Gemini.error", { status: load.status }) });
       const p = load.body.cloudaicompanionProject;
       project = (typeof p === "string" ? p : p?.id) || envProject || null;
@@ -120,7 +120,7 @@ export async function refreshGemini() {
     );
     if (quota.status === 401 || quota.status === 403) {
       project = null;
-      return set({ status: "expired", note: "abra o Gemini CLI", plan });
+      return set({ status: "expired", note: t("services.providers2Gemini.openGeminiCli"), plan });
     }
     if (!quota.body) return set({ status: gemini.usage.models.length ? "ok" : "error", note: t("services.providers2Gemini.error", { status: quota.status }), plan });
     const models = new Map<string, GeminiModelQuota>();

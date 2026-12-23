@@ -7,6 +7,7 @@ import { launch } from "../services/windows";
 import { FluentGlyph } from "./dock-menu";
 import { hideTip } from "./hover-tip";
 import { barTheme, createPopup, popupFrame, popupSurface } from "./popup";
+import { formatDate, formatDayMonth, formatTime } from "../native/locale-format";
 
 import { t as tr, language, formatDecimal } from "../i18n";
 /**
@@ -21,6 +22,13 @@ import { t as tr, language, formatDecimal } from "../i18n";
 export interface PanelOption {
   value: string;
   label: string;
+}
+
+/** Why a series' total (or, for a comparison, the change) is incomplete: `tag` beside the title, red when `danger`, and `note` under the source. */
+export interface ChartMark {
+  tag: string;
+  note: string;
+  danger?: boolean;
 }
 
 export interface ChartSource {
@@ -41,8 +49,8 @@ export interface ChartSource {
   symbolInput?: string;
   /** Ranges whose points are minutes or hours apart (dates show the time). */
   intraday?: (range: string) => boolean;
-  load(range: string): Promise<History & { demo?: boolean }>;
-  loadCompare?(range: string, compare: string): Promise<History | null>;
+  load(range: string): Promise<History & { demo?: boolean; marks?: ChartMark[] }>;
+  loadCompare?(range: string, compare: string): Promise<(History & { marks?: ChartMark[] }) | null>;
   format(value: number, currency: string): string;
   source: string;
   url?: string;
@@ -79,8 +87,8 @@ const panel = store({
 });
 
 let src: ChartSource | null = null;
-let main: (History & { demo?: boolean }) | null = null;
-let other: History | null = null;
+let main: (History & { demo?: boolean; marks?: ChartMark[] }) | null = null;
+let other: (History & { marks?: ChartMark[] }) | null = null;
 let seq = 0;
 
 const popup = createPopup();
@@ -97,15 +105,12 @@ let dragged = false;
 
 // ---------- formatting ----------
 
-const dateFormat = new Intl.DateTimeFormat(language, { day: "2-digit", month: "2-digit", year: "2-digit" });
-const dayFormat = new Intl.DateTimeFormat(language, { day: "2-digit", month: "2-digit" });
-const timeFormat = new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit" });
 const longFormat = new Intl.DateTimeFormat(language, { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
 
 function when(ms: number, intraday: boolean, long = false) {
   const d = new Date(ms);
-  if (intraday) return `${dayFormat.format(d)} ${timeFormat.format(d)}`;
-  return long ? longFormat.format(d).replace(/\.,/g, ",") : dateFormat.format(d);
+  if (intraday) return `${formatDayMonth(d)} ${formatTime(d)}`;
+  return long ? longFormat.format(d).replace(/\.,/g, ",") : formatDate(d);
 }
 
 const compactFormat = new Intl.NumberFormat(language, { notation: "compact", maximumFractionDigits: 1 });
@@ -338,7 +343,13 @@ function Header(props: { data: NonNullable<ReturnType<typeof series>> | null }) 
           <Text size={11} color={ui.faint}>
             {tr("menu.chartPanel.sampleData")}
           </Text>
-        ) : null}
+        ) : (
+          unique(marks().map((m) => m.tag)).map((tag) => (
+            <Text size={11} color={marks().some((m) => m.tag === tag && m.danger) ? ui.danger : ui.faint}>
+              {tag}
+            </Text>
+          ))
+        )}
         {panel.loading ? (
           <Text size={11} color={ui.muted}>
             {tr("menu.chartPanel.loading")}
@@ -363,6 +374,13 @@ function Header(props: { data: NonNullable<ReturnType<typeof series>> | null }) 
     </View>
   );
 }
+
+/** What makes the total or the change shown incomplete. */
+function marks() {
+  return [...(main?.marks ?? []), ...(panel.compare !== "none" ? (other?.marks ?? []) : [])];
+}
+
+const unique = (texts: string[]) => [...new Set(texts)];
 
 function compareLabel() {
   const c = panel.compare;
@@ -622,6 +640,11 @@ function Footer() {
           {`${s.source}${stamp ? ` · ${stamp}` : ""}`}
         </Text>
       </Row>
+      {unique(marks().map((m) => m.note)).map((note) => (
+        <Text size={11} color={ui.muted}>
+          {note}
+        </Text>
+      ))}
       <Row style={{ align: "center", gap: 8, justify: "end" }}>
         {s.url ? <Button id="cp-site" label={tr("menu.chartPanel.openOnWebsite")} glyph={0xe8a7 /* OpenInNewWindow */} onClick={() => launch(s.url!)} /> : null}
         {s.apply ? (

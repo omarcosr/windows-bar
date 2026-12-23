@@ -1,7 +1,8 @@
 import { store } from "@tarve/core";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { configDir } from "../config";
+import { writeFileAtomic } from "../runtime/atomic-file";
 import { idleMs } from "../native/launcher-idle";
 import { desktop, windowsPoller } from "./windows";
 import { onExit } from "./exit";
@@ -77,7 +78,7 @@ function save() {
     const cutoff = dayKey(new Date(Date.now() - KEEP_DAYS * 86_400_000));
     for (const key of Object.keys(days)) if (key < cutoff) delete days[key];
     mkdirSync(configDir, { recursive: true });
-    writeFileSync(filePath, JSON.stringify(days));
+    writeFileAtomic(filePath, JSON.stringify(days));
     dirty = false;
     lastSave = Date.now();
   } catch (error) {

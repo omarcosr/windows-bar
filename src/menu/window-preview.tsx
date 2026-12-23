@@ -18,7 +18,8 @@ import {
 import { popupSystemMenu } from "../native/system-menu";
 import { readUserValue } from "../native/shell-item";
 import { iconFor } from "../services/icons";
-import { desktop, focusWindow, scheduleRefresh } from "../services/windows";
+import { cycleApp, desktop, focusWindow, scheduleRefresh } from "../services/windows";
+import { taskbarPrefs } from "../services/taskbar-prefs";
 import { ui, veil, onWhite } from "../theme";
 import { thumbBars, thumbButtonImage, type ThumbBar, type ThumbButton } from "../services/taskbar-host";
 import { clickThumbButton, windowAlive } from "../native/tray-host";
@@ -705,12 +706,18 @@ async function showFor(key: string, only: number, still: () => boolean) {
  * A click on the icon of an app with several windows, as on the Windows taskbar: the list of its
  * windows opens and stays (whatever the hover setting) until a window is picked, the icon is
  * clicked again, Esc, or a click elsewhere. Returns false when the click should go on as usual.
+ * The dock's "recent" choice stands; its "list" (Windows' default) follows LastActiveClick.
  */
 export function clickApp(key: string): boolean {
   clearTimeout(showTimer);
   if (windowsOf(key, 0).length < 2 || config.multiWindowClick === "recent") {
     hidePreview(true);
     return false;
+  }
+  if (taskbarPrefs.lastActiveClick) {
+    hidePreview(true);
+    cycleApp(key);
+    return true;
   }
   if (pinned && preview.key === key) {
     hidePreview(true);

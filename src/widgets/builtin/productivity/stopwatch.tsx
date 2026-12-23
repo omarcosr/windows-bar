@@ -5,10 +5,21 @@ import { RoundButton, Tile, glyphs } from "../../ui";
 import { FluentGlyph } from "../../../menu/dock-menu";
 import { defineWidget } from "../../types";
 import { showDockMenu } from "../../../menu/dock-menu";
-import { Stack, buttonSize, clockTenths } from "./shared";
+import { Stack, buttonSize, clockTenths, persist } from "./shared";
 import { onClock } from "../../../services/clock";
 
 import { t as tr } from "../../../i18n";
+interface Run {
+  running: boolean;
+  startAt: number;
+  acc: number;
+  laps: number[];
+}
+
+interface Config {
+  run?: Run;
+}
+
 const actions = new WeakMap<object, { toggle(): void; lap(): void; reset(): void; showLaps(): void }>();
 
 /** Segoe Fluent Icons glyphs, as the Windows Clock app's stopwatch draws its lap and reset buttons. */
@@ -20,14 +31,15 @@ const fluent = (code: number) => (size: number, color: string = ui.text) => (
 const flag = fluent(0xe7c1 /* Flag */);
 const resetGlyph = fluent(0xe72c /* Refresh */);
 
-export default defineWidget({
+export default defineWidget<Config, ReturnType<typeof makeState>>({
   type: "productivity-stopwatch",
   name: tr("widgets.productivity.stopwatch.stopwatch"),
   description: tr("widgets.productivity.stopwatch.startPauseAndRecord"),
   category: "productivity",
   defaultConfig: {},
   setup(ctx) {
-    const state = store({ running: false, startAt: 0, acc: 0, laps: [] as number[], now: Date.now() });
+    const state = makeState(ctx.config.run);
+    const save = persist(ctx, () => ({ running: state.running, startAt: state.startAt, acc: state.acc, laps: [...state.laps] }));
     const elapsed = () => state.acc + (state.running ? Date.now() - state.startAt : 0);
     // Tenths only move while it runs and the dock is visible: the shared clock wakes on the next
     // tenth of the elapsed time only then (a covered dock catches up once when it is back).
@@ -49,9 +61,12 @@ export default defineWidget({
         }
         state.now = Date.now();
         sub.update();
+        save();
       },
       lap: () => {
-        if (state.running) state.laps = [...state.laps, elapsed()];
+        if (!state.running) return;
+        state.laps = [...state.laps, elapsed()];
+        save();
       },
       reset: () => {
         state.running = false;
@@ -59,6 +74,7 @@ export default defineWidget({
         state.laps = [];
         state.now = Date.now();
         sub.update();
+        save();
       },
       showLaps: () => {
         const laps = state.laps;
@@ -128,3 +144,7 @@ export default defineWidget({
     );
   },
 });
+
+function makeState(saved?: Run) {
+  return store({ running: false, startAt: 0, acc: 0, ...saved, laps: [...(saved?.laps ?? [])], now: Date.now() });
+}

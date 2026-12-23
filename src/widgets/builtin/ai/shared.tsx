@@ -5,6 +5,7 @@ import type { WidgetContext } from "../../types";
 import { onClock, type ClockSubscription } from "../../../services/clock";
 import { aiUsage, resetLabel, type LimitUsage, type LocalUsage, type UsageWindow } from "../../../services/ai-usage";
 import { oneRow } from "../finance/shared";
+import { formatTime } from "../../../native/locale-format";
 
 import { t, language } from "../../../i18n";
 /**
@@ -121,7 +122,6 @@ export function StatusLine(props: { usage: LimitUsage | LocalUsage }) {
 
 export const showsData = (u: LimitUsage | LocalUsage) => u.status === "ok";
 
-const timeFormat = new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit" });
 const dayFormat = new Intl.DateTimeFormat(language, { weekday: "short", day: "2-digit", month: "2-digit" });
 
 /** "hoje às 16:40", "amanhã às 09:00", "dom., 18/05 às 01:00". */
@@ -132,7 +132,7 @@ export function whenLabel(ms: number) {
   today.setHours(0, 0, 0, 0);
   const diff = Math.round((day.getTime() - today.getTime()) / 86_400_000);
   const date = diff === 0 ? t("widgets.ai.shared.today") : diff === 1 ? t("widgets.ai.shared.tomorrow") : diff === -1 ? t("widgets.ai.shared.yesterday") : dayFormat.format(new Date(ms));
-  return t("widgets.ai.shared.at", { date, p1: timeFormat.format(new Date(ms)) });
+  return t("widgets.ai.shared.at", { date, p1: formatTime(new Date(ms)) });
 }
 
 /** "Sessão de 5 h: 37% usado, renova em 2h 12min (hoje às 16:40)". */

@@ -48,6 +48,15 @@ export const taskbarPrefs = store({
   glom: 0 as GlomLevel,
   /** The same, for the taskbars on the other displays (MMTaskbarGlomLevel). */
   mmGlom: 0 as GlomLevel,
+  /** Taskbar behaviors > Show badges on taskbar apps (TaskbarBadges: 0 off, 1 or missing on, the default). */
+  badges: true,
+  /** Taskbar behaviors > Show flashing on taskbar apps (TaskbarFlashing: 0 off, 1 or missing on, the default). */
+  flashing: true,
+  /**
+   * LastActiveClick (no Settings page; 1 on, 0 or missing off, the default): a click on a combined
+   * button goes to the app's last active window, then to its next ones, as Ctrl+click does, instead of listing them.
+   */
+  lastActiveClick: false,
 });
 
 export type TaskbarEdge = "left" | "top" | "right" | "bottom";
@@ -174,6 +183,9 @@ export function watchTaskbarPrefs(): Promise<void> {
       set("mmMode", readMultiMonMode());
       set("glom", readGlom("TaskbarGlomLevel"));
       set("mmGlom", readGlom("MMTaskbarGlomLevel"));
+      set("badges", readUserValue("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "TaskbarBadges", "dword") !== 0);
+      set("flashing", readUserValue("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "TaskbarFlashing", "dword") !== 0);
+      set("lastActiveClick", readUserValue("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "LastActiveClick", "dword") === 1);
     } catch (error) {
       console.error("[taskbar-prefs]", error);
     }

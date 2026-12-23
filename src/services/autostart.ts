@@ -12,8 +12,9 @@ import { output } from "../runtime/proc";
  * Apps > Startup or Task Manager's startup apps; the task can be turned off in Task Scheduler,
  * and this switch follows that (the task's Enabled flag).
  *
- * The old Run entry (and its StartupApproved switch) is removed whenever the task is written, and
- * migrated once at start (migrateAutostart) for docks installed before this change.
+ * The old Run entry (and its StartupApproved switch) is removed once the task is written or autostart
+ * is turned off, and migrated once at start (migrateAutostart) for docks installed before this
+ * change; while it is left, it still starts the dock, and readAutostart counts it.
  */
 const advapi32 = dlopen("advapi32.dll", {
   RegGetValueW: { args: ["u64", "ptr", "ptr", "u32", "ptr", "ptr", "ptr"], returns: "i32" },
@@ -81,17 +82,28 @@ function removeRunEntry() {
 
 let turn: Promise<unknown> = Promise.resolve();
 
-/** Writes or removes the task. One change at a time, in the order asked: two schtasks at once end in any order. */
+/**
+ * Writes or removes the task; rejects when Windows refused. One change at a time, in the order
+ * asked: two schtasks at once end in any order.
+ */
 export function setAutostart(on: boolean): Promise<void> {
   const next = turn.then(() => writeTask(on));
   turn = next.catch(() => {});
   return next;
 }
 
+/** The task's definition, or undefined when there is none. */
+async function queryTask(): Promise<string | undefined> {
+  const { code, stdout } = await output([SCHTASKS, "/Query", "/TN", taskName(), "/XML"]);
+  return code === 0 ? stdout : undefined;
+}
+
 async function writeTask(on: boolean): Promise<void> {
-  removeRunEntry();
   if (!on) {
-    await output([SCHTASKS, "/Delete", "/TN", taskName(), "/F"]);
+    removeRunEntry();
+    const { code } = await output([SCHTASKS, "/Delete", "/TN", taskName(), "/F"]);
+    // schtasks also fails when there was no task to delete.
+    if (code !== 0 && (await queryTask()) !== undefined) throw new Error(`schtasks /Delete failed: ${code}`);
     return;
   }
   // schtasks reads the definition from a UTF-16 file.
@@ -99,32 +111,43 @@ async function writeTask(on: boolean): Promise<void> {
   writeFileSync(file, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(taskXml(), "utf16le")]));
   try {
     const { code } = await output([SCHTASKS, "/Create", "/TN", taskName(), "/XML", file, "/F"]);
-    if (code !== 0) console.error("[autostart] schtasks /Create failed:", code);
+    if (code !== 0) throw new Error(`schtasks /Create failed: ${code}`);
   } finally {
     rmSync(file, { force: true });
   }
+  // Until the task exists, the Run entry is what starts the dock.
+  removeRunEntry();
 }
 
-/** On when the logon task exists and is enabled (it can be turned off in Task Scheduler). */
-export async function readAutostart(): Promise<boolean> {
-  const { code, stdout } = await output([SCHTASKS, "/Query", "/TN", taskName(), "/XML"]).catch(() => ({ code: -1, stdout: "" }));
-  if (code !== 0) return false;
-  // The task's own <Enabled> is the last one, in <Settings>; the trigger's comes first.
-  const flags = [...stdout.matchAll(/<Enabled>(true|false)<\/Enabled>/g)].map((m) => m[1]);
-  return flags.length === 0 || flags[flags.length - 1] === "true";
-}
-
-/** A dock installed with the Run key: its entry becomes the logon task (only if it was on). */
-export async function migrateAutostart(): Promise<void> {
+/** The old Run entry: undefined when there is none, else whether it starts the dock. */
+function runEntryOn(): boolean | undefined {
   const text = new Uint16Array(1024);
   const size = new Uint32Array([text.byteLength]);
-  if (A.RegGetValueW(HKCU, Buffer.from(`${RUN}\0`, "utf16le"), Buffer.from(`${NAME}\0`, "utf16le"), 0x2 /* RRF_RT_REG_SZ */, null, new Uint8Array(text.buffer), new Uint8Array(size.buffer)) !== 0) return;
-  if (!Buffer.from(text.buffer, 0, Math.max(0, size[0]! - 2)).toString("utf16le")) return removeRunEntry();
+  if (A.RegGetValueW(HKCU, Buffer.from(`${RUN}\0`, "utf16le"), Buffer.from(`${NAME}\0`, "utf16le"), 0x2 /* RRF_RT_REG_SZ */, null, new Uint8Array(text.buffer), new Uint8Array(size.buffer)) !== 0) return undefined;
+  if (!Buffer.from(text.buffer, 0, Math.max(0, size[0]! - 2)).toString("utf16le")) return false;
   const approved = new Uint8Array(12);
   const approvedSize = new Uint32Array([approved.byteLength]);
   const status = A.RegGetValueW(HKCU, Buffer.from(`${APPROVED}\0`, "utf16le"), Buffer.from(`${NAME}\0`, "utf16le"), 0x8 /* RRF_RT_REG_BINARY */, null, approved, new Uint8Array(approvedSize.buffer));
   // No StartupApproved entry means enabled; an odd first byte (3) means the user turned it off.
-  const on = status !== 0 || (approved[0]! & 1) === 0;
-  if (on) await setAutostart(true);
-  else removeRunEntry();
+  return status !== 0 || (approved[0]! & 1) === 0;
+}
+
+/** On when the logon task exists and is enabled (it can be turned off in Task Scheduler), or the old Run entry is still on. */
+export async function readAutostart(): Promise<boolean> {
+  const task = await queryTask().catch(() => undefined);
+  if (task !== undefined) {
+    // The task's own <Enabled> is the last one, in <Settings>; the trigger's comes first.
+    const flags = [...task.matchAll(/<Enabled>(true|false)<\/Enabled>/g)].map((m) => m[1]);
+    if (flags.length === 0 || flags[flags.length - 1] === "true") return true;
+  }
+  return runEntryOn() === true;
+}
+
+/** A dock installed with the Run key: its entry becomes the logon task (only if it was on). */
+export async function migrateAutostart(): Promise<void> {
+  const on = runEntryOn();
+  if (on === undefined) return;
+  if (!on) return removeRunEntry();
+  // The Run entry stays when the task cannot be written: it still starts the dock.
+  await setAutostart(true).catch((error) => console.error("[autostart] could not move the Run entry to a logon task:", error));
 }

@@ -1,7 +1,11 @@
 import { appConfigDirectory, store, toRaw } from "@tarve/core";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { protect, unprotect } from "./native/dpapi";
+import { writeFileAtomic } from "./runtime/atomic-file";
 import { onExit } from "./services/exit";
+// registry.ts imports only types: no cycle with the widget definitions, which import this module and register later.
+import { getWidget } from "./widgets/registry";
 
 export interface WidgetInstance {
   /** Unique per placed widget; several clocks can live on the dock at once. */
@@ -278,20 +282,149 @@ export const defaultConfig = (): DockConfig => ({
   ],
 });
 
-function load(): DockConfig {
+/** False when config.json holds settings this session could not load nor keep aside: it is never written over then. */
+let writable = true;
+
+/** A widget's secret on disk: its DPAPI ciphertext (native/dpapi.ts). */
+type Sealed = { dpapi: string };
+const isSealed = (value: unknown): value is Sealed => typeof value === "object" && value !== null && typeof (value as Partial<Sealed>).dpapi === "string";
+
+/**
+ * The ciphertext on disk of each widget secret, by "instance id\0key", with the value it holds (""
+ * when it could not be decrypted, e.g. a config copied from another PC: it is written back as it was).
+ */
+let sealedSecrets = new Map<string, { plain: string; cipher: string }>();
+
+/** Each placed widget's settings as config.json holds them, by instance id. */
+let onDisk = new Map<string, { type: string; config: Record<string, unknown> }>();
+
+function noteOnDisk(widgets: unknown) {
+  onDisk = new Map();
+  if (!Array.isArray(widgets)) return;
+  for (const widget of widgets as Partial<WidgetInstance>[]) {
+    if (typeof widget?.config === "object" && widget.config !== null) onDisk.set(String(widget.id), { type: String(widget.type), config: { ...widget.config } });
+  }
+}
+
+/** The `secret` text settings of a widget type; none while its definition is not registered. */
+function secretKeys(type: string): string[] {
+  return (getWidget(type)?.settings ?? []).filter((s) => s.kind === "text" && s.secret).map((s) => s.key);
+}
+
+/** Decrypts the widgets' secrets in place; one that cannot be decrypted reads as empty. */
+function unseal(widgets: unknown) {
+  noteOnDisk(widgets);
+  if (!Array.isArray(widgets)) return;
+  for (const widget of widgets as Partial<WidgetInstance>[]) {
+    const values = widget?.config;
+    if (typeof values !== "object" || values === null) continue;
+    for (const [key, value] of Object.entries(values)) {
+      if (!isSealed(value)) continue;
+      let plain = "";
+      try {
+        plain = unprotect(value.dpapi);
+      } catch (error) {
+        console.error("[config] could not decrypt", widget.type, key, error);
+      }
+      values[key] = plain;
+      sealedSecrets.set(`${widget.id}\0${key}`, { plain, cipher: value.dpapi });
+    }
+  }
+}
+
+/** The config as written to disk, each widget secret encrypted, with the ciphertexts it holds; the live one untouched. */
+function sealed(raw: DockConfig): { raw: DockConfig; secrets: typeof sealedSecrets } {
+  const next = new Map<string, { plain: string; cipher: string }>();
+  const widgets = raw.widgets.map((widget) => {
+    const keys = new Set(secretKeys(widget.type));
+    for (const key of Object.keys(widget.config)) if (sealedSecrets.has(`${widget.id}\0${key}`)) keys.add(key);
+    if (!keys.size) return widget;
+    const values = { ...widget.config };
+    for (const key of keys) {
+      const id = `${widget.id}\0${key}`;
+      const value = values[key];
+      const known = sealedSecrets.get(id);
+      if (known && known.plain === value) {
+        next.set(id, known);
+        values[key] = { dpapi: known.cipher };
+        continue;
+      }
+      if (typeof value !== "string" || !value) continue;
+      try {
+        const cipher = protect(value);
+        next.set(id, { plain: value, cipher });
+        values[key] = { dpapi: cipher };
+      } catch (error) {
+        console.error("[config] could not encrypt", widget.type, key, error);
+        // Not in plain text unless it already was: the file keeps what it held for the key, or nothing.
+        const before = onDisk.get(widget.id)?.config[key];
+        if (before === undefined) delete values[key];
+        else values[key] = before;
+        if (known) next.set(id, known);
+      }
+    }
+    return { ...widget, config: values };
+  });
+  return { raw: { ...raw, widgets }, secrets: next };
+}
+
+/**
+ * Copies a config.json that could not be understood beside it, under a name no other copy has;
+ * once: a copy holding the same bytes is enough.
+ */
+function keepAside(bytes: Buffer): boolean {
+  const same = (name: string) => {
+    try {
+      return readFileSync(join(configDir, name)).equals(bytes);
+    } catch {
+      return false;
+    }
+  };
   try {
-    if (existsSync(configPath)) {
-      const parsed = JSON.parse(readFileSync(configPath, "utf8").replace(/^\uFEFF/, "")) as Partial<Omit<DockConfig, "version">> & { version?: number };
-      const loaded: DockConfig = { ...defaultConfig(), ...parsed, version: 2 };
-      // Before version 2 the height of a floating dock held its margins: the dock keeps its size.
-      // It was never under 32 px: less would turn into 0, the taskbar's height.
-      if ((parsed.version ?? 1) < 2 && loaded.barHeight && loaded.mode === "floating" && loaded.reserveSpace && !loaded.autoHide) loaded.barHeight = Math.max(32, loaded.barHeight - 2 * loaded.bottomMargin);
-      return loaded;
+    if (readdirSync(configDir).some((name) => name.startsWith("config.damaged-") && same(name))) return true;
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    for (let n = 0; ; n++) {
+      const copy = join(configDir, `config.damaged-${stamp}${n ? `-${n}` : ""}.json`);
+      try {
+        writeFileSync(copy, bytes, { flag: "wx" });
+        console.error("[config] could not understand", configPath, "- kept as", copy);
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
     }
   } catch (error) {
-    console.error("[config] could not read", configPath, error);
+    console.error("[config] could not keep aside", configPath, error);
+    return false;
   }
-  return defaultConfig();
+}
+
+function load(): DockConfig {
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(configPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return defaultConfig();
+    // Locked or access denied: the settings are still in it.
+    console.error("[config] could not read", configPath, error);
+    writable = false;
+    return defaultConfig();
+  }
+  let parsed: (Partial<Omit<DockConfig, "version">> & { version?: number }) | undefined;
+  try {
+    const value: unknown = JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) parsed = value;
+  } catch {}
+  if (!parsed) {
+    writable = keepAside(bytes);
+    return defaultConfig();
+  }
+  unseal(parsed.widgets);
+  const loaded: DockConfig = { ...defaultConfig(), ...parsed, version: 2 };
+  // Before version 2 the height of a floating dock held its margins: the dock keeps its size.
+  // It was never under 32 px: less would turn into 0, the taskbar's height.
+  if ((parsed.version ?? 1) < 2 && loaded.barHeight && loaded.mode === "floating" && loaded.reserveSpace && !loaded.autoHide) loaded.barHeight = Math.max(32, loaded.barHeight - 2 * loaded.bottomMargin);
+  return loaded;
 }
 
 /** Live configuration: changing it re-renders the dock; call saveConfig() to persist. */
@@ -319,19 +452,56 @@ export function saveConfig() {
   saveTimer = setTimeout(writeConfig, 250);
 }
 
-function writeConfig() {
+/** True while a save that failed waits to be tried again. */
+let retrying = false;
+
+/** Writes the configuration; false when config.json could not be replaced: the save is then tried again in a moment. */
+function writeConfig(): boolean {
+  clearTimeout(saveTimer);
   saveTimer = undefined;
+  if (!writable) {
+    console.error("[config] not saved: the settings in", configPath, "could not be read");
+    return true;
+  }
+  const { raw, secrets } = sealed(toRaw(config));
   try {
     mkdirSync(configDir, { recursive: true });
-    writeFileSync(configPath, JSON.stringify(toRaw(config), null, 2));
+    writeFileAtomic(configPath, JSON.stringify(raw, null, 2));
   } catch (error) {
-    console.error("[config] could not save", error);
+    if (!retrying) console.error("[config] could not save, trying again until it can:", error);
+    retrying = true;
+    // An antivirus or a backup holding the file lets it go without telling.
+    saveTimer = setTimeout(writeConfig, 1000);
+    return false;
+  }
+  retrying = false;
+  sealedSecrets = secrets;
+  noteOnDisk(raw.widgets);
+  return true;
+}
+
+/**
+ * Saves at once when config.json still holds a widget secret in plain text, from before secrets
+ * were encrypted. Called once the widgets are registered: only they tell which settings are secrets.
+ */
+export function sealPlainSecrets() {
+  for (const { type, config: values } of onDisk.values()) {
+    if (secretKeys(type).some((key) => typeof values[key] === "string" && values[key] !== "")) {
+      writeConfig();
+      return;
+    }
   }
 }
 
-// A change made just before quitting is still waiting for its timer.
+// A change made just before quitting is still waiting for its timer. A file held by an antivirus
+// or a backup is let go within moments: the last save waits for it that long.
 onExit(() => {
-  if (saveTimer) writeConfig();
+  if (!saveTimer) return;
+  const end = Date.now() + 2000;
+  while (!writeConfig()) {
+    if (Date.now() >= end) return console.error("[config] the last changes could not be saved to", configPath);
+    Bun.sleepSync(50);
+  }
 });
 
 /** A dock that hides itself reserves nothing: the space would stay empty while it is away. */

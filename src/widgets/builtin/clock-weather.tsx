@@ -9,10 +9,10 @@ import { defineWidget } from "../types";
 import { formatDatePicture, formatTime } from "../../native/locale-format";
 import { every, onClock } from "../../services/clock";
 
-import { t } from "../../i18n";
-/** "seg." → "Seg": Windows' abbreviated weekday, capitalised for the label. */
+import { t, language } from "../../i18n";
+/** "seg." → "Seg": Windows' abbreviated weekday in the UI language, capitalised for the label. */
 const weekday = (d: Date) => {
-  const day = formatDatePicture(d, "ddd").replace(/\.$/, "");
+  const day = formatDatePicture(d, "ddd", language).replace(/\.$/, "");
   return day.charAt(0).toUpperCase() + day.slice(1);
 };
 
@@ -21,7 +21,7 @@ export default defineWidget({
   name: t("widgets.clockWeather.clockAndWeather"),
   description: t("widgets.clockWeather.timeDayAndTemperature"),
   category: "clock",
-  // The time and the weekday follow Windows' regional format.
+  // The time follows Windows' regional format, the weekday the UI language.
   defaultConfig: { showWeather: true },
   settings: [
     { kind: "toggle", key: "showWeather", label: t("widgets.clockWeather.showTemperature"), description: t("widgets.clockWeather.circleWithCurrentTemperature") },
@@ -30,7 +30,7 @@ export default defineWidget({
     const state = store({ now: new Date() });
     // Moves on the minute boundary (the shared clock), so the time never lags a full minute.
     ctx.onDispose(onClock(every("minute"), (now) => (state.now = new Date(now))).cancel);
-    ctx.onDispose(weatherPoller.acquire());
+    if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(weatherPoller.acquire());
     return state;
   },
   menu() {
@@ -53,6 +53,8 @@ export default defineWidget({
       ...clockTip(),
       weather.ready ? `${weather.city ? `${weather.city}: ` : ""}${weather.temperature}° · ${weatherLabel(weather.code)}` : "",
     ];
+    // The gallery's sample until the dock's own fetch has a reading.
+    const temperature = weather.ready ? `${weather.temperature}°` : preview ? "24°" : "–";
     return (
       // A clock: a click opens the calendar and notifications, as the taskbar clock does.
       <Tile
@@ -89,12 +91,12 @@ export default defineWidget({
           {!ctx.config.showWeather ? null : circle ? (
             <View style={{ width: badge, height: badge, radius: badge / 2, background: "#d8d8dc", align: "center", justify: "center" }}>
               <Text size={compact ? 8 : 9} weight={700} color="#111" style={{ ...numeric, lineHeight: 1 }}>
-                {weather.ready ? `${weather.temperature}°` : "–"}
+                {temperature}
               </Text>
             </View>
           ) : (
             <Text size={10} weight={700} color="#d8d8dc" style={{ ...numeric, lineHeight: 1 }}>
-              {weather.ready ? `${weather.temperature}°` : "–"}
+              {temperature}
             </Text>
           )}
         </Row>

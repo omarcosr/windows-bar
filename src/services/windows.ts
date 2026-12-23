@@ -20,8 +20,9 @@ import {
   terminateProcess,
   type HWND,
   type TopWindow, monitorOf } from "../native/win32";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { configDir } from "../config";
+import { writeFileAtomic } from "../runtime/atomic-file";
 import { openUri, showInFolder } from "../native/desktop";
 import { explorerButtonRank } from "./explorer-buttons";
 import { onShellEvent } from "../native/shell-events";
@@ -64,6 +65,9 @@ export const desktop = store({
   activeHwnd: 0,
 });
 
+/** The window asks for attention (FlashWindowEx) and Windows shows that on its buttons (TaskbarFlashing). */
+export const flashing = (hwnd: number) => taskbarPrefs.flashing && desktop.flashing.includes(hwnd);
+
 /** The window in front before the dock was clicked: set at start, then by foreground events (noteForeground) and refreshes. */
 let lastForeground: HWND | null = foregroundWindow();
 /** Keys in the order apps first appeared, so icons keep their place when focus changes. */
@@ -95,7 +99,7 @@ function saveOrder(windows: readonly TopWindow[]) {
   saveTimer = setTimeout(() => {
     const list = windows.filter((w) => firstSeen.has(w.hwnd)).map((w) => [`${Number(w.hwnd)}:${w.pid}`, firstSeen.get(w.hwnd)!]);
     try {
-      writeFileSync(ORDER_FILE, JSON.stringify(list));
+      writeFileAtomic(ORDER_FILE, JSON.stringify(list));
     } catch (error) {
       console.error("[windows] window order", error);
     }

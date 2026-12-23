@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+
 /** Small JSON helpers for the online widgets (official REST/GraphQL APIs). */
 export class HttpError extends Error {
   constructor(
@@ -37,7 +39,7 @@ export async function postJson<T>(url: string, payload: unknown, headers: Record
 export async function graphql<T>(url: string, query: string, variables: Record<string, unknown>, headers: Record<string, string>, label: string): Promise<T> {
   const body = await postJson<{ data?: T; errors?: { message: string }[] }>(url, { query, variables }, headers, label);
   if (body.errors?.length) throw new Error(`${label}: ${body.errors[0]!.message}`);
-  if (!body.data) throw new Error(`${label}: resposta vazia`);
+  if (!body.data) throw new Error(t("services.onlineHttp.emptyResponse", { label }));
   return body.data;
 }
 

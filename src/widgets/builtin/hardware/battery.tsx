@@ -8,8 +8,10 @@ import { defineWidget, type WidgetContext } from "../../types";
 import {
   Bolt,
   Metric,
+  Plug,
   Ring,
   battery,
+  chargeMark,
   batteryLabel,
   batteryMenu,
   batteryTip,
@@ -28,7 +30,7 @@ function batterySetup(ctx: { onDispose(fn: () => void): void }) {
 
 /**
  * Blinks `state[key]` every `ms` only while the battery charges: the ticker starts on a power
- * notification and stops itself once unplugged, so an idle tile wakes nothing.
+ * notification and stops itself once charging stops, so an idle tile wakes nothing.
  */
 function chargeBlink<K extends string>(ctx: WidgetContext<object>, state: Record<K, boolean>, key: K, ms: number) {
   ctx.onDispose(batteryWatch.acquire());
@@ -53,12 +55,12 @@ const base = {
   menu: batteryMenu,
 };
 
-/** "⚡ 100%": the charge, with the bolt beside it (on one line, centred) while plugged in. */
+/** "⚡ 100%": the charge, with the bolt or the plug beside it (on one line, centred). */
 function Percent(props: { b: BatteryReading; size?: number }) {
   const size = props.size ?? ui.tile.lines.primary;
   return (
     <Row style={{ align: "center", gap: 2, shrink: 0 }}>
-      {props.b.plugged ? <Bolt size={size - 2} /> : null}
+      {chargeMark(props.b, size - 2)}
       <Text size={size} weight={700} color={ui.text} style={{ ...numeric, lineHeight: 1 }}>
         {`${props.b.percent}%`}
       </Text>
@@ -97,7 +99,7 @@ function BatteryShape(props: { b: BatteryReading; width: number; height: number 
         />
         {b.plugged ? (
           <View style={{ position: "absolute", left: 0, top: 0, width: width - 3, height: height - 3, align: "center", justify: "center" }}>
-            <Bolt size={height - 3} color={ui.text} />
+            {chargeMark(b, height - 3, ui.text)}
           </View>
         ) : null}
       </View>
@@ -123,7 +125,7 @@ export const batteryFill = defineWidget({
   },
 });
 
-// ---------- Anel de bateria: ring with a spark while plugged ----------
+// ---------- Anel de bateria: ring with a pulsing bolt while charging, a plug on mains ----------
 
 export const batteryRing = defineWidget({
   ...base,
@@ -140,10 +142,12 @@ export const batteryRing = defineWidget({
     return (
       <Tile lead="round" onClick={openBatteryFlyout} preview={preview} tip={batteryTip(`tip:${ctx.instanceId}`, preview)}>
         <Ring value={b.percent / 100} color={batteryTone(b)}>
-          {b.plugged ? (
+          {b.charging ? (
             <View style={{ opacity: state.pulse ? 1 : 0.45, transition: { opacity: { duration: 600, easing: "easeInOut" } } }}>
               <Bolt size={13} />
             </View>
+          ) : b.plugged ? (
+            <Plug size={13} />
           ) : (
             <Text size={9} weight={700} color={ui.text} style={numeric}>
               {String(b.percent)}
@@ -158,7 +162,7 @@ export const batteryRing = defineWidget({
 
 // ---------- Líquido: a square tank whose water level is the charge ----------
 
-/** Water colours: blue normally, amber when low, red when critical (charging keeps it blue). */
+/** Water colours: blue normally, amber when low, red when critical (plugged in keeps it blue). */
 function waterColors(b: BatteryReading) {
   if (!b.plugged && b.percent <= 10) return { water: "#ff453a", deep: "#d92d22", air: "#ff8a80" };
   if (!b.plugged && b.percent <= 20) return { water: "#ff9f0a", deep: "#e07f00", air: "#ffc46b" };
@@ -208,7 +212,7 @@ export const batteryLiquid = defineWidget({
           <Path d={waterPath(size, level)} fill={c.water} stroke="none" />
         </Svg>
         <View style={{ position: "absolute", left: 0, top: 0, width: size, height: size, direction: "row", align: "center", justify: "center", gap: 2 }}>
-          {b.plugged ? <Bolt size={Math.round(text * 0.85)} color="#ffffff" /> : null}
+          {chargeMark(b, Math.round(text * 0.85), "#ffffff")}
           <Text size={text} weight={800} color="#ffffff" style={{ ...numeric, lineHeight: 1 }}>
             {String(b.percent)}
           </Text>
@@ -245,7 +249,7 @@ export const batteryCore = defineWidget({
           {Array.from({ length: CELLS }, (_, k) => {
             const i = compact ? CELLS - 1 - k : k;
             const on = i < lit;
-            const charging = b.plugged && i === lit && lit < CELLS;
+            const charging = b.charging && i === lit && lit < CELLS;
             return (
               <View
                 key={i}

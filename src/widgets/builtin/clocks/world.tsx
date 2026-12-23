@@ -72,9 +72,9 @@ export const worldClocks = defineWidget({
   category: "clock",
   defaultConfig: { zone1: "America/New_York", zone2: "Europe/London", zone3: "Asia/Tokyo" },
   settings: [
-    { kind: "choice", key: "zone1", label: "Fuso 1", options: zoneChoices },
-    { kind: "choice", key: "zone2", label: "Fuso 2", options: zoneChoices },
-    { kind: "choice", key: "zone3", label: "Fuso 3", options: zoneChoices },
+    { kind: "choice", key: "zone1", label: t("widgets.clocks.world.timeZoneN", { n: 1 }), options: zoneChoices },
+    { kind: "choice", key: "zone2", label: t("widgets.clocks.world.timeZoneN", { n: 2 }), options: zoneChoices },
+    { kind: "choice", key: "zone3", label: t("widgets.clocks.world.timeZoneN", { n: 3 }), options: zoneChoices },
   ],
   setup(ctx) {
     return clockState(ctx, () => "minute");

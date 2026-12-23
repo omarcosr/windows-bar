@@ -2,7 +2,7 @@ import { Column, Row, Text, View } from "@tarve/core";
 import { HoverTip } from "../../../menu/hover-tip";
 import { openNotificationCenter } from "../../../native/desktop";
 import { firstDayOfWeek } from "../../../native/clocks-zones";
-import { formatDate } from "../../../native/locale-format";
+import { formatNamedDate } from "../../../native/locale-format";
 import { clockTip } from "../../../services/clock-tooltip";
 import { weather, weatherLabel, weatherPoller } from "../../../services/weather";
 import { lineBox, numeric, ui } from "../../../theme";
@@ -10,16 +10,16 @@ import { DayMark, Tile } from "../../ui";
 import { defineWidget } from "../../types";
 import { Caption, clockMenu, clockState, hourFormatSetting, monthName, timeText, weekdayName, type HourFormat } from "./shared";
 
-import { t } from "../../../i18n";
+import { t, language } from "../../../i18n";
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** The current temperature, or a demo one in the gallery before the first fetch. */
 const temperature = (preview: boolean) => (weather.ready ? `${weather.temperature}°` : preview ? "24°" : "–");
 const conditions = (preview: boolean) => (weather.ready ? weatherLabel(weather.code) : preview ? t("widgets.clocks.calendar.clearSky") : "");
 
-/** Windows' long date, split into the weekday and the rest when the format starts with it. */
+/** The long date, split into the weekday and the rest when the format starts with it. */
 function longDate(d: Date) {
-  const text = formatDate(d, "long");
+  const text = formatNamedDate(d, "long", language);
   const comma = text.indexOf(", ");
   return comma > 0 ? { head: capital(text.slice(0, comma)), rest: text.slice(comma + 2) } : { head: weekdayName(d, true), rest: text };
 }
@@ -109,7 +109,7 @@ export const today = defineWidget({
   defaultConfig: { hourFormat: "system", showWeather: true },
   settings: [hourFormatSetting, { kind: "toggle", key: "showWeather", label: t("widgets.clocks.calendar.showWeather") }],
   setup(ctx) {
-    ctx.onDispose(weatherPoller.acquire());
+    if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(weatherPoller.acquire());
     return clockState(ctx, () => "minute");
   },
   menu: clockMenu,
@@ -123,7 +123,7 @@ export const today = defineWidget({
             <Text size={ui.tile.lines.primary} weight={700} color={ui.text} style={{ lineHeight: 1.15 }}>
               {weekdayName(now, true)}
             </Text>
-            <Caption>{t("widgets.clocks.calendar.de", { p0: now.getDate(), p1: monthName(now, true).toLowerCase() })}</Caption>
+            <Caption>{formatNamedDate(now, "monthDay", language)}</Caption>
           </Column>
           <Text size={Math.round(ui.tile.height * 0.4)} weight={700} color={ui.text} style={{ ...numeric, lineHeight: 1 }}>
             {timeText(now, ctx.config.hourFormat as HourFormat)}
@@ -145,13 +145,13 @@ export const today = defineWidget({
 /** The week as a strip of days from Windows' first weekday, today marked with the temperature. */
 export const week = defineWidget({
   type: "clocks-week",
-  name: "7 dias",
+  name: t("widgets.clocks.calendar.sevenDays"),
   description: t("widgets.clocks.calendar.weekAsStripWith"),
   category: "clock",
   defaultConfig: { showWeather: true },
   settings: [{ kind: "toggle", key: "showWeather", label: t("widgets.clocks.calendar.showTodaysTemperature") }],
   setup(ctx) {
-    ctx.onDispose(weatherPoller.acquire());
+    if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(weatherPoller.acquire());
     return clockState(ctx, () => "day");
   },
   menu: clockMenu,
