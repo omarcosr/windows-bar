@@ -1,4 +1,5 @@
 import { Image, View, Window, store, type AppHandle, type ImageRgbaSource } from "@tarve/core";
+import { monitorAt } from "./dock-popup";
 import { barTheme } from "./popup";
 import { cursorPos, raiseTopmost, type HWND } from "../native/win32";
 import { POPUP_RENDERER } from "../dock/surfaces";
@@ -152,8 +153,7 @@ export function endDragGhost(after = SHOWN_MS) {
 async function measure() {
   if (!handle) return;
   const { screens, cursor } = await handle.screens();
-  const screen = cursor && screens.find((s) => cursor.x >= s.x && cursor.x < s.x + s.width && cursor.y >= s.y && cursor.y < s.y + s.height);
-  const next = (screen || screens.find((s) => s.primary) || screens[0])?.scale || 1;
+  const next = monitorAt(screens, cursor)?.scale ?? 1;
   if (next === scale) return;
   scale = next;
   if (active) place();

@@ -1,7 +1,8 @@
 
 import { Image, Pressable, Row, Text, View, Window, peekWindow, setWindowPeek, store, windowThumbnail, type AppHandle, type ScreenInfo, type WindowThumbnail } from "@tarve/core";
 import { config } from "../config";
-import { FluentGlyph } from "./dock-menu";
+import { FluentGlyph, menuOpen } from "./dock-menu";
+import { monitorAt } from "./dock-popup";
 import { barTheme, MARGIN, createPopup, popupFrame, popupHover, popupSurface } from "./popup";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
@@ -630,11 +631,6 @@ function centerOf(anchor: string, fresh = false): Promise<number | null> {
   });
 }
 
-function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
-  const hit = p && screens.find((s) => p.x >= s.x && p.x < s.x + s.width && p.y >= s.y && p.y < s.y + s.height);
-  return hit || screens.find((s) => s.primary) || screens[0];
-}
-
 export async function initWindowPreview(app: AppHandle) {
   handle = app.openWindow(PreviewView, { id: "preview", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true, pointerEvents: true });
   await handle.ready;
@@ -674,11 +670,8 @@ async function prepare(key: string, only: number, still: () => boolean): Promise
   const cursor = cursorPos();
   const iconX = await centerOf(anchorOf(key, only));
   if (!still() || !handle) return false;
-  const screen = screenAt(screens, cursor);
-  if (screen) {
-    preview.scale = screen.scale || 1;
-    area = { x: screen.x, y: screen.y, width: screen.width, height: screen.height };
-  }
+  const at = monitorAt(screens, cursor);
+  if (at) ({ scale: preview.scale, area } = at);
   anchorX = iconX ?? DockWindow.along(cursor, area);
   if (preview.key !== key || preview.only !== only) clearThumbs();
   preview.key = key;
@@ -756,7 +749,7 @@ export function hoverApp(key: string, hovered: boolean, only = 0) {
   const delay = Math.max(0, Number(config.previewDelay ?? 400));
   const wait = shown ? Math.min(220, delay) : delay;
   const due = performance.now() + wait;
-  const still = () => hoveredKey === anchor && !pinned;
+  const still = () => hoveredKey === anchor && !pinned && !menuOpen();
   const open = async () => {
     // The pointer may have only crossed this icon on its way up to the open preview.
     if (!still() || !handle) return;

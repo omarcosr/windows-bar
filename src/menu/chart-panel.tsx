@@ -1,12 +1,13 @@
-import { Circle, Input, Line, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, Window, store, type AppHandle, type ScreenInfo } from "@tarve/core";
+import { Circle, Input, Line, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, Window, store, type AppHandle } from "@tarve/core";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { numeric, onWhite, ui, veil } from "../theme";
 import type { History } from "../services/finance-providers";
 import { launch } from "../services/windows";
 import { FluentGlyph } from "./dock-menu";
+import { createDockPopup } from "./dock-popup";
 import { hideTip } from "./hover-tip";
-import { barTheme, createPopup, popupFrame, popupSurface } from "./popup";
+import { barTheme, popupFrame, popupSurface } from "./popup";
 import { formatDate, formatDayMonth, formatTime } from "../native/locale-format";
 
 import { t as tr, language, formatDecimal } from "../i18n";
@@ -66,7 +67,7 @@ const PAD = 16;
 const PLOT_W = 296;
 const PLOT_H = 150;
 const AXIS_W = WIDTH - PAD * 2 - PLOT_W - 8;
-const GAP = 8;
+const SURFACE = "cp-panel";
 /** The ring around the hovered point, in the colour of the surface under it. */
 const surface = () => (onWhite() ? "#ffffff" : "#202020");
 const chipOn = () => veil(0.09);
@@ -91,16 +92,11 @@ let main: (History & { demo?: boolean; marks?: ChartMark[] }) | null = null;
 let other: (History & { marks?: ChartMark[] }) | null = null;
 let seq = 0;
 
-const popup = createPopup();
+/** Above the dock, centred on the tile, kept on screen. */
+const popup = createDockPopup(SURFACE, { center: () => src && DockWindow.nodeCenter(src.anchor) });
 let handle: AppHandle | undefined;
 /** The app whose window draws the panel (the flyout, or a test harness): for layout queries. */
 let host: AppHandle | undefined;
-let shown = false;
-let size = { width: 0, height: 0 };
-let scale = 1;
-let area = { x: 0, y: 0, width: 1920, height: 1080 };
-let cursorX = 0;
-let lastBounds = "";
 let dragged = false;
 
 // ---------- formatting ----------
@@ -673,10 +669,8 @@ export function ChartPanel() {
   const s = src;
   return (
     <View
-      onSize={({ borderBox }) => {
-        size = { width: borderBox.width, height: borderBox.height };
-        if (shown) place();
-      }}
+      id={SURFACE}
+      onSize={popup.resized}
       style={popupSurface({
         alignSelf: "start",
         shrink: 0,
@@ -721,25 +715,6 @@ function FlyoutView() {
   );
 }
 
-/** Above the dock, centred on the tile, kept on screen. */
-function place() {
-  if (!handle || !size.width) return;
-  const width = Math.ceil(size.width * scale);
-  const height = Math.ceil(size.height * scale);
-  const gap = Math.round(GAP * scale);
-  const center = (src && DockWindow.nodeCenter(src.anchor)) ?? cursorX;
-  const { x, y } = DockWindow.placePopup(width, height, gap, area, center);
-  const key = `${x},${y},${width},${height}`;
-  if (key === lastBounds) return;
-  lastBounds = key;
-  popup.place({ x, y, width, height }, scale);
-}
-
-function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
-  const hit = p && screens.find((s) => p.x >= s.x && p.x < s.x + s.width && p.y >= s.y && p.y < s.y + s.height);
-  return hit || screens.find((s) => s.primary) || screens[0];
-}
-
 let opening = 0;
 
 export async function openChartPanel(source: ChartSource) {
@@ -748,43 +723,28 @@ export async function openChartPanel(source: ChartSource) {
   const ticket = ++opening;
   hideTip();
   setChartSource(source);
-  const { screens, cursor } = await h.screens();
-  if (ticket !== opening) return;
-  const screen = screenAt(screens, cursor);
-  if (screen) {
-    scale = screen.scale || 1;
-    area = { x: screen.x, y: screen.y, width: screen.width, height: screen.height };
-  }
-  cursorX = DockWindow.along(cursor, area);
-  // Let the content lay out (onSize) before placing, so it never flashes at the old size.
-  setTimeout(() => {
-    if (ticket !== opening) return;
-    shown = true;
-    surfaceChanged();
-    lastBounds = "";
-    place();
-    popup.show();
-    h.activate();
-  }, 40);
+  const still = () => ticket === opening;
+  if (!(await popup.locate(still)) || !(await popup.measure(still))) return;
+  popup.show();
+  surfaceChanged();
+  h.activate();
 }
 
 export function closeChartPanel() {
   opening++;
-  if (!shown) return;
-  shown = false;
-  lastBounds = "";
+  if (!popup.shown) return;
   panel.key = "";
   popup.hide();
   surfaceChanged();
 }
 
 export function chartPanelOpen() {
-  return shown;
+  return popup.shown;
 }
 
 /** Opens the panel for `source`, or closes it when it already shows that tile (a second click on the tile). */
 export function toggleChartPanel(source: ChartSource) {
-  if (shown && panel.key === source.key) return closeChartPanel();
+  if (popup.shown && panel.key === source.key) return closeChartPanel();
   void openChartPanel(source);
 }
 
@@ -804,7 +764,7 @@ export async function initChartPanel(app: AppHandle) {
   // Light dismiss, as the dock menu: the panel is activated when it opens, so a click anywhere else
   // takes the focus from it. A press on the tile that opened it leaves it to that click's toggle.
   handle.onFocusChange((focused, change) => {
-    if (focused || !shown) return;
+    if (focused || !popup.shown) return;
     if (change.to === "main" && src && DockWindow.pressedOn(src.anchor, change.pointerTarget)) return;
     closeChartPanel();
   });

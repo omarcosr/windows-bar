@@ -31,6 +31,8 @@ test("the media flyout stays closed when the pointer leaves the tile while it is
       nativeHandle: () => null,
       onEvent() {},
       screens: () => new Promise((resolve) => (answer = resolve)),
+      update() {},
+      layoutAsync: () => new Promise((resolve) => setTimeout(() => resolve({}), 2)),
       show: () => shows++,
       hide() {},
       setBounds() {},

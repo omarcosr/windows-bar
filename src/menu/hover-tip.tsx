@@ -1,9 +1,10 @@
-import { Text, View, Window, store, type AppHandle, type Child, type ScreenInfo } from "@tarve/core";
+import { Text, View, Window, store, type AppHandle, type Child } from "@tarve/core";
 import { dockUi, widgetDrag } from "../dock/state";
 import { POPUP_RENDERER } from "../dock/surfaces";
 import { DockWindow } from "../native/dock-window";
 import { menuOpen } from "./dock-menu";
-import { barTheme, createPopup, popupFrame, popupSurface } from "./popup";
+import { createDockPopup } from "./dock-popup";
+import { barTheme, popupFrame, popupSurface } from "./popup";
 import { previewOpen } from "./window-preview";
 import { dockVertical } from "../services/taskbar-prefs";
 import { mouseButtonDown } from "../native/win32";
@@ -17,25 +18,31 @@ import { ui } from "../theme";
 
 const TITLE = "WindowsBar Tip";
 const DELAY = 500;
-const GAP = 8;
+const SURFACE = "tip-surface";
 
 const tip = store({ lines: [] as string[] });
 
-const popup = createPopup();
-let handle: AppHandle | undefined;
 let anchor = "";
 let source: (() => string[]) | null = null;
-let shown = false;
-let size = { width: 0, height: 0 };
-let scale = 1;
-let area = { x: 0, y: 0, width: 1920, height: 1080 };
-let cursorX = 0;
 let showTimer: ReturnType<typeof setTimeout> | undefined;
 /** A click puts the tip away until the pointer leaves that node, as on the taskbar. */
 let dismissed = "";
 /** Physical screen box of a source outside the dock (an icon in the hidden-icons flyout). */
 type Rect = { x: number; y: number; width: number; height: number };
 let anchorRect: (() => Rect | null) | null = null;
+
+/** Above the dock, centred on the hovered node, kept on screen. */
+const popup = createDockPopup(SURFACE, {
+  center: () => DockWindow.nodeCenter(anchor),
+  at: (width, height, gap, area) => {
+    const rect = anchorRect?.();
+    if (!rect) return null;
+    // Above the flyout icon, centred on it, kept on its screen (below it when there is no room).
+    const x = Math.round(Math.min(Math.max(rect.x + rect.width / 2 - width / 2, area.x), area.x + area.width - width));
+    const above = rect.y - gap - height;
+    return { x, y: above >= area.y ? above : rect.y + rect.height + gap };
+  },
+});
 
 function TipView() {
   return (
@@ -56,10 +63,8 @@ function TipView() {
       style={popupFrame}
     >
       <View
-        onSize={({ borderBox }) => {
-          size = { width: borderBox.width, height: borderBox.height };
-          if (shown) place();
-        }}
+        id={SURFACE}
+        onSize={popup.resized}
         style={popupSurface({
           alignSelf: "start",
           shrink: 0,
@@ -78,35 +83,10 @@ function TipView() {
   );
 }
 
-/** Above the dock, centred on the hovered node, kept on screen. */
-function place() {
-  if (!handle || !size.width) return;
-  const width = Math.ceil(size.width * scale);
-  const height = Math.ceil(size.height * scale);
-  const gap = Math.round(GAP * scale);
-  const rect = anchorRect?.();
-  if (rect) {
-    // Above the flyout icon, centred on it, kept on its screen (below it when there is no room).
-    const x = Math.round(Math.min(Math.max(rect.x + rect.width / 2 - width / 2, area.x), area.x + area.width - width));
-    const above = rect.y - gap - height;
-    const y = above >= area.y ? above : rect.y + rect.height + gap;
-    popup.place({ x, y, width, height }, scale);
-    return;
-  }
-  const center = DockWindow.nodeCenter(anchor) ?? cursorX;
-  const { x, y } = DockWindow.placePopup(width, height, gap, area, center);
-  popup.place({ x, y, width, height }, scale);
-}
-
 function blocked() {
   // A tip for an icon inside the flyout shows while that flyout (a dock menu) is open.
   // A held button (a press, the start of a drag) puts tips away, as the taskbar's tooltips go on button down.
   return (!anchorRect && menuOpen()) || previewOpen() || dockUi.editing || !!widgetDrag.source || mouseButtonDown();
-}
-
-function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
-  const hit = p && screens.find((s) => p.x >= s.x && p.x < s.x + s.width && p.y >= s.y && p.y < s.y + s.height);
-  return hit || screens.find((s) => s.primary) || screens[0];
 }
 
 function read(get: () => string[]) {
@@ -119,27 +99,15 @@ function read(get: () => string[]) {
 }
 
 async function open(id: string, get: () => string[]) {
-  if (!handle || blocked() || anchor !== id) return;
+  if (blocked() || anchor !== id) return;
   const lines = read(get);
   if (!lines.length) return;
-  const { screens, cursor } = await handle.screens();
-  if (anchor !== id) return;
-  const screen = screenAt(screens, cursor);
-  if (screen) {
-    scale = screen.scale || 1;
-    area = { x: screen.x, y: screen.y, width: screen.width, height: screen.height };
-  }
-  cursorX = DockWindow.along(cursor, area);
+  if (!(await popup.locate(() => anchor === id))) return;
   source = get;
   tip.lines = lines;
-  // Let the new text lay out (onSize) before placing, so it never flashes at the old size.
-  setTimeout(() => {
-    if (anchor !== id || source !== get || blocked()) return;
-    shown = true;
-    place();
-    popup.show();
-    startRefresh();
-  }, 30);
+  if (!(await popup.measure(() => anchor === id && source === get && !blocked()))) return;
+  popup.show();
+  startRefresh();
 }
 
 let leaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -148,9 +116,7 @@ function close() {
   stopRefresh();
   source = null;
   anchorRect = null;
-  if (!shown) return;
-  shown = false;
-  popup.hide();
+  if (popup.shown) popup.hide();
 }
 
 /** Puts the tip away now (a click, a menu); it stays away until the pointer leaves that node. */
@@ -186,11 +152,11 @@ export function hoverTipAt(id: string, get: () => string[], hovered: boolean, re
   clearTimeout(leaveTimer);
   anchor = id;
   anchorRect = rect;
-  showTimer = setTimeout(() => void open(id, get), shown ? 0 : DELAY);
+  showTimer = setTimeout(() => void open(id, get), popup.shown ? 0 : DELAY);
 }
 
 export async function initHoverTip(app: AppHandle) {
-  handle = app.openWindow(TipView, { id: "tip", renderer: POPUP_RENDERER, closeBehavior: "hide" });
+  const handle = app.openWindow(TipView, { id: "tip", renderer: POPUP_RENDERER, closeBehavior: "hide" });
   await handle.ready;
   popup.attach(handle);
 }
@@ -204,7 +170,7 @@ let refreshTimer: ReturnType<typeof setInterval> | undefined;
 function startRefresh() {
   if (refreshTimer) return;
   refreshTimer = setInterval(() => {
-    if (!shown || !source) return stopRefresh();
+    if (!popup.shown || !source) return stopRefresh();
     if (blocked()) return hideTip();
     const lines = read(source);
     if (!lines.length) return hideTip();

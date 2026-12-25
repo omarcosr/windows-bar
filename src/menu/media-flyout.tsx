@@ -1,4 +1,4 @@
-import { Image, Pressable, Row, Slider, Text, View, Window, store, type AppHandle, type Child, type ScreenInfo } from "@tarve/core";
+import { Image, Pressable, Row, Slider, Text, View, Window, store, type AppHandle, type Child } from "@tarve/core";
 import { dockUi, widgetDrag } from "../dock/state";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
@@ -9,7 +9,8 @@ import { accentMark, ui, veil, onWhite } from "../theme";
 import { glyphs } from "../widgets/ui";
 import { hideTip } from "./hover-tip";
 import { menuOpen } from "./dock-menu";
-import { barTheme, createPopup, popupFrame, popupHover, popupSurface } from "./popup";
+import { createDockPopup } from "./dock-popup";
+import { barTheme, popupFrame, popupHover, popupSurface } from "./popup";
 import { previewOpen } from "./window-preview";
 
 import { t } from "../i18n";
@@ -22,23 +23,16 @@ import { t } from "../i18n";
 const TITLE = "WindowsBar Media";
 const WIDTH = 340;
 const ART = 84;
-const GAP = 8;
 const FONT = "Segoe Fluent Icons, Segoe MDL2 Assets";
+const SURFACE = "media-surface";
 
 const flyout = store({ anchor: "", showVolume: true });
 
-const popup = createPopup();
-let handle: AppHandle | undefined;
-let shown = false;
-let size = { width: 0, height: 0 };
-let scale = 1;
-let area = { x: 0, y: 0, width: 1920, height: 1080 };
-let cursorX = 0;
+/** Above the dock, centred on the tile, kept on screen. */
+const popup = createDockPopup(SURFACE, { center: () => DockWindow.nodeCenter(flyout.anchor) });
 let hovered = "";
 let showTimer: ReturnType<typeof setTimeout> | undefined;
 let leaveTimer: ReturnType<typeof setTimeout> | undefined;
-/** Last bounds sent, so a re-render that changes nothing does not move the window again. */
-let lastBounds = "";
 let releaseStatus: (() => void) | undefined;
 
 const time = (seconds: number) => {
@@ -166,12 +160,12 @@ function FlyoutView() {
   const active = media.active && !!media.title;
   // Instead of a 500 ms check: this view renders again when what blocks the flyout changes (a menu,
   // the window preview, edit mode, a drag) and when the dock lays out again (the tile may move).
-  if (shown) {
+  if (popup.shown) {
     const block = blocked();
     queueMicrotask(() => {
-      if (!shown) return;
+      if (!popup.shown) return;
       if (block) hideMediaFlyout();
-      else place();
+      else popup.place();
     });
   }
   return (
@@ -190,12 +184,10 @@ function FlyoutView() {
       style={popupFrame}
     >
       <View
+        id={SURFACE}
         onPointerMove={() => clearTimeout(leaveTimer)}
         onPointerLeave={checkPointer}
-        onSize={({ borderBox }) => {
-          size = { width: borderBox.width, height: borderBox.height };
-          if (shown) place();
-        }}
+        onSize={popup.resized}
         style={popupSurface({
           alignSelf: "start",
           shrink: 0,
@@ -282,64 +274,31 @@ function Sources() {
   );
 }
 
-/** Above the dock, centred on the tile, kept on screen. */
-function place() {
-  if (!handle || !size.width) return;
-  const width = Math.ceil(size.width * scale);
-  const height = Math.ceil(size.height * scale);
-  const gap = Math.round(GAP * scale);
-  const center = DockWindow.nodeCenter(flyout.anchor) ?? cursorX;
-  const { x, y } = DockWindow.placePopup(width, height, gap, area, center);
-  const key = `${x},${y},${width},${height}`;
-  if (key === lastBounds) return;
-  lastBounds = key;
-  popup.place({ x, y, width, height }, scale);
-}
-
 function blocked() {
   return menuOpen() || previewOpen() || dockUi.editing || !!widgetDrag.source;
-}
-
-const pointerInside = () => shown && popup.pointerOver();
-
-function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
-  const hit = p && screens.find((s) => p.x >= s.x && p.x < s.x + s.width && p.y >= s.y && p.y < s.y + s.height);
-  return hit || screens.find((s) => s.primary) || screens[0];
 }
 
 /** Closes a moment after the pointer left both the tile and the flyout (the moment covers the gap). */
 function checkPointer() {
   clearTimeout(leaveTimer);
-  if (!shown || hovered || pointerInside()) return;
+  if (!popup.shown || hovered || popup.pointerOver()) return;
   leaveTimer = setTimeout(() => {
-    if (!hovered && !pointerInside()) hideMediaFlyout();
+    if (!hovered && !popup.pointerOver()) hideMediaFlyout();
   }, 300);
 }
 
 async function open(id: string) {
-  if (!handle || blocked() || hovered !== id) return;
-  const { screens, cursor } = await handle.screens();
-  if (hovered !== id || blocked()) return;
-  const screen = screenAt(screens, cursor);
-  if (screen) {
-    scale = screen.scale || 1;
-    area = { x: screen.x, y: screen.y, width: screen.width, height: screen.height };
-  }
-  cursorX = DockWindow.along(cursor, area);
+  if (blocked() || hovered !== id) return;
+  if (!(await popup.locate(() => hovered === id && !blocked()))) return;
   flyout.anchor = id;
   hideTip();
-  // Let the content lay out (onSize) before placing, so it never flashes at the old size.
-  setTimeout(() => {
-    if (flyout.anchor !== id) return;
-    // The pointer left meanwhile: no later leave would close it.
-    if (blocked() || (hovered !== id && !pointerInside())) return hideMediaFlyout();
-    releaseStatus ??= statusPoller.acquire();
-    shown = true;
-    surfaceChanged();
-    place();
-    // A hover flyout: the app in use keeps the foreground (a click on the flyout activates it).
-    popup.show({ activate: false });
-  }, 30);
+  if (!(await popup.measure(() => flyout.anchor === id))) return;
+  // The pointer left meanwhile: no later leave would close it.
+  if (blocked() || (hovered !== id && !popup.pointerOver())) return hideMediaFlyout();
+  releaseStatus ??= statusPoller.acquire();
+  // A hover flyout: the app in use keeps the foreground (a click on the flyout activates it).
+  popup.show({ activate: false });
+  surfaceChanged();
 }
 
 export function hideMediaFlyout() {
@@ -348,15 +307,13 @@ export function hideMediaFlyout() {
   releaseStatus?.();
   releaseStatus = undefined;
   flyout.anchor = "";
-  if (!shown) return;
-  shown = false;
-  lastBounds = "";
+  if (!popup.shown) return;
   popup.hide();
   surfaceChanged();
 }
 
 export function mediaFlyoutOpen() {
-  return shown;
+  return popup.shown;
 }
 
 /** The pointer entered (or left) a now-playing tile. */
@@ -370,13 +327,13 @@ function hoverMedia(id: string, on: boolean, delay: number) {
   clearTimeout(leaveTimer);
   if (hovered === id) return;
   hovered = id;
-  if (shown && flyout.anchor === id) return;
+  if (popup.shown && flyout.anchor === id) return;
   clearTimeout(showTimer);
-  showTimer = setTimeout(() => void open(id), shown ? 0 : delay);
+  showTimer = setTimeout(() => void open(id), popup.shown ? 0 : delay);
 }
 
 export async function initMediaFlyout(app: AppHandle) {
-  handle = app.openWindow(FlyoutView, { id: "media", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true });
+  const handle = app.openWindow(FlyoutView, { id: "media", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true });
   await handle.ready;
   popup.attach(handle);
   handle.onEvent((event) => {

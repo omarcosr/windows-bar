@@ -10,13 +10,13 @@ import {
   type AppHandle,
   type IconName,
   type ImageSource,
-  type ScreenInfo,
   type SvgNode,
 } from "@tarve/core";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
+import { createDockPopup } from "./dock-popup";
 import { raiseDragGhost } from "./drag-ghost";
-import { barTheme, createPopup, popupFrame, popupHover, popupSurface } from "./popup";
+import { barTheme, popupFrame, popupHover, popupSurface } from "./popup";
 import { cursorPos, foregroundWindow, isWindowVisible, popupMenuVisible, windowPid, type HWND } from "../native/win32";
 import { isDoubleClick } from "../native/tray-host";
 import { releaseTrayIcon } from "../services/taskbar-host";
@@ -78,12 +78,9 @@ const PANEL_ID = "menu-panel";
 /** `scale`: the menu's monitor's, which the grid's icons are drawn at. */
 const menu = store({ spec: null as DockMenuSpec | null, scale: 1 });
 
-const popup = createPopup();
+/** Beside the dock where the pointer was, on the monitor under it. */
+const popup = createDockPopup(PANEL_ID, { fallback: 80 });
 let handle: AppHandle | undefined;
-let size = { width: PANEL_WIDTH, height: 200 };
-/** Where the menu opens, in physical screen px: the pointer's x and the monitor under it. */
-let anchorX = 0;
-let area = { x: 0, y: 0, width: 1920, height: 1080 };
 /** Bumped on every open and close; a pending open whose number moved on is dropped. */
 let opening = 0;
 /** An open waits for the screen query and the new content's layout. */
@@ -321,7 +318,7 @@ function MenuView() {
       style={popupFrame}
     >
       <View style={{ width: PANEL_WIDTH, shrink: 0, align: "start", justify: "start" }}>
-        <View id={PANEL_ID} onSize={({ width, height }) => resize(width, height)} style={{ shrink: 0 }}>
+        <View id={PANEL_ID} onSize={popup.resized} style={{ shrink: 0 }}>
           {spec?.grid ? (
             <GridPanel items={spec.sections.flat()} iconSize={spec.gridIconSize} />
           ) : spec ? (
@@ -378,21 +375,6 @@ function MenuView() {
   );
 }
 
-function place() {
-  if (!handle) return;
-  const { scale } = menu;
-  const width = Math.ceil(size.width * scale);
-  const height = Math.ceil(size.height * scale);
-  const gap = Math.round(8 * scale);
-  const { x, y } = DockWindow.placePopup(width, height, gap, area, anchorX, 80);
-  popup.place({ x, y, width, height }, scale);
-  bounds = { x, y, width, height };
-}
-
-/** Where the open menu sits, in physical screen px (set by place). */
-let bounds = { x: 0, y: 0, width: 0, height: 0 };
-let shown = false;
-
 /** GridPanel's layout: padding, cell size and gap, five cells per row (logical px). */
 const GRID = { padding: 9, cell: 40, gap: 4, columns: 5 };
 
@@ -401,7 +383,8 @@ const GRID = { padding: 9, cell: 40, gap: 4, columns: 5 };
  * popups that point at it; null when that menu is not up.
  */
 export function gridCellRect(id: string, index: number) {
-  if (!shown || !menu.spec?.grid || menu.spec.id !== id || index < 0) return null;
+  const bounds = popup.bounds;
+  if (!popup.shown || !bounds || !menu.spec?.grid || menu.spec.id !== id || index < 0) return null;
   const { scale } = menu;
   const step = GRID.cell + GRID.gap;
   const col = index % GRID.columns;
@@ -416,19 +399,9 @@ export function gridCellRect(id: string, index: number) {
 
 /** Whether the point (physical screen px) is over open menu `id`. */
 export function pointOnDockMenu(id: string, p: { x: number; y: number }) {
-  if (!shown || menu.spec?.id !== id) return false;
+  const bounds = popup.bounds;
+  if (!popup.shown || !bounds || menu.spec?.id !== id) return false;
   return p.x >= bounds.x && p.x < bounds.x + bounds.width && p.y >= bounds.y && p.y < bounds.y + bounds.height;
-}
-
-function resize(width: number, height: number) {
-  if (width <= 0 || height <= 0) return;
-  size = { width, height };
-  if (shown) place();
-}
-
-function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
-  const hit = p && screens.find((s) => p.x >= s.x && p.x < s.x + s.width && p.y >= s.y && p.y < s.y + s.height);
-  return hit || screens.find((s) => s.primary) || screens[0];
 }
 
 /** Creates the menu window once, hidden, so right-clicks open it without delay. */
@@ -533,9 +506,12 @@ export function holdDockMenu(ownerPid: number) {
   hold = state;
 }
 
-export function showDockMenu(spec: DockMenuSpec, options: { activate?: boolean } = {}) {
-  const h = handle;
-  if (!h) return;
+/**
+ * Opens menu `spec` beside the dock where the pointer is, or at `options.at` (physical screen px):
+ * the point it was asked at, when it opens a while later (the pointer may have moved on).
+ */
+export function showDockMenu(spec: DockMenuSpec, options: { activate?: boolean; at?: { x: number; y: number } } = {}) {
+  if (!handle) return;
   stopHold();
   menuAnchor = null;
   const ticket = ++opening;
@@ -544,24 +520,12 @@ export function showDockMenu(spec: DockMenuSpec, options: { activate?: boolean }
   menu.spec = spec;
   surfaceChanged();
   void (async () => {
-    const { screens, cursor } = await h.screens();
-    if (ticket !== opening) return;
-    const screen = screenAt(screens, cursor);
-    if (screen) {
-      menu.scale = screen.scale || 1;
-      area = { x: screen.x, y: screen.y, width: screen.width, height: screen.height };
-    }
-    anchorX = DockWindow.along(cursor, area);
-    // A hidden window is not laid out until it shows, so the new content's size (drawn at that
-    // scale) is asked for: shown at the old menu's size, the window jumped when the new size came
-    // in a frame later.
-    const boxes = await h.layoutAsync([PANEL_ID]);
-    if (ticket !== opening) return;
-    const box = boxes?.[PANEL_ID];
-    if (box) size = { width: box.borderWidth, height: box.borderHeight };
+    const still = () => ticket === opening;
+    if (!(await popup.locate(still, options.at))) return;
+    // The grid's icons are drawn at the menu's scale, so it is set before the content is measured.
+    menu.scale = popup.scale;
+    if (!(await popup.measure(still))) return;
     pending = false;
-    place();
-    shown = true;
     // Opened under a drag (an icon brought over the tray's arrow): not activated, since a
     // window coming to the front ends the drag's mouse capture; activateDockMenu() hands it the
     // focus after the drop. The dragged icon's copy stays above it.
@@ -591,7 +555,7 @@ export function updateDockMenu(id: string, spec: DockMenuSpec | null | (() => Do
 
 /** Gives an open menu the focus it did not take when opened under a drag, for its light dismiss. */
 export function activateDockMenu(id: string) {
-  if (!shown || menu.spec?.id !== id) return;
+  if (!popup.shown || menu.spec?.id !== id) return;
   handle?.activate();
 }
 
@@ -620,7 +584,6 @@ export function closeDockMenu() {
   if (!menu.spec) return;
   leaveGridCell();
   menu.spec = null;
-  shown = false;
   popup.hide();
   surfaceChanged();
 }

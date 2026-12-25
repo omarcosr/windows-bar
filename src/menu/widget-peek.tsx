@@ -1,4 +1,4 @@
-import { View, Window, store, type AppHandle, type ScreenInfo } from "@tarve/core";
+import { View, Window, store, type AppHandle } from "@tarve/core";
 import { config } from "../config";
 import { WIDGET_DRAG, dockUi, widgetDrag } from "../dock/state";
 import { DockWindow } from "../native/dock-window";
@@ -9,7 +9,8 @@ import { onShellEvent, watchPointerLeave } from "../native/shell-events";
 import { cursorPos } from "../native/win32";
 import { dockVertical, onTaskbarPrefsChange } from "../services/taskbar-prefs";
 import { menuOpen } from "./dock-menu";
-import { barTheme, createPopup, popupFrame, popupSurface } from "./popup";
+import { createDockPopup } from "./dock-popup";
+import { barTheme, popupFrame, popupSurface } from "./popup";
 import { previewOpen } from "./window-preview";
 
 /**
@@ -20,18 +21,18 @@ import { previewOpen } from "./window-preview";
 
 const TITLE = "WindowsBar Peek";
 const DELAY = 300;
-const GAP = 8;
+const SURFACE = "peek-surface";
 
 const peek = store({ id: "" });
 
-const popup = createPopup();
+/** Beside the dock, centred on the widget, kept inside the work area. */
+const popup = createDockPopup(SURFACE, {
+  workArea: true,
+  center: (area) => DockWindow.nodeCenter(WIDGET_DRAG + peek.id) ?? DockWindow.along(cursorPos(), area),
+});
 let handle: AppHandle | undefined;
-let shown = false;
 let overPeek = false;
 let hovered = "";
-let size = { width: 0, height: 0 };
-let scale = 1;
-let area = { x: 0, y: 0, width: 1920, height: 1080 };
 let showTimer: ReturnType<typeof setTimeout> | undefined;
 let leaveTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -59,6 +60,7 @@ function PeekView() {
       style={popupFrame}
     >
       <View
+        id={SURFACE}
         onPointerMove={() => {
           overPeek = true;
           clearTimeout(leaveTimer);
@@ -68,10 +70,7 @@ function PeekView() {
           overPeek = false;
           scheduleLeave();
         }}
-        onSize={({ borderBox }) => {
-          size = { width: borderBox.width, height: borderBox.height };
-          if (shown) place();
-        }}
+        onSize={popup.resized}
         style={popupSurface({
           alignSelf: "start",
           shrink: 0,
@@ -84,44 +83,17 @@ function PeekView() {
   );
 }
 
-/** Beside the dock, centred on the widget, kept on screen. */
-function place() {
-  if (!handle || !size.width || !peek.id) return;
-  const width = Math.ceil(size.width * scale);
-  const height = Math.ceil(size.height * scale);
-  const center = DockWindow.nodeCenter(WIDGET_DRAG + peek.id) ?? DockWindow.along(cursorPos(), area);
-  const { x, y } = DockWindow.placePopup(width, height, Math.round(GAP * scale), area, center);
-  popup.place({ x, y, width, height }, scale);
-}
-
 function blocked() {
   return menuOpen() || previewOpen() || dockUi.editing || !!widgetDrag.source;
 }
 
-function screenAt(screens: ScreenInfo[], p: { x: number; y: number } | null) {
-  const hit = p && screens.find((s) => p.x >= s.x && p.x < s.x + s.width && p.y >= s.y && p.y < s.y + s.height);
-  return hit || screens.find((s) => s.primary) || screens[0];
-}
-
 async function open(id: string) {
-  if (!handle || blocked() || hovered !== id) return;
-  const { screens, cursor } = await handle.screens();
-  if (hovered !== id) return;
-  const screen = screenAt(screens, cursor);
-  if (screen) {
-    scale = screen.scale || 1;
-    area = { x: screen.workArea.x, y: screen.workArea.y, width: screen.workArea.width, height: screen.workArea.height };
-  }
-  const switching = peek.id !== id;
+  if (blocked() || hovered !== id) return;
+  if (!(await popup.locate(() => hovered === id))) return;
   peek.id = id;
-  // A new widget lays out (onSize) before the window moves, so it never shows at the old size.
-  setTimeout(() => {
-    if (hovered !== id || peek.id !== id || blocked()) return;
-    shown = true;
-    surfaceChanged();
-    place();
-    popup.show();
-  }, switching ? 40 : 0);
+  if (!(await popup.measure(() => hovered === id && peek.id === id && !blocked()))) return;
+  popup.show();
+  surfaceChanged();
 }
 
 function scheduleLeave() {
@@ -169,14 +141,13 @@ export function hidePeek() {
   stopWatching();
   hovered = "";
   overPeek = false;
-  if (!shown) return;
-  shown = false;
+  if (!popup.shown) return;
   popup.hide();
   surfaceChanged();
 }
 
 export function peekOpen() {
-  return shown;
+  return popup.shown;
 }
 
 /** The pointer entered (or left) the dock widget `id`; another peek already up switches at once. */
@@ -193,7 +164,7 @@ export function peekWidget(id: string, over: boolean) {
   hovered = id;
   clearTimeout(showTimer);
   clearTimeout(leaveTimer);
-  showTimer = setTimeout(() => void open(id), shown ? 0 : DELAY);
+  showTimer = setTimeout(() => void open(id), popup.shown ? 0 : DELAY);
 }
 
 export async function initWidgetPeek(app: AppHandle) {
