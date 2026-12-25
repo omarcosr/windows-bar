@@ -1,4 +1,5 @@
 // Builds a release of WindowsBar the Tarve way, on the Bun runtime (see docs/performance.md):
+//   build-watchdog.ts            the taskbar watchdog (Rust) that the executable and the pack embed
 //   tarve build --packs --trim   the executable, able to run app packs
 //   tarve pack                   the app's code and files without the runtime (incremental update)
 
@@ -21,6 +22,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { lowerStackCommit } from "./stack-commit";
+import { buildWatchdog } from "./build-watchdog";
 
 const REPO = "omarcosr/windows-bar";
 const PUBLIC_KEY = "vE8Xw8cUxDOZnioS0ka0KelRK+2HT7wy2Aou4RDce6Q=";
@@ -72,6 +74,8 @@ function run(cmd: string[]) {
 
 for (const dir of [releaseDir, updatesDir]) rmSync(dir, { recursive: true, force: true });
 
+console.log("> cargo build --release (watchdog/)");
+buildWatchdog();
 run([...tarve, "build", "src/main.tsx", "--runtime", "bun", "--version", version, "--packs", "--trim", ...keyArgs, "--outfile", exe]);
 lowerStackCommit(exe);
 run([...tarve, "pack", "src/main.tsx", "--runtime", "bun", "--version", version, ...keyArgs, "--outfile", pack]);

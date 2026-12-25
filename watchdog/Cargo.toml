@@ -1,0 +1,12 @@
+# The dock's taskbar watchdog (src/main.rs). Build: bun run build:watchdog (settings in .cargo/config.toml).
+[package]
+name = "windowsbar-watchdog"
+edition = "2021"
+publish = false
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

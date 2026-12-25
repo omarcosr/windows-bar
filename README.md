@@ -109,6 +109,8 @@ Cada widget é um arquivo `.tsx` com `defineWidget()`. Ainda não há carregamen
 
 Requer Windows 11 x64 e [Bun](https://bun.sh) 1.3+, o único runtime do app no desenvolvimento, no build e no release. O executável distribuído já inclui o runtime: quem usa o app não precisa instalar nada. `bun run build` gera `dist/bun/WindowsBar.exe`.
 
+O vigia que devolve a barra do Windows quando o dock é encerrado à força (`watchdog/`, um exe pequeno em Rust) é compilado com [Rust](https://rustup.rs) e o toolchain MSVC (Visual Studio Build Tools com "Desenvolvimento para desktop com C++"): `bun run build:watchdog` gera `dist/watchdog/release/windowsbar-watchdog.exe`, e `bun run dev`, `bun start`, `bun run build`, o release e os testes que precisam dele já o compilam (o cargo não refaz nada quando ele está em dia).
+
 Por que Bun com o renderer de GPU: veja [docs/performance.md](docs/performance.md). Os limites conhecidos do Tarve estão em [docs/tarve-gaps.md](docs/tarve-gaps.md).
 
 ```powershell
@@ -200,6 +202,7 @@ Componentes de layout e texto (`Row`, `Column`, `View`, `Text`, `Image`...) e `s
 | Camada | Arquivos |
 | --- | --- |
 | Janela nativa: posição, reserva de espaço, esconder a barra do Windows, tela cheia | `src/native/dock-window.ts`, `src/native/win32.ts` |
+| Vigia que devolve a barra do Windows se o dock morrer | `watchdog/src/main.rs`, `src/native/watchdog.ts` |
 | Bandeja e contadores de notificação (repassados ao Explorer) | `src/native/tray-host.ts`, `src/services/taskbar-host.ts`, `src/services/badges.ts` |
 | Serviços de dados | `src/services/` |
 | Sistema de widgets | `src/widgets/types.ts`, `registry.ts`, `host.ts` |

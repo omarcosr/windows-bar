@@ -31,6 +31,8 @@ Build, pack e instalador usam o runtime Bun, com renderer de GPU (motivo e medi�
 
 O runner instala só o Bun: o script de release roda nele e chama o CLI do Tarve com `bunx --bun`. Cópias instaladas de versões txiki baixam o executável inteiro (~100 MB) na primeira atualização para Bun.
 
+O vigia da barra de tarefas (`watchdog/`, Rust) é compilado pelo `scripts/release.ts` (e pelos testes que o usam) com `cargo build --release`, antes do executável e do pack, que o embutem; uma cópia instalada o recebe pelo exe inteiro ou pelo pack. O `windows-latest` já traz Rust (rustup, cargo) e o Visual Studio com o linker MSVC. Em release local, instale o Rust ([rustup.rs](https://rustup.rs), toolchain `x86_64-pc-windows-msvc`) e o Visual Studio Build Tools com C++.
+
 O pack não troca o executável. Quando a mudança está no próprio exe (como o commit de pilha gravado por `scripts/stack-commit.ts`), publique uma vez com `--full-exe` (no Actions, a opção **full_exe** do Run workflow; a tag não a oferece): sem pack no manifesto, as cópias instaladas baixam o executável inteiro.
 
 Para testar contra um servidor local: `bun run release 0.2.0 --out <pasta> --base-url http://localhost:8765/`, sirva `<pasta>\updates` e rode a cópia instalada com `WINDOWSBAR_UPDATE_URL=http://localhost:8765/latest.json`; `WindowsBar.exe --update` procura, baixa e instala na hora.
@@ -49,7 +51,7 @@ Guarde um backup da chave: sem ela, as cópias instaladas não aceitam novas ver
 
 ## Release local
 
-Pré-requisitos: Windows x64, dependências instaladas com `bun install`, Bun 1.3+ no PATH e chave de assinatura. Node não é necessário.
+Pré-requisitos: Windows x64, dependências instaladas com `bun install`, Bun 1.3+ e Rust (cargo, MSVC) no PATH e chave de assinatura. Node não é necessário.
 
 ```powershell
 bun run release 0.2.0 --out "$env:TEMP\WindowsBar-release"

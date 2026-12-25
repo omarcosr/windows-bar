@@ -1,0 +1,5 @@
+[build]
+# The repo's ignored build output, where src/native/watchdog.ts takes the exe from.
+target-dir = "../dist/watchdog"
+# The C runtime linked in: VCRUNTIME140.dll is not on every Windows.
+rustflags = ["-C", "target-feature=+crt-static"]

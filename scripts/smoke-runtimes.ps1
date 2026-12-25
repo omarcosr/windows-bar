@@ -17,6 +17,9 @@ public static class SmokeWindows {
  [StructLayout(LayoutKind.Sequential)] public struct AppBarData { public uint Size; public IntPtr Window; public uint Message, Edge; public Rect Rect; public IntPtr Param; }
  [DllImport("shell32.dll")] public static extern UIntPtr SHAppBarMessage(uint msg, ref AppBarData data);
  public static int TaskbarState() { var d = new AppBarData(); d.Size=(uint)Marshal.SizeOf(d); return (int)SHAppBarMessage(4,ref d).ToUInt64(); }
+ [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+ // Emergency recovery: the state from before the run (ABM_SETSTATE) and Explorer's taskbar shown (SW_SHOWNA).
+ public static void Restore(int state) { var d = new AppBarData(); d.Size=(uint)Marshal.SizeOf(d); d.Param=(IntPtr)state; SHAppBarMessage(10,ref d); ShowWindow(ExplorerTray(),8); }
 }
 '@
 if ([SmokeWindows]::DockPid()) { throw 'An existing dock is running; refusing to stop another session.' }
@@ -91,7 +94,7 @@ try {
   $row.AfterState = [SmokeWindows]::TaskbarState()
   $row.SnapshotRemovedAfterQuit = !(Test-Path -LiteralPath (Join-Path $fixture 'windows-bar\taskbar-state.json'))
   if ($row.TaskbarRestored -ne $initialTray -or $row.AfterState -ne $initialState -or $row.AfterWork -ne $row.BeforeWork) {
-   & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/restore-taskbar.ps1 -dockPid 2147483647 -state $initialState
+   [SmokeWindows]::Restore($initialState)
   }
   $row.TaskbarVisibleAfterRecovery = [SmokeWindows]::IsWindowVisible([SmokeWindows]::ExplorerTray())
   if ($TestForcedExit) {
@@ -112,7 +115,7 @@ try {
    $snapshot = Join-Path $fixture 'windows-bar\taskbar-state.json'
    $row.SnapshotAfterForcedExit = if (Test-Path -LiteralPath $snapshot) { [int]([IO.File]::ReadAllText($snapshot)) } else { $null }
    if ($row.ForcedTaskbarRestored -ne $initialTray -or $row.ForcedAfterState -ne $initialState -or $row.ForcedAfterWork -ne $row.BeforeWork) {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/restore-taskbar.ps1 -dockPid 2147483647 -state $initialState
+    [SmokeWindows]::Restore($initialState)
    }
   }
   $results += $row
@@ -123,7 +126,7 @@ try {
  if ($null -ne $original) { Set-ItemProperty -Path $key -Name WindowsBar -Value $original }
  else { Remove-ItemProperty -Path $key -Name WindowsBar -ErrorAction SilentlyContinue }
  if ([SmokeWindows]::IsWindowVisible([SmokeWindows]::ExplorerTray()) -ne $initialTray -or [SmokeWindows]::TaskbarState() -ne $initialState -or [SmokeWindows]::WorkArea() -ne $initialWork) {
-  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/restore-taskbar.ps1 -dockPid 2147483647 -state $initialState
+  [SmokeWindows]::Restore($initialState)
  }
 }
 $results | ConvertTo-Json -Depth 8

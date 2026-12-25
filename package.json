@@ -5,14 +5,15 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "start": "bun src/main.tsx",
-    "dev": "bunx tarve dev src/main.tsx",
+    "start": "bun run build:watchdog && bun src/main.tsx",
+    "dev": "bun run build:watchdog && bunx tarve dev src/main.tsx",
     "typecheck": "tsc --noEmit",
     "bench": "bun scripts/bench-ticks.ts",
     "build": "bun run build:bun",
     "release": "bun scripts/release.ts",
-    "dev:bun": "bunx tarve dev src/main.tsx",
-    "build:bun": "bunx tarve build src/main.tsx --runtime bun --trim --outfile dist/bun/WindowsBar.exe && bun scripts/stack-commit.ts dist/bun/WindowsBar.exe"
+    "dev:bun": "bun run build:watchdog && bunx tarve dev src/main.tsx",
+    "build:watchdog": "bun scripts/build-watchdog.ts",
+    "build:bun": "bun run build:watchdog && bunx tarve build src/main.tsx --runtime bun --trim --outfile dist/bun/WindowsBar.exe && bun scripts/stack-commit.ts dist/bun/WindowsBar.exe"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",

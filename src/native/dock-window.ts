@@ -24,8 +24,6 @@ import {
 import { join } from "node:path";
 import { existsSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { configDir } from "../config";
-import restoreScript from "../../scripts/restore-taskbar.ps1" with { type: "text" };
-import { output } from "../runtime/proc";
 import { exitApp, onExit } from "../services/exit";
 import { onShellEvent, type ShellEvent } from "./shell-events";
 import { setDockCovered } from "../services/poller";
@@ -557,7 +555,7 @@ export class DockWindow {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       }
       taskbar.state = readSnapshot();
-      this.#startWatchdog(taskbar.state);
+      await this.#startWatchdog();
       if (!taskbar.restored) await this.#setTaskbarState(stateOf(this.#hiddenState(taskbar)));
       // Async: a plain ShowWindow on Explorer's window waits for its busy thread (up to ~300 ms).
       if (!taskbar.restored) showWindowAsync(taskbar.hwnd, SW_HIDE);
@@ -565,28 +563,23 @@ export class DockWindow {
   }
 
   /**
-   * A helper outside this process that brings the taskbar back when the dock dies, even when it
-   * is killed or crashes. It is started through WMI so it is not part of this process's job.
+   * A helper outside this process and its job that brings the taskbar back when the dock dies,
+   * even when it is killed, crashes or its job ends (native/watchdog.ts). Awaited before the
+   * taskbar is hidden: armed, it keeps an older dock's watchdog from restoring the taskbar after
+   * that. A failed start is logged, and tried again the next time the taskbar is hidden.
    */
-  #startWatchdog(state: number) {
-      if (this.#watchdog) return;
+  async #startWatchdog() {
+    if (this.#watchdog) return;
+    try {
+      // Left by the PowerShell watchdog of earlier versions.
+      rmSync(join(configDir, "restore-taskbar.ps1"), { force: true });
+      // Loaded here: the helper is a build output, needed only once the dock hides the taskbar.
+      const { startWatchdog } = await import("./watchdog");
+      await startWatchdog(join(configDir, "watchdog"), this.#hwnd, SNAPSHOT);
       this.#watchdog = true;
-      try {
-        const script = join(configDir, "restore-taskbar.ps1");
-        writeFileSync(script, restoreScript);
-        const command = `powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${script}" -dockPid ${process.pid} -state ${state} -dockHwnd ${this.#hwnd} -stateFile "${join(configDir, "taskbar-state.json")}"`;
-        // Wait for and validate the launcher: detached/ignored-stdio PowerShell can exit without a helper.
-      // WMI rejects CreateFlags here (return 21); ShowWindow=0 hides the independent watchdog.
-        void output([
-          "powershell.exe", "-NoProfile", "-Command",
-          `$si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }; ` +
-          `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${command.replace(/'/g, "''")}'; ProcessStartupInformation = $si } | ConvertTo-Json -Compress`,
-        ]).then(({ code, stdout }) => {
-              if (code !== 0 || JSON.parse(stdout).ReturnValue !== 0) throw new Error(`Watchdog launch failed: ${code} ${stdout}`);
-        }).catch(error => console.error("[dock] watchdog", error));
-      } catch (error) {
-        console.error("[dock] watchdog", error);
-      }
+    } catch (error) {
+      console.error("[dock] watchdog", error);
+    }
   }
 
   #restoreTaskbar() {
@@ -771,6 +764,7 @@ export class DockWindow {
       const tray = explorerTray();
       if (tray && tray !== taskbar.hwnd) taskbar.hwnd = tray;
       if (!tray || !(request.force || isWindowVisible(tray))) return;
+      await this.#startWatchdog();
       // ABM_SETSTATE makes Explorer lay its taskbar out again, which shows it once more: only the
       // auto-hide bit is given, which Tarve sets only when it differs, or the two keep answering
       // each other (26 rounds in 30 s while the widgets window opened).
