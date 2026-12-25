@@ -165,7 +165,7 @@ const app = createApp(
     // stepped every hover, press and slide on a 120/240 Hz screen (docs/performance.md). The popups
     // opened with app.openWindow inherit it.
     maxFps: null,
-    // The button and Shift/Ctrl of each press: the taskbar's modified clicks on app buttons (apps.tsx).
+    // The button and Shift/Ctrl of each press: the taskbar's modified clicks on app buttons (widgets/builtin/apps/presses.ts).
     pointerEvents: true,
     // The view follows the stores alone: hover and pointer handlers fire on every move over the
     // dock, and each render runs the whole dock. The popups opened with app.openWindow inherit it.

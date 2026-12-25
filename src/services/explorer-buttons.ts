@@ -3,7 +3,7 @@ import { programs } from "./shell-worker";
 import { readExplorerButtons, taskbarContent, watchExplorerButtons, type ExplorerButton } from "../native/taskbar-buttons";
 import { onShellEvent } from "../native/shell-events";
 import { dockCovered, onDockCoveredChange } from "./poller";
-import { indirect } from "../native/jump-list";
+import { identityHere } from "../native/shell-here";
 
 /**
  * Badges and progress as Explorer shows them on its own taskbar buttons (native/taskbar-buttons.ts).
@@ -158,7 +158,7 @@ let attentionText: string | undefined;
  */
 function requestingAttention() {
   if (attentionText === undefined) {
-    const text = indirect(
+    const text = identityHere().indirect(
       `@{${process.env.SystemRoot ?? "C:\\Windows"}\\SystemApps\\MicrosoftWindows.Client.Core_cw5n1h2txyewy\\resources.pri?ms-resource://MicrosoftWindows.Client.Core/Taskbar/Resources/RequestingAttentionText}`,
     );
     attentionText = text.startsWith("@") ? "" : text;

@@ -3,13 +3,14 @@ import { join } from "node:path";
 import { configDir } from "../config";
 import { answer, type Job, type Pixels, type Reply, type Request, type ShellLookups } from "../native/shell-core";
 import * as coreSource from "../native/shell-core.ts" with { type: "text" };
-import { iconsHere, identityHere } from "../native/shell-here";
+import { iconsHere, identityHere, jumpListsHere } from "../native/shell-here";
 
 /**
- * Shell icons and the lookups behind each window's app identity, read off the dock's thread: a
- * cold icon takes 7–100 ms and the app resolver's first answer ~30 ms, which stalled input and
- * frames at start-up and whenever an app appeared. They run in one Worker with its own COM
- * apartment (the shell's objects belong to the thread that made them), on bun:ffi.
+ * Shell icons, the lookups behind each window's app identity and apps' jump lists, read off the
+ * dock's thread: a cold icon takes 7–100 ms, the app resolver's first answer ~30 ms and a first jump
+ * list up to ~130 ms, which stalled input and frames at start-up, whenever an app appeared and on a
+ * right-click. They run in one Worker with its own COM apartment (the shell's objects belong to the
+ * thread that made them, so a jump list's items are opened and pinned there too), on bun:ffi.
  *
  * A trimmed Bun executable cannot start a Worker from a module file of the app, so the worker is
  * made of source text: shell-core.ts as the build embeds it (a text import), loaded from a blob
@@ -19,7 +20,7 @@ import { iconsHere, identityHere } from "../native/shell-here";
 const blobUrl = (text: string, type: string) => URL.createObjectURL(new Blob([text], { type }));
 const moduleUrl = (source: unknown) => blobUrl((source as { default: string }).default, "application/typescript");
 
-const lookupsHere = (): ShellLookups => ({ ...iconsHere(), ...identityHere() });
+const lookupsHere = (): ShellLookups => ({ ...iconsHere(), ...identityHere(), ...jumpListsHere() });
 
 /** The job read on the dock's thread: where no worker runs, or once it failed. Icons that fail read as none, as before. */
 function readHere(job: Job): unknown {
@@ -42,8 +43,7 @@ function start(): Worker | null {
       `import * as fs from "node:fs";`,
       `import * as core from ${JSON.stringify(moduleUrl(coreSource))};`,
       `const ffi = { ...bunFfi, FfiUnsupported: class FfiUnsupported extends Error {} };`,
-      `const com = core.comHelpers(ffi);`,
-      `core.serve({ ...core.shellIcons(ffi, com), ...core.shellIdentity(ffi, com) }, fs, ${JSON.stringify(join(configDir, "icon-cache"))});`,
+      `core.serve(core.shellLookups(ffi, core.comHelpers(ffi)), fs, ${JSON.stringify(join(configDir, "icon-cache"))});`,
     ].join("\n");
     const started = new Worker(blobUrl(source, "text/javascript"));
     // The dock's exit does not wait for it: the worker ends with the process.
@@ -141,6 +141,21 @@ export class Answers<T> {
   retain(keep: (key: string) => boolean) {
     for (const key of this.known.keys()) if (!keep(key)) this.known.delete(key);
     for (const key of Object.keys(this.landed)) if (!keep(key)) delete this.landed[key];
+  }
+}
+
+export type JumpJob = Extract<Job, { op: "jumpList" | "jumpOpen" | "jumpPin" | "jumpRelease" }>;
+
+/**
+ * A jump-list job (shell-core's jumpLists), run where the lists live: the worker, else this thread.
+ * The worker takes them before the icons it has queued. A job that fails answers "".
+ */
+export function jumpJob(job: JumpJob): Promise<unknown> {
+  try {
+    return lookUp(job);
+  } catch (error) {
+    console.error("[shell-worker]", job.op, error);
+    return Promise.resolve("");
   }
 }
 

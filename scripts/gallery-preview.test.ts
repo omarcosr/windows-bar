@@ -38,7 +38,7 @@ test("a gallery preview of the tray, the apps or an AI usage widget neither host
     mock.module("./src/services/providers2-gemini.ts", () => ({ ...real.gemini, geminiPoller: source("gemini") }));
     const { registerWidget } = await import("./src/widgets/registry.ts");
     const { mountWidget } = await import("./src/widgets/host.ts");
-    const widgets = [(await import("./src/widgets/builtin/tray.tsx")).default, (await import("./src/widgets/builtin/apps.tsx")).default, ...(await import("./src/widgets/builtin/ai/index.ts")).default];
+    const widgets = [(await import("./src/widgets/builtin/tray.tsx")).default, (await import("./src/widgets/builtin/apps/index.tsx")).default, ...(await import("./src/widgets/builtin/ai/index.ts")).default];
     widgets.forEach(registerWidget);
     for (const w of widgets) mountWidget({ id: "preview:" + w.type, type: w.type, config: {} });
     mountWidget({ id: "preview:ai-limits-gemini", type: "ai-limits", config: { first: "gemini" } });

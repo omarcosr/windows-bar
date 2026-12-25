@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseHexColor } from "../src/widgets/builtin/apps";
+import { parseHexColor } from "../src/widgets/builtin/apps/attention";
 
 test("a hand-edited attention colour that is not text reads as no colour instead of throwing", () => {
   expect(parseHexColor(123)).toBeUndefined();

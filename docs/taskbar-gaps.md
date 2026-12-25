@@ -12,14 +12,14 @@ Legenda: `[ ]` pendente · `[~]` implementado, não testado · `[x]` implementad
 - [x] Fixar/desafixar item na jump list
   - AppID via `IApplicationResolver` (janela ou `.lnk` fixado); lista automática via `IAutomaticDestinationList` e lista do app via `IInternalCustomDestinationList` (interfaces internas do shell, as mesmas do Explorer). Testado no dock: Chrome (Fixado, Mais visitados, Fechadas recentemente, Tarefas, favicons), VS Code (Recent Folders, Recentes, Tarefas), fixar/desafixar GitHub pelo botão do item e abrir a tarefa "Nova janela anônima".
   - Não testado: app fixado no dock **sem** janela aberta e sem `.lnk` (AppID padrão montado com o GUID da pasta conhecida); app com categoria "Frequentes"; Start_TrackDocs=0.
-- Arquivos: novo `src/native/jump-list.ts`, seção nova em `showMenu` de `src/widgets/builtin/apps.tsx`
+- Arquivos: novo `src/native/jump-list.ts`, seção nova em `showMenu` de `src/widgets/builtin/apps/menu.ts`
 
 ## 2. Cliques com modificadores (agente: click-modifiers)
 - [x] Shift+clique e clique do meio → nova instância
 - [~] Ctrl+Shift+clique → executar como administrador (verbo `runas`) — não testado (o prompt do UAC fica na área de trabalho segura)
 - [x] Ctrl+clique → alternar entre as janelas do app
 - [x] Shift+clique direito → menu de sistema da janela (`WM_POPUPSYSTEMMENU`, como o Explorer posta; grupo: restaurar/minimizar/fechar todas via `WM_SYSCOMMAND`)
-- Arquivos: `AppIcon` em `src/widgets/builtin/apps.tsx`, `src/services/windows.ts`
+- Arquivos: `AppIcon` em `src/widgets/builtin/apps/app-icon.tsx`, `src/services/windows.ts`
 
 ## 3. Teclado (agente: keyboard)
 - [!] Win+1..9 (ativar/abrir o N-ésimo app), Win+Shift+N, Win+Alt+N
@@ -62,7 +62,7 @@ Legenda: `[ ]` pendente · `[~]` implementado, não testado · `[x]` implementad
 - [~] Clique no botão rotulado ativa a janela / minimiza a que está na frente (`activateWindowButton`), menu de contexto e indicador ativo por janela (`desktop.activeHwnd`) — não testado
 - [~] `MMTaskbarGlomLevel` lido em `taskbarPrefs.mmGlom`, mas não aplicado: o dock só existe no monitor principal (depende da seção 5) — não testado
 - [~] Largura máxima do botão rotulado (4 slots) estimada, não medida na barra do Explorer (ela fica oculta pelo dock)
-- Arquivos: `src/services/taskbar-prefs.ts`, render em `src/widgets/builtin/apps.tsx`
+- Arquivos: `src/services/taskbar-prefs.ts`, render em `src/widgets/builtin/apps/`
 
 ## 9. Arrastar e soltar (agente: drag-drop)
 - [x] Arquivo arrastado sobre o botão ativa a janela do app depois do tempo de hover do sistema (`SPI_GETMOUSEHOVERTIME`, 400 ms; o mesmo que o Explorer espera), restaurando se minimizada — medido com arrasto OLE real (DoDragDrop + SendInput de mouse) no Chrome: barra nativa 398–421 ms, dock antes 982 ms (constante de 1 s), dock agora 380–406 ms
@@ -71,7 +71,7 @@ Legenda: `[ ]` pendente · `[~]` implementado, não testado · `[x]` implementad
 - [~] Drop com o Chrome fechado (partida a frio) — não testado (não fechei o Chrome do usuário)
 - [x] Soltar arquivo no ícone abre com o app: o drop é repassado ao `IDropTarget` do shell do item fixado (`.lnk`/exe), como o Explorer — testado (arquivo abriu no VS Code pelo `.lnk` fixado; notepad.exe direto também)
 - [!] Fixado de app empacotado (`shell:AppsFolder\<AUMID>`): o shell não expõe `IDropTarget` para esses itens (`E_NOINTERFACE`), então o drop não faz nada; alternativa seria `IApplicationActivationManager::ActivateForFile` (não implementada, aguarda decisão)
-- Arquivos: novo `src/native/drop-target.ts` (OLE `RegisterDragDrop`), `src/widgets/builtin/apps.tsx`, `src/menu/window-preview.tsx`, `src/native/win32.ts` (`mouseHoverTime`)
+- Arquivos: novo `src/native/drop-target.ts` (OLE `RegisterDragDrop`), `src/widgets/builtin/apps/`, `src/menu/window-preview.tsx`, `src/native/win32.ts` (`mouseHoverTime`)
 
 ## 10. Bandeja: notificações (agente: tray-balloons)
 - [x] Balões `NIF_INFO` dos ícones hospedados (exibir como o Windows: notificação do sistema) — o host repassa o `WM_COPYDATA` inteiro (inclusive a identidade do app que o shell32 anexa no `NIM_ADD`) ao `Shell_TrayWnd` do Explorer, que mostra o toast do Win11 e manda `NIN_BALLOONSHOW`/`TIMEOUT`/`USERCLICK` ao app; testado com o dock rodando

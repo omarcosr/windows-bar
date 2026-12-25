@@ -2,9 +2,9 @@ import type * as ffi from "./ffi";
 import type { Pointer } from "./ffi";
 
 /**
- * Shell icons and the lookups behind a window's app identity (its AppUserModelID, the program
- * behind an ID, the program's name), and the loop of the worker that reads them off the dock's
- * thread (services/shell-worker.ts). The worker loads this file's source text, so it imports
+ * Shell icons, the lookups behind a window's app identity (its AppUserModelID, the program behind
+ * an ID, the program's name), apps' jump lists, and the loop of the worker that reads them off the
+ * dock's thread (services/shell-worker.ts). The worker loads this file's source text, so it imports
  * nothing but types: the native calls come in as a ShellFfi (shell-here.ts makes the dock's own).
  */
 
@@ -58,6 +58,10 @@ export function comHelpers(f: ShellFfi) {
     for (let i = 0; i < 8; i++) b[8 + i] = parseInt(h.slice(16 + i * 2, 18 + i * 2), 16);
     return b;
   }
+  /** A PROPERTYKEY: its format id and property id. */
+  const pkey = (fmtid: string, pid: number) => new Uint8Array([...guid(fmtid), pid & 0xff, (pid >> 8) & 0xff, 0, 0]);
+  /** A UTF-16 buffer the caller filled, up to its terminator. */
+  const wideText = (buffer: Uint8Array) => Buffer.from(buffer.buffer, 0, buffer.length).toString("utf16le").replace(/\0.*$/s, "");
   function wideAt(address: Pointer): string {
     let length = 0;
     while (length < 4096 && f.read.u16(address, length * 2) !== 0) length++;
@@ -70,7 +74,7 @@ export function comHelpers(f: ShellFfi) {
       ole32.CoTaskMemFree(address);
     }
   }
-  return { ole32, ensureCom, vcall, release: (obj: Pointer) => void vcall(obj, 2, []), guid, wideAt, takeWide };
+  return { ole32, ensureCom, vcall, release: (obj: Pointer) => void vcall(obj, 2, []), guid, pkey, wideText, wideAt, takeWide };
 }
 export type Com = ReturnType<typeof comHelpers>;
 
@@ -477,7 +481,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
   const IID_IPersistFile = com.guid("0000010B-0000-0000-C000-000000000046");
   const MAX_PATH = 520;
   const drivePath = /^[a-z]:\\/i;
-  const wideText = (buffer: Uint8Array) => Buffer.from(buffer.buffer, 0, buffer.length).toString("utf16le").replace(/\0.*$/s, "");
+  const { wideText } = com;
 
   /** A path with its %VARIABLES% expanded, as the shell reads a shortcut's icon location; "" when too long. */
   function expanded(path: string): string {
@@ -526,7 +530,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
     }
   }
 
-  return { shellIconPixels, iconSources };
+  return { shellIconPixels, iconSources, extractedIcon };
 }
 
 /**
@@ -536,7 +540,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
  */
 export function shellIdentity(f: ShellFfi, com: Com) {
   const { read } = f;
-  const { guid, vcall, release, ensureCom, wideAt, takeWide } = com;
+  const { guid, pkey, vcall, release, ensureCom, wideAt, takeWide } = com;
   const shell32 = f.dlopen("shell32.dll", {
     SHGetPropertyStoreForWindow: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
     SHGetPropertyStoreFromParsingName: { args: ["ptr", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
@@ -548,12 +552,14 @@ export function shellIdentity(f: ShellFfi, com: Com) {
     GetFileVersionInfoW: { args: ["ptr", "u32", "u32", "ptr"], returns: "i32" },
     VerQueryValueW: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "i32" },
   }).symbols;
+  const shlwapi = f.dlopen("shlwapi.dll", {
+    SHLoadIndirectString: { args: ["ptr", "ptr", "u32", "ptr"], returns: "i32" },
+  }).symbols;
 
   const CLSID_ApplicationResolver = guid("660B90C8-73A9-4B58-8CAE-355B7F55341B");
   const IID_IApplicationResolver8 = guid("DE25675A-72DE-44B4-9373-05170450C140");
   const IID_IShellItem = guid("43826D1E-E718-42EE-BC55-A1E261C37BFE");
   const IID_IPropertyStore = guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
-  const pkey = (fmtid: string, pid: number) => new Uint8Array([...guid(fmtid), pid & 0xff, (pid >> 8) & 0xff, 0, 0]);
   /** System.AppUserModel.ID: the app identity the taskbar groups and matches by. */
   const PKEY_AppUserModel_ID = pkey("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3", 5);
   /** System.Link.TargetParsingPath: what a shortcut points at. */
@@ -740,17 +746,435 @@ export function shellIdentity(f: ShellFfi, com: Com) {
     return name;
   }
 
-  return { appIdForWindow, appIdForShortcut, windowAppId, knownFolderPath, itemValues, programOfAppId, fileDescription };
+  /** "@shell32.dll,-1234" / "@{Package?ms-resource://…}" resolved as the shell shows it. */
+  function indirect(text: string): string {
+    if (!text.startsWith("@")) return text;
+    const out = new Uint8Array(1024);
+    return shlwapi.SHLoadIndirectString(Buffer.from(`${text}\0`, "utf16le"), out, 512, null) === 0 ? com.wideText(out) : text;
+  }
+
+  return { appIdForWindow, appIdForShortcut, windowAppId, knownFolderPath, itemValues, programOfAppId, fileDescription, indirect };
 }
 
-export type ShellLookups = ReturnType<typeof shellIcons> & ReturnType<typeof shellIdentity>;
+/** Known folders the shell writes as their GUID at the head of a program's default AppUserModelID. */
+const DEFAULT_ID_FOLDERS: [string, string][] = [
+  ["{6D809377-6AF0-444B-8957-A3773F02200E}", process.env.ProgramW6432 ?? process.env.ProgramFiles ?? ""],
+  ["{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", process.env["ProgramFiles(x86)"] ?? ""],
+  ["{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}", process.env.SystemRoot ? `${process.env.SystemRoot}\\System32` : ""],
+  ["{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}", process.env.SystemRoot ? `${process.env.SystemRoot}\\SysWOW64` : ""],
+  ["{F38BF404-1D43-42F2-9305-67DE0B28FC23}", process.env.SystemRoot ?? ""],
+];
+
+/**
+ * The default AppUserModelID of a program that is not running and has no shortcut to ask the
+ * resolver about: its path, with the known-folder prefix written as the folder's GUID.
+ */
+export function defaultAppIdForProgram(path: string): string {
+  const lower = path.toLowerCase();
+  for (const [id, dir] of DEFAULT_ID_FOLDERS) {
+    if (dir && lower.startsWith(`${dir.toLowerCase()}\\`)) return `${id}${path.slice(dir.length)}`;
+  }
+  return path;
+}
+
+/** Whose jump list: a window, with its app's pin or program for when the window names no app; or an AppUserModelID already known. */
+export type JumpTarget = { hwnd: number; path: string } | { appId: string };
+
+/** One entry of a jump list, as plain data: what crosses from the thread that read it. */
+export interface JumpRow {
+  label: string;
+  /** What the shell draws its icon from: a file path, the link's icon file or its target. */
+  iconPath: string;
+  /** The link's own icon resource (IShellLink::GetIconLocation), drawn instead when set. */
+  iconIndex: number | null;
+  /** That resource at the size the list was asked at; null without one, or when it cannot be read. */
+  icon: Pixels | null;
+  /** In the list's "Fixado" category. */
+  pinned: boolean;
+  /** Only items the automatic list can hold are pinnable (files, folders, links). */
+  pinnable: boolean;
+  /** Parsing name, or link target and arguments: what tells the item apart in a list read again. */
+  id: string;
+  /** The item's place among the list's objects, which jumpOpen and jumpPin name it by. */
+  row: number;
+}
+
+export interface JumpSection {
+  kind: "pinned" | "recent" | "frequent" | "custom" | "tasks";
+  /** The app's own name for a custom category; "" for the shell's own categories. */
+  title: string;
+  items: JumpRow[];
+}
+
+export interface JumpListData {
+  appId: string;
+  categories: JumpSection[];
+}
+
+/**
+ * An app's jump list, read from the same shell objects Explorer's taskbar builds it from:
+ *  - the AppUserModelID through IApplicationResolver (what Explorer asks for a window or a pinned
+ *    shortcut), so default IDs ("{6D809377-…}\\App\\app.exe") match the ones Windows stores under;
+ *  - pinned / recent / frequent items from IAutomaticDestinationList (the AutomaticDestinations
+ *    store; IApplicationDocumentLists is its read-only, documented face);
+ *  - the app's own categories and tasks from IInternalCustomDestinationList (the CustomDestinations
+ *    store that ICustomDestinationList writes).
+ * The automatic and internal custom lists are the shell's undocumented interfaces (the IIDs Windows
+ * 10/11 answer to); items are opened through their shell context menu's default verb and pinned or
+ * unpinned with IAutomaticDestinationList::PinItem, as the jump list's pin button does.
+ *
+ * Each list's objects belong to the apartment of the thread that read it, so they stay here, under
+ * the number the dock gave the list, until the dock releases it; the dock gets plain data.
+ */
+export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof shellIdentity>, icons: ReturnType<typeof shellIcons>) {
+  const { guid, pkey, vcall, release, ensureCom, wideText, wideAt, takeWide } = com;
+  const user32 = f.dlopen("user32.dll", {
+    CreatePopupMenu: { args: [], returns: "ptr" },
+    DestroyMenu: { args: ["ptr"], returns: "i32" },
+    GetMenuDefaultItem: { args: ["ptr", "u32", "u32"], returns: "u32" },
+  }).symbols;
+  const advapi32 = f.dlopen("advapi32.dll", {
+    RegGetValueW: { args: ["u64", "ptr", "ptr", "u32", "ptr", "ptr", "ptr"], returns: "i32" },
+  }).symbols;
+
+  const CLSID_AutomaticDestinationList = guid("F0AE1542-F497-484B-A175-A20DB09144BA");
+  const IID_IAutomaticDestinationList = guid("E9C5EF8D-FD41-4F72-BA87-EB03BAD5817C");
+  const CLSID_DestinationList = guid("77F10CF0-3DB5-4966-B520-B7C54FD35ED6");
+  const IID_IInternalCustomDestinationList = guid("507101CD-F6AD-46C8-8E20-EEB9E6BAC47F");
+  const IID_IObjectArray = guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9");
+  const IID_IUnknown = guid("00000000-0000-0000-C000-000000000046");
+  const IID_IShellItem = guid("43826D1E-E718-42EE-BC55-A1E261C37BFE");
+  const IID_IShellLinkW = guid("000214F9-0000-0000-C000-000000000046");
+  const IID_IPropertyStore = guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+  const IID_IContextMenu = guid("000214E4-0000-0000-C000-000000000046");
+  const BHID_SFUIObject = guid("3981E225-F559-11D3-8E3A-00C04F6837D5");
+  const PKEY_Title = pkey("F29F85E0-4FF9-1068-AB91-08002B27B3D9", 2);
+  const PKEY_AppUserModel_IsDestListSeparator = pkey("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3", 6);
+  const HKCU = 0xffffffff80000001n;
+  const TRACK_DOCS = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
+
+  function create(clsid: Uint8Array, iid: Uint8Array): number {
+    ensureCom();
+    const out = new BigUint64Array(1);
+    if (com.ole32.CoCreateInstance(clsid, null, 1 /* CLSCTX_INPROC_SERVER */, iid, new Uint8Array(out.buffer)) !== 0) return 0;
+    return Number(out[0]);
+  }
+  function query(obj: number, iid: Uint8Array): number {
+    const out = new BigUint64Array(1);
+    return vcall(obj, 0, ["ptr", "ptr"], iid, new Uint8Array(out.buffer)) === 0 ? Number(out[0]) : 0;
+  }
+  /** A DWORD of Explorer's settings under HKEY_CURRENT_USER, null when it is missing. */
+  function userDword(name: string): number | null {
+    const data = new Uint32Array(1);
+    const size = new Uint32Array([4]);
+    // RRF_RT_REG_DWORD.
+    const found = advapi32.RegGetValueW(HKCU, Buffer.from(`${TRACK_DOCS}\0`, "utf16le"), Buffer.from(`${name}\0`, "utf16le"), 0x10, null, new Uint8Array(data.buffer), new Uint8Array(size.buffer)) === 0;
+    return found ? data[0]! : null;
+  }
+
+  /** The AppUserModelID Explorer files the list under: asked of the window, else of the pin or program. */
+  function appIdOf(target: JumpTarget): string {
+    if ("appId" in target) return target.appId;
+    const fromWindow = target.hwnd ? identity.appIdForWindow(target.hwnd) : "";
+    if (fromWindow) return fromWindow;
+    const { path } = target;
+    const packaged = /^shell:AppsFolder\\(.+)$/i.exec(path);
+    if (packaged) return packaged[1]!;
+    if (/\.lnk$/i.test(path)) return identity.appIdForShortcut(path);
+    return /^[a-z]:\\/i.test(path) ? defaultAppIdForProgram(path) : "";
+  }
+
+  interface Destination {
+    obj: number;
+    label: string;
+    iconPath: string;
+    iconIndex: number | null;
+    /** Identity for de-duplication against the pinned list: parsing name or link target + args. */
+    id: string;
+    separator: boolean;
+  }
+
+  function describe(obj: number): Destination | null {
+    const item = query(obj, IID_IShellItem);
+    if (item) {
+      try {
+        const out = new BigUint64Array(1);
+        // IShellItem::GetDisplayName: slot 5. SIGDN_NORMALDISPLAY, SIGDN_DESKTOPABSOLUTEPARSING.
+        const label = vcall(item, 5, ["u32", "ptr"], 0, new Uint8Array(out.buffer)) === 0 && out[0] ? takeWide(Number(out[0])) : "";
+        out[0] = 0n;
+        const parsing = vcall(item, 5, ["u32", "ptr"], 0x80028000, new Uint8Array(out.buffer)) === 0 && out[0] ? takeWide(Number(out[0])) : "";
+        return { obj, label, iconPath: parsing, iconIndex: null, id: parsing.toLowerCase(), separator: false };
+      } finally {
+        release(item);
+      }
+    }
+    const link = query(obj, IID_IShellLinkW);
+    if (!link) return null;
+    try {
+      let title = "";
+      let separator = false;
+      const store = query(link, IID_IPropertyStore);
+      if (store) {
+        const value = new Uint8Array(24);
+        const view = new DataView(value.buffer);
+        // IPropertyStore::GetValue: slot 5.
+        if (vcall(store, 5, ["ptr", "ptr"], PKEY_Title, value) === 0 && view.getUint16(0, true) === 31 /* VT_LPWSTR */) {
+          title = wideAt(Number(view.getBigUint64(8, true)));
+        }
+        com.ole32.PropVariantClear(value);
+        if (vcall(store, 5, ["ptr", "ptr"], PKEY_AppUserModel_IsDestListSeparator, value) === 0 && view.getUint16(0, true) === 11 /* VT_BOOL */) {
+          separator = view.getInt16(8, true) !== 0;
+        }
+        com.ole32.PropVariantClear(value);
+        release(store);
+      }
+      // IShellLinkW: GetPath slot 3, GetArguments slot 10, GetIconLocation slot 16.
+      const target = new Uint8Array(1040);
+      vcall(link, 3, ["ptr", "i32", "ptr", "u32"], target, 520, null, 0);
+      const args = new Uint8Array(4096);
+      vcall(link, 10, ["ptr", "i32"], args, 2048);
+      const icon = new Uint8Array(1040);
+      const index = new Int32Array(1);
+      vcall(link, 16, ["ptr", "i32", "ptr"], icon, 520, new Uint8Array(index.buffer));
+      const path = wideText(target);
+      const iconFile = wideText(icon);
+      return {
+        obj,
+        label: identity.indirect(title) || path.replace(/^.*\\/, ""),
+        iconPath: iconFile || path,
+        iconIndex: iconFile ? index[0]! : null,
+        id: `${path}|${wideText(args)}`.toLowerCase(),
+        separator,
+      };
+    } finally {
+      release(link);
+    }
+  }
+
+  /** The array's named entries; the objects kept go into `held`, the rest are released with the array. */
+  function destinations(array: number, held: number[]): Destination[] {
+    const list: Destination[] = [];
+    try {
+      const count = new Uint32Array(1);
+      // IObjectArray: GetCount slot 3, GetAt slot 4.
+      vcall(array, 3, ["ptr"], new Uint8Array(count.buffer));
+      for (let i = 0; i < count[0]!; i++) {
+        const out = new BigUint64Array(1);
+        if (vcall(array, 4, ["u32", "ptr", "ptr"], i, IID_IUnknown, new Uint8Array(out.buffer)) !== 0 || !out[0]) continue;
+        const obj = Number(out[0]);
+        const d = describe(obj);
+        if (d && !d.separator && d.label) {
+          held.push(obj);
+          list.push(d);
+        } else {
+          release(obj);
+        }
+      }
+    } finally {
+      release(array);
+    }
+    return list;
+  }
+
+  /** Opens a destination as the jump list does: its shell context menu's default verb. */
+  function invokeDefault(obj: number) {
+    let menu = 0;
+    const item = query(obj, IID_IShellItem);
+    if (item) {
+      const out = new BigUint64Array(1);
+      // IShellItem::BindToHandler: slot 3.
+      if (vcall(item, 3, ["ptr", "ptr", "ptr", "ptr"], null, BHID_SFUIObject, IID_IContextMenu, new Uint8Array(out.buffer)) === 0) menu = Number(out[0]);
+      release(item);
+    } else {
+      menu = query(obj, IID_IContextMenu);
+    }
+    if (!menu) return;
+    const hmenu = user32.CreatePopupMenu() as Pointer;
+    try {
+      // IContextMenu::QueryContextMenu (slot 3), CMF_DEFAULTONLY: just the verb a double-click runs.
+      if (vcall(menu, 3, ["ptr", "u32", "u32", "u32", "u32"], hmenu, 0, 1, 0x7fff, 1) < 0) return;
+      const id = user32.GetMenuDefaultItem(hmenu, 0, 0) as number;
+      const openVerb = new TextEncoder().encode("open\0");
+      // CMINVOKECOMMANDINFO (56 bytes on x64): cbSize, fMask, hwnd, lpVerb at 16, nShow at 40.
+      const info = new Uint8Array(56);
+      const view = new DataView(info.buffer);
+      view.setUint32(0, 56, true);
+      // lpVerb: the default item's offset (MAKEINTRESOURCE), else the "open" verb by name.
+      view.setBigUint64(16, id !== 0xffffffff && id >= 1 ? BigInt(id - 1) : BigInt(f.ptr(openVerb)), true);
+      view.setInt32(40, 1 /* SW_SHOWNORMAL */, true);
+      // IContextMenu::InvokeCommand: slot 4.
+      vcall(menu, 4, ["ptr"], info);
+    } finally {
+      user32.DestroyMenu(hmenu);
+      release(menu);
+    }
+  }
+
+  /** Link icons by file, index and size, read once as the dock did for each. */
+  const linkIcons = new Map<string, Pixels | null>();
+  function linkIcon(path: string, index: number, px: number): Pixels | null {
+    const key = `${path.toLowerCase()},${index}|${px}`;
+    let icon = linkIcons.get(key);
+    if (icon === undefined) {
+      icon = icons.extractedIcon(path, index, px);
+      if (linkIcons.size > 256) linkIcons.clear();
+      linkIcons.set(key, icon);
+    }
+    return icon;
+  }
+
+  /** The lists handed out, by the dock's number: every object kept, the automatic list, and each row's object. */
+  const lists = new Map<number, { objects: number[]; auto: number; autoReady: boolean; rows: number[] }>();
+
+  /**
+   * The jump list Explorer would show for an app: "Fixado" first, then the app's categories in its
+   * order (custom ones, the known Recent/Frequent one, "Tarefas"); apps without a custom list get
+   * the default Recent category. Recent/frequent items obey "Mostrar itens abertos recentemente…"
+   * (Start_TrackDocs) and the "JumpListItems_Maximum" count, and skip what is already pinned.
+   * Link icons are read at `px` (none at 0). Kept as list `list` until releaseJumpList.
+   */
+  function readJumpList(list: number, target: JumpTarget, px: number): JumpListData {
+    const appId = appIdOf(target);
+    if (!appId) return { appId, categories: [] };
+    const held = { objects: [] as number[], auto: 0, autoReady: false, rows: [] as number[] };
+    lists.set(list, held);
+    try {
+      return { appId, categories: categoriesOf(appId, held, px) };
+    } catch (error) {
+      releaseJumpList(list);
+      throw error;
+    }
+  }
+
+  function categoriesOf(appId: string, held: { objects: number[]; auto: number; autoReady: boolean; rows: number[] }, px: number): JumpSection[] {
+    const id = Buffer.from(`${appId}\0`, "utf16le");
+    const auto = create(CLSID_AutomaticDestinationList, IID_IAutomaticDestinationList);
+    const custom = create(CLSID_DestinationList, IID_IInternalCustomDestinationList);
+    if (auto) held.objects.push(auto);
+    if (custom) held.objects.push(custom);
+    // IAutomaticDestinationList::Initialize: slot 3.
+    const autoReady = !!auto && vcall(auto, 3, ["ptr", "ptr", "ptr"], id, null, null) === 0;
+    held.auto = auto;
+    held.autoReady = autoReady;
+    const trackDocs = userDword("Start_TrackDocs") !== 0;
+    const max = Number(userDword("JumpListItems_Maximum") ?? 10) || 10;
+
+    // IAutomaticDestinationList::GetList (slot 5): 0 pinned, 1 recent, 2 frequent; flag 1 drops unnamed.
+    const autoList = (type: number, count: number) => {
+      if (!autoReady) return [];
+      const out = new BigUint64Array(1);
+      if (vcall(auto, 5, ["i32", "i32", "i32", "ptr", "ptr"], type, count, 1, IID_IObjectArray, new Uint8Array(out.buffer)) !== 0 || !out[0]) return [];
+      return destinations(Number(out[0]), held.objects);
+    };
+    const pinnedList = autoList(0, 100);
+    const pinnedIds = new Set(pinnedList.map((d) => d.id));
+
+    const toRow = (d: Destination, pinnable: boolean): JumpRow => {
+      held.rows.push(d.obj);
+      return {
+        label: d.label,
+        iconPath: d.iconPath,
+        iconIndex: d.iconIndex,
+        icon: px && d.iconPath && d.iconIndex !== null ? linkIcon(d.iconPath, d.iconIndex, px) : null,
+        pinned: pinnedIds.has(d.id),
+        pinnable: pinnable && autoReady,
+        id: d.id,
+        row: held.rows.length - 1,
+      };
+    };
+    const unpinned = (list: Destination[]) => list.filter((d) => !pinnedIds.has(d.id)).slice(0, max);
+
+    const categories: JumpSection[] = [];
+    if (pinnedList.length) categories.push({ kind: "pinned", title: "", items: pinnedList.map((d) => toRow(d, true)) });
+
+    let customCount = 0;
+    const count = new Uint32Array(1);
+    // IInternalCustomDestinationList: SetApplicationID slot 4, GetCategoryCount slot 6.
+    if (custom && vcall(custom, 4, ["ptr"], id) === 0 && vcall(custom, 6, ["ptr"], new Uint8Array(count.buffer)) === 0) customCount = count[0]!;
+    for (let i = 0; i < customCount; i++) {
+      // APPDESTCATEGORY: type at 0 (0 custom, 1 known, 2 tasks), name / known subtype at 8.
+      const cat = new Uint8Array(64);
+      const view = new DataView(cat.buffer);
+      // GetCategory (slot 7) with GETCATFLAG_DEFAULT.
+      if (vcall(custom, 7, ["u32", "u32", "ptr"], i, 1, cat) !== 0) continue;
+      const type = view.getInt32(0, true);
+      if (type === 1) {
+        if (!trackDocs) continue;
+        const frequent = view.getInt32(8, true) === 1; // KDC_FREQUENT = 1, KDC_RECENT = 2
+        const items = unpinned(autoList(frequent ? 2 : 1, max + pinnedList.length));
+        if (items.length) categories.push({ kind: frequent ? "frequent" : "recent", title: "", items: items.map((d) => toRow(d, true)) });
+        continue;
+      }
+      let title = "";
+      if (type === 0) {
+        const name = Number(view.getBigUint64(8, true));
+        if (name) title = identity.indirect(takeWide(name));
+      }
+      const out = new BigUint64Array(1);
+      // EnumerateCategoryDestinations: slot 9.
+      if (vcall(custom, 9, ["u32", "ptr", "ptr"], i, IID_IObjectArray, new Uint8Array(out.buffer)) !== 0 || !out[0]) continue;
+      const list = destinations(Number(out[0]), held.objects);
+      const items = type === 2 ? list : list.filter((d) => !pinnedIds.has(d.id));
+      if (items.length) categories.push({ kind: type === 2 ? "tasks" : "custom", title, items: items.map((d) => toRow(d, type !== 2)) });
+    }
+    // No custom list: the shell's default jump list is the Recent category.
+    if (!customCount && trackDocs) {
+      const items = unpinned(autoList(1, max + pinnedList.length));
+      if (items.length) categories.push({ kind: "recent", title: "", items: items.map((d) => toRow(d, true)) });
+    }
+    // The taskbar draws "Tarefas" last whatever the order the app committed its list in.
+    return [...categories.filter((c) => c.kind !== "tasks"), ...categories.filter((c) => c.kind === "tasks")];
+  }
+
+  /** Opens an item of a list kept here; false when this thread holds no such list. */
+  function openJumpItem(list: number, row: number): boolean {
+    const obj = lists.get(list)?.rows[row];
+    if (obj === undefined) return false;
+    invokeDefault(obj);
+    return true;
+  }
+
+  /** Pins (`pin`) or unpins an item of a list kept here; false when this thread holds no such list. */
+  function pinJumpItem(list: number, row: number, pin: boolean): boolean {
+    const held = lists.get(list);
+    const obj = held?.rows[row];
+    if (!held || obj === undefined) return false;
+    // IAutomaticDestinationList::PinItem (slot 7): -1 appends to the pinned list, -2 unpins.
+    if (held.autoReady) vcall(held.auto, 7, ["ptr", "i32"], obj, pin ? -1 : -2);
+    return true;
+  }
+
+  function releaseJumpList(list: number) {
+    const held = lists.get(list);
+    if (!held) return;
+    lists.delete(list);
+    for (const obj of held.objects) release(obj);
+  }
+
+  return { readJumpList, openJumpItem, pinJumpItem, releaseJumpList };
+}
+
+/** Every lookup, made for one thread. */
+export function shellLookups(f: ShellFfi, com: Com) {
+  const icons = shellIcons(f, com);
+  const identity = shellIdentity(f, com);
+  return { ...icons, ...identity, ...jumpLists(f, com, identity, icons) };
+}
+
+export type ShellLookups = ReturnType<typeof shellLookups>;
 
 export type Job =
   | { op: "icon"; path: string; px: number }
   /** The window's AppUserModelID: Explorer's resolver first when `resolver`, then its property store. */
   | { op: "windowId"; hwnd: number; resolver: boolean }
   | { op: "program"; id: string }
-  | { op: "description"; exe: string };
+  | { op: "description"; exe: string }
+  /** Reads a jump list and keeps it as list `list` (jumpLists' readJumpList). */
+  | { op: "jumpList"; list: number; target: JumpTarget; px: number }
+  /** These answer false when the thread holds no list `list`. */
+  | { op: "jumpOpen"; list: number; row: number }
+  | { op: "jumpPin"; list: number; row: number; pin: boolean }
+  | { op: "jumpRelease"; list: number };
 
 /** A job as posted to the worker, numbered for its reply. */
 export type Request = { seq: number; job: Job };
@@ -767,14 +1191,22 @@ export function answer(lookups: ShellLookups, job: Job): unknown {
       return lookups.programOfAppId(job.id);
     case "description":
       return lookups.fileDescription(job.exe);
+    case "jumpList":
+      return lookups.readJumpList(job.list, job.target, job.px);
+    case "jumpOpen":
+      return lookups.openJumpItem(job.list, job.row);
+    case "jumpPin":
+      return lookups.pinJumpItem(job.list, job.row, job.pin);
+    case "jumpRelease":
+      return lookups.releaseJumpList(job.list);
   }
 }
 
 type Fs = Pick<typeof import("node:fs"), "readFileSync" | "writeFileSync" | "renameSync" | "statSync" | "mkdirSync" | "readdirSync" | "unlinkSync">;
 
 /**
- * The worker's loop. Lookups for windows and names go before icons, so a new window is grouped
- * while a start-up's icons are still being read. Icons of programs and their shortcuts are kept in
+ * The worker's loop. Lookups for windows and names, and jump lists, go before icons, so a new
+ * window is grouped and a right-click's menu opens while a start-up's icons are still being read. Icons of programs and their shortcuts are kept in
  * `cacheDir`, checked against the date and size of the files they come from (shellIcons'
  * iconSources); other icons (documents, folders, shell: entries) are read each run. Once the queue
  * is empty the cache's files are checked one at a time, and the ones whose files changed or are
@@ -910,9 +1342,9 @@ export function serve(lookups: ShellLookups, fs: Fs, cacheDir: string) {
     }
     if (!replies.length) since = performance.now();
     try {
-      const value = answer(cached, request.job) as Pixels | string | null;
+      const value = answer(cached, request.job);
       replies.push({ seq: request.seq, value });
-      if (value && typeof value === "object") transfer.push(value.rgba.buffer as ArrayBuffer);
+      if (request.job.op === "icon" && value) transfer.push((value as Pixels).rgba.buffer as ArrayBuffer);
     } catch (error) {
       replies.push({ seq: request.seq, error: String(error) });
     }

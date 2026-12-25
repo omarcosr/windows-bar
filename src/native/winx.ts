@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dlopen } from "./ffi";
-import { defaultAppIdForProgram, indirect } from "./jump-list";
+import { defaultAppIdForProgram } from "./shell-core";
+import { identityHere } from "./shell-here";
 import { displayName, itemStrings, itemValues, listFiles, PKEY } from "./shell-item";
 
 /**
@@ -42,7 +43,7 @@ function winxHash(target: string, args: string): number {
 
 /** The menu's own labels in twinui.pcshell.dll, where they differ from the shortcut's name ("&" marks the access key). */
 const twinuiLabel = (id: number) => {
-  const text = indirect(`@%SystemRoot%\\system32\\twinui.pcshell.dll,-${id}`);
+  const text = identityHere().indirect(`@%SystemRoot%\\system32\\twinui.pcshell.dll,-${id}`);
   return text.startsWith("@") ? "" : text.replace(/&(.)/g, "$1");
 };
 
