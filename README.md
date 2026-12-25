@@ -97,6 +97,8 @@ Se por algum motivo a barra do Windows não reaparecer (por exemplo, depois de o
 
 Abra uma [issue](https://github.com/omarcosr/windows-bar/issues) com a versão do Windows, a versão do WindowsBar (em **Configurações da barra → Sistema**) e, se possível, um print.
 
+Se a barra deu erro ou travou, anexe também os registros em `%APPDATA%\windows-bar`: `errors.log` (os erros, com chaves e tokens mascarados) e `stalls.log` (cada travamento, com a chamada ou tarefa que segurou a barra e se ela estava calculando ou esperando). Eles podem conter caminhos e nomes de arquivos, incluindo o seu nome de usuário do Windows: confira o conteúdo antes de anexá-los a uma issue, que é pública.
+
 ---
 
 ## Criando widgets

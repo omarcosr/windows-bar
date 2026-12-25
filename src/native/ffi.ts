@@ -11,6 +11,79 @@ const require = createRequire(import.meta.url);
 // No top-level await here: in an app-pack host build every module is a lazy initializer, and an
 // awaiting ffi.ts inside an import cycle never settled, so the executable ended at start-up.
 const backend: Backend = bunBackend(require("bun:ffi"));
+
+/**
+ * What held the JS thread, for the stall log (services/stall-log.ts): the time each native function
+ * and labelled task took, gathered between two takeHeld() calls. Timed on the interrupt time
+ * QueryInterruptTime reads (100 ns units), off the page Windows maps read-only into every process
+ * (KUSER_SHARED_DATA): a memory load, where a clock call costs as much as the FFI call it times.
+ * It moves in steps of the system timer (0.5–15.6 ms): a short call reads 0 or one step, which
+ * over many calls averages out to the time they took.
+ */
+const interruptTime = new Uint32Array(backend.buffer(backend.pointer(0x7ffe0000), 0, 0x10));
+const NOW = 2;
+// One call this long, past the longest timer step, keeps its JS caller.
+const LOCATE_MS = 20;
+export interface HeldTime {
+  kind: "native" | "task";
+  name: string;
+  /** The time it held the thread in all. */
+  ms: number;
+  /** Its longest single call. */
+  longest: number;
+  /** The JS caller of that call, when it took LOCATE_MS or more. */
+  site: string;
+}
+class Holder implements HeldTime {
+  epoch = -1;
+  ms = 0;
+  longest = 0;
+  site = "";
+  constructor(readonly kind: HeldTime["kind"], readonly name: string) {}
+}
+let epoch = 0;
+let touched: Holder[] = [];
+const callerOf = () =>
+  (new Error().stack ?? "")
+    .split("\n")
+    // The Error line, callerOf, held and the wrapper that timed the call.
+    .slice(4, 7)
+    .map((frame) => frame.trim().replace(/^at /, "").replace(/[^\s()]*[\\/]/g, ""))
+    .join(" < ");
+function held(holder: Holder, start: number) {
+  const ms = ((interruptTime[NOW]! - start) >>> 0) / 10_000;
+  if (holder.epoch !== epoch) {
+    holder.epoch = epoch;
+    holder.ms = holder.longest = 0;
+    holder.site = "";
+    touched.push(holder);
+  }
+  holder.ms += ms;
+  if (ms <= holder.longest) return;
+  holder.longest = ms;
+  if (ms >= LOCATE_MS) holder.site = callerOf();
+}
+/** What held the JS thread since the last call: each native function or labelled task that took a measurable time. */
+export function takeHeld(): HeldTime[] {
+  epoch++;
+  if (!touched.length) return [];
+  const taken = touched.map(({ kind, name, ms, longest, site }) => ({ kind, name, ms, longest, site }));
+  touched = [];
+  return taken;
+}
+const tasks = new Map<string, Holder>();
+/** Runs fn, and the time it holds the JS thread shows in the stall log under `label`: a fixed name, never per-call data. */
+export function labelTask<T>(label: string, fn: () => T): T {
+  let holder = tasks.get(label);
+  if (!holder) tasks.set(label, (holder = new Holder("task", label)));
+  const start = interruptTime[NOW]!;
+  try {
+    return fn();
+  } finally {
+    if (interruptTime[NOW] !== start) held(holder, start);
+  }
+}
+
 const signatureOf = (signature: Signature): Signature => ({ args: (signature.args ?? []).map(type => type === "bool" ? "i32" : type), returns: signature.returns === "bool" ? "i32" : signature.returns ?? "void" });
 function input(type: FfiType, value: any): any {
   if (type === "function") {
@@ -27,12 +100,19 @@ function output(type: FfiType, value: any): any {
   if (type === "i64" || type === "u64") return BigInt(value);
   return value;
 }
-function wrap(fn: (...args: any[]) => any, signature: Signature) {
-  return (...values: any[]) => output(signature.returns ?? "void", fn(...(signature.args ?? []).map((type, index) => input(type, values[index]))));
+function wrap(fn: (...args: any[]) => any, signature: Signature, holder: Holder) {
+  return (...values: any[]) => {
+    const converted = (signature.args ?? []).map((type, index) => input(type, values[index]));
+    const start = interruptTime[NOW]!;
+    const result = fn(...converted);
+    if (interruptTime[NOW] !== start) held(holder, start);
+    return output(signature.returns ?? "void", result);
+  };
 }
 export function dlopen<const S extends Record<string, Signature>>(path: string, symbols: S) {
   const lib = backend.open(path, Object.fromEntries(Object.entries(symbols).map(([name, signature]) => [name, signatureOf(signature)])));
-  return { symbols: Object.fromEntries(Object.entries(symbols).map(([name, signature]) => [name, wrap(lib.symbols[name]!, signature)])) as { [K in keyof S]: (...args: any[]) => any }, close: () => lib.close() };
+  const library = path.replace(/^.*[\\/]/, "").replace(/\.dll$/i, "");
+  return { symbols: Object.fromEntries(Object.entries(symbols).map(([name, signature]) => [name, wrap(lib.symbols[name]!, signature, new Holder("native", `${library}!${name}`))])) as { [K in keyof S]: (...args: any[]) => any }, close: () => lib.close() };
 }
 export class JSCallback {
   readonly ptr: Pointer | null;
@@ -57,8 +137,9 @@ export const CFunction = class {
       if (error instanceof PluginFfiUnsupportedError) throw new FfiUnsupported(error.message);
       throw error;
     }
+    const holder = new Holder("native", `function pointer 0x${BigInt(options.ptr).toString(16)}`);
     const call = (...values: any[]) => {
-      const result = fn(...args.map((type, index) => {
+      const converted = args.map((type, index) => {
         let value = values[index];
         if (type === "function" && value instanceof JSCallback) value = value.ptr;
         if (type === "ptr") {
@@ -71,7 +152,10 @@ export const CFunction = class {
           }
         if (type === "i64" || type === "u64") return BigInt(value);
         return type === "bool" ? Number(value) : value;
-      }));
+      });
+      const start = interruptTime[NOW]!;
+      const result = fn(...converted);
+      if (interruptTime[NOW] !== start) held(holder, start);
       return returns === "ptr" || returns === "function" ? pointerNumber(result as bigint) : output(returns, result);
     };
     // Tarve owns the call bridge; binding an address allocates no closeable native handle.

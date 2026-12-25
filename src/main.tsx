@@ -1,3 +1,5 @@
+// First: errors.log hears console.error and uncaught errors from here on, the config's load errors included.
+import { appLoaded, maskSecrets } from "./services/error-log";
 import { createApp, requestSingleInstance, type AppHandle, type ScreenInfo } from "@tarve/core";
 import appIcon from "../assets/icon.png";
 import { config, followsAppColor, onConfigSaved, reservesSpace, saveConfig, sealPlainSecrets } from "./config";
@@ -18,6 +20,7 @@ import { initMediaFlyout, mediaFlyoutOpen } from "./menu/media-flyout";
 import { hidePeek, initWidgetPeek, peekOpen } from "./menu/widget-peek";
 import { hidePreview, initWindowPreview, previewOpen } from "./menu/window-preview";
 import { DockWindow } from "./native/dock-window";
+import { labelTask } from "./native/ffi";
 import { waitForProcessExit, windowProcess } from "./native/process-wait";
 import { HSHELL, onShellEvent, startShellEvents } from "./native/shell-events";
 import { setDockScale } from "./native/shell-icon";
@@ -36,11 +39,12 @@ import { ui, windowOverlapPx } from "./theme";
 import "./widgets/builtin";
 import { disposeWidget, setWidgetApp } from "./widgets/host";
 import { dockRoom } from "./widgets/magnify";
-import { allWidgets } from "./widgets/registry";
+import { allWidgets, getWidget } from "./widgets/registry";
 import { confirmTyped } from "./widgets/settings";
 // A stray network error (e.g. ECONNRESET from a widget's fetch) must not take the whole dock down.
-process.on("unhandledRejection", (error) => console.error("[unhandledRejection]", error));
-process.on("uncaughtException", (error) => console.error("[uncaughtException]", error));
+appLoaded();
+// A widget's secret as typed, wherever an error carries it (a secret iCal link, a key in a URL's path).
+maskSecrets(() => config.widgets.flatMap((w) => (getWidget(w.type)?.settings ?? []).flatMap((s) => (s.kind === "text" && s.secret ? [w.config[s.key]] : []))));
 
 // Command-line jobs the installer runs (package.json tarve.installer), then exit:
 //   --autostart on|off  the "start with Windows" entry
@@ -284,7 +288,7 @@ const onForegroundMoved = () => {
   }, 50);
 };
 // Shell events: full-screen notices, window lifecycle, attention requests. No polling needed.
-startShellEvents((event) => {
+startShellEvents((event) => labelTask(`shell event ${event.type}`, () => {
   if (event.type === "moved") return onForegroundMoved();
   if (event.type === "foreground") {
     checkFullscreen();
@@ -318,7 +322,7 @@ startShellEvents((event) => {
     case HSHELL.REDRAW:
       return scheduleRefresh();
   }
-});
+}));
 
 // Started at logon (a Task Scheduler task, services/autostart.ts), the dock can be up before
 // Explorer's taskbar exists: it has nothing to hide or take the place of yet. Wait for Explorer to

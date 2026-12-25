@@ -47,7 +47,7 @@ Legenda: `[ ]` aberto · `[?]` observado, causa não confirmada · `[~]` resolvi
 O WindowsBar roda só em Bun; os itens de txiki e Node ficam como registro do Tarve.
 
 - [x] **txiki: o shim de `Buffer` não implementava UTF-16LE** (observado no 0.13.0, `STEP7-RUNTIME-TESTS.md`). No 0.17.1 o `Buffer` global faz o mesmo que o antigo `encodeWide`/`decodeWide` (175 de 175 casos dentro de um build txiki), e `src/native/wide.ts` saiu. Use o `Buffer` global: o build txiki recusa `import { Buffer } from "node:buffer"`. `TextDecoder("utf-16le")` não equivale: troca surrogates soltos por U+FFFD e tira o BOM. Testado ao vivo nas versões Bun e txiki: títulos, dicas da bandeja, jump list e caminhos com acento.
-- [ ] **txiki: `node:fs` não tem `appendFileSync`** (0.17.1); o build txiki recusava o app. O contorno `writeFileSync(..., { flag: "a" })` em `src/services/stall-log.ts` não é mais necessário com Bun.
+- [ ] **txiki: `node:fs` não tem `appendFileSync`** (0.17.1); o build txiki recusava o app. O contorno `writeFileSync(..., { flag: "a" })` em `src/services/log-file.ts` não é mais necessário com Bun.
 - [x] **Node não iniciava** (`Could not create native event wake pipe: 231`, observado no 0.13.7). Corrigido no 0.17.0; testado ao vivo no 0.17.1: a versão Node do dock abre completa, os popups funcionam e `--quit` fecha em cerca de 2 s, sem erro no stderr.
 
 ## Resolvidos

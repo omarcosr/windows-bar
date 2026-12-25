@@ -1,3 +1,4 @@
+import { labelTask } from "../native/ffi";
 import { onShellEvent } from "../native/shell-events";
 
 let fullscreen = false;
@@ -61,11 +62,12 @@ export function createPoller(ms: number, tick: () => unknown, options: { whileCo
   let timer: ReturnType<typeof setInterval> | undefined;
   let pending = false;
   let lastRun = 0;
+  const label = `poller ${tick.name || "(unnamed)"} every ${ms} ms`;
   const run = () => {
     if (pending) return;
     lastRun = Date.now();
     try {
-      const result = tick();
+      const result = labelTask(label, tick);
       if (result instanceof Promise) {
         pending = true;
         result.catch((error) => console.error("[poller]", error)).finally(() => (pending = false));
