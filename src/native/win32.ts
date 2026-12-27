@@ -1,5 +1,6 @@
 import { openPluginLibrary } from "@tarve/core";
 import { dlopen, JSCallback, type Pointer, CFunction, read } from "./ffi";
+import { WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, shouldListWindowStyle } from "./window-filter";
 
 /**
  * Win32 bindings used by the dock. The synchronous ones are cheap enough to poll; calls that wait
@@ -547,12 +548,13 @@ const GWL_EXSTYLE = -20;
 
 /** Windows moves every window off a strip that is reserved anew, except tool windows (measured). */
 export function stayOnStrip(hwnd: HWND) {
-  U.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, BigInt(U.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)) | 0x80n /* WS_EX_TOOLWINDOW */);
+  U.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, BigInt(U.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)) | BigInt(WS_EX_TOOLWINDOW));
 }
-const WS_EX_TOOLWINDOW = 0x80;
-const WS_EX_APPWINDOW = 0x40000;
-/** Like a tool window, off the taskbar unless it also has WS_EX_APPWINDOW (Microsoft's taskbar rules). */
-const WS_EX_NOACTIVATE = 0x8000000;
+
+/** Whether the window carries WS_EX_TOOLWINDOW. */
+export function isToolWindow(hwnd: HWND): boolean {
+  return (Number(U.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)) & WS_EX_TOOLWINDOW) !== 0;
+}
 const DWMWA_CLOAKED = 14;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
@@ -625,10 +627,13 @@ let enumCallback: JSCallback | null = null;
 
 /** Read by the cached EnumWindows callback: list windows of every virtual desktop. */
 let listAllDesktops = false;
+/** Read by the cached EnumWindows callback: exclude WS_EX_TOOLWINDOW even if WS_EX_APPWINDOW is set. */
+let listHideToolWindows = false;
 
-export function listTaskbarWindows(allDesktops = false): TopWindow[] {
+export function listTaskbarWindows(allDesktops = false, hideToolWindows = false): TopWindow[] {
   collected = [];
   listAllDesktops = allDesktops;
+  listHideToolWindows = hideToolWindows;
   enumCallback ??= new JSCallback(
     (hwnd: HWND) => {
       if (!U.IsWindowVisible(hwnd)) return 1;
@@ -639,8 +644,7 @@ export function listTaskbarWindows(allDesktops = false): TopWindow[] {
       if (!own && U.GetWindowTextLengthW(hwnd) === 0) return 1;
       const ex = Number(U.GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
       const owned = U.GetWindow(hwnd, GW_OWNER) !== null;
-      if (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) && !(ex & WS_EX_APPWINDOW)) return 1;
-      if (owned && !(ex & WS_EX_APPWINDOW)) return 1;
+      if (!shouldListWindowStyle(ex, owned, listHideToolWindows)) return 1;
       cloakBuf[0] = 0;
       dwmapi.symbols.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, cloakBytes, 4);
       const cloaked = !!cloakBuf[0];

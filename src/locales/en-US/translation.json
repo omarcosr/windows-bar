@@ -500,6 +500,8 @@
     "showDesktopInBar": "Show desktop in the corner",
     "hideWindowsTaskbar": "Hide the Windows taskbar",
     "fullBarAlwaysHides": "The full bar always hides the Windows one.",
+    "hideToolWindows": "Hide tool windows",
+    "hideToolWindowsDescription": "Excludes tool windows (WS_EX_TOOLWINDOW), including those that also set WS_EX_APPWINDOW (such as launcher helpers).",
     "fadePopups": "Fade in",
     "hoverEffect": "On hover",
     "effect": "Effect",

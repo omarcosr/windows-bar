@@ -544,6 +544,12 @@ export function IconsPage() {
         <Card title={t("settings.openApps")}>
           <ToggleSetting label={t("settings.openAppIndicator")} checked={config.runningIndicator} onChange={(v) => set("runningIndicator", v)} />
           <ToggleSetting label={t("settings.stackedIcons")} checked={config.stackedIcons} onChange={(v) => set("stackedIcons", v)} />
+          <ToggleSetting
+            label={t("settings.hideToolWindows")}
+            description={t("settings.hideToolWindowsDescription")}
+            checked={config.hideToolWindows}
+            onChange={(v) => set("hideToolWindows", v)}
+          />
           <Setting label={t("settings.clickOnAppWith")}>
             <Choice
               value={config.multiWindowClick}

@@ -104,6 +104,8 @@ export const attentionPresets: Record<Exclude<AttentionStyle, "custom">, Attenti
 export interface DockConfig {
   version: 3;
   widgets: WidgetInstance[];
+  /** Exclude WS_EX_TOOLWINDOW windows from the bar even when WS_EX_APPWINDOW is also set. */
+  hideToolWindows: boolean;
   /** Reserve a strip at the bottom of the screen so maximized windows stop above the dock. */
   reserveSpace: boolean;
   /** Floating dock with reserved space: paint the strip in the colour of the app in front. */
@@ -298,6 +300,7 @@ export const defaultConfig = (): DockConfig => ({
   attentionStyle: "windows",
   ...attentionPresets.windows,
   stackedIcons: true,
+  hideToolWindows: false,
   multiWindowClick: "list",
   previewDelay: 400,
   autostart: false,
@@ -456,6 +459,7 @@ function load(): DockConfig {
   }
   unseal(parsed.widgets);
   const loaded: DockConfig = { ...defaultConfig(), ...parsed, version: 3 };
+  loaded.hideToolWindows = typeof parsed.hideToolWindows === "boolean" ? parsed.hideToolWindows : false;
   // A hand-edited version that is no number counts as an earlier one.
   earlier = !(Number(parsed.version) >= 3);
   // Before version 2 the height of a floating dock held its margins: the dock keeps its size.

@@ -14,6 +14,7 @@ import {
   cloakedOff,
   isCloaked,
   isMinimized,
+  isToolWindow,
   ownerOf,
   appProcessOf,
   exePathOf,
@@ -21,7 +22,7 @@ import {
   type HWND,
   type TopWindow, monitorOf } from "../native/win32";
 import { readFileSync } from "node:fs";
-import { configDir } from "../config";
+import { config, configDir, onConfigSaved } from "../config";
 import { writeFileAtomic } from "../runtime/atomic-file";
 import { openUri, showInFolder } from "../native/desktop";
 import { explorerButtonRank } from "./explorer-buttons";
@@ -236,13 +237,16 @@ export function windowShown(hwnd: number) {
 
 export function refreshWindows() {
   const allDesktops = taskbarPrefs.allDesktops;
-  const all = listTaskbarWindows(allDesktops);
+  const hideTools = config.hideToolWindows;
+  const all = listTaskbarWindows(allDesktops, hideTools);
   // A window already on the dock keeps its button while its title is empty for a moment (apps
   // clear it while they change it), as Explorer's taskbar does: measured, VS Code keeps its button
   // there with an empty title. Hidden, cloaked (another desktop) or destroyed windows still go.
+  // Tool windows are filtered selectively here so toggling hideToolWindows keeps normal windows.
   const seen = new Set(all.map((w) => w.hwnd));
   for (const [hwnd, info] of lastListed)
-    if (!seen.has(hwnd) && isWindowVisible(hwnd) && !cloakedOff(hwnd, allDesktops)) all.push({ ...info, minimized: isMinimized(hwnd) });
+    if (!seen.has(hwnd) && isWindowVisible(hwnd) && !cloakedOff(hwnd, allDesktops) && !(hideTools && isToolWindow(hwnd)))
+      all.push({ ...info, minimized: isMinimized(hwnd) });
   lastListed = new Map(all.map((w) => [w.hwnd, w]));
   const listed = new Set(all.map((w) => w.hwnd as unknown as number));
   for (const hwnd of closing) if (!listed.has(hwnd)) closing.delete(hwnd);
@@ -397,6 +401,7 @@ async function placeStartApps(started: HWND[]) {
  */
 export const windowsPoller = {
   acquire(): () => void {
+    let watchedHideTools = config.hideToolWindows;
     refreshWindows();
     // With buttons only on the display where the window is open, a window dragged (or Win+Shift+
     // arrowed) to another display leaves the dock, and a change of the setting relists them.
@@ -404,9 +409,15 @@ export const windowsPoller = {
       if (event.type === "moved" && buttonsOnOwnDisplayOnly()) scheduleRefresh();
     });
     const offPrefs = onTaskbarPrefsChange(scheduleRefresh);
+    const offConfig = onConfigSaved(() => {
+      if (config.hideToolWindows === watchedHideTools) return;
+      watchedHideTools = config.hideToolWindows;
+      scheduleRefresh();
+    });
     return () => {
       offMoved();
       offPrefs();
+      offConfig();
     };
   },
 };
