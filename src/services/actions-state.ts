@@ -9,11 +9,13 @@ import {
   readTheme,
   readWallpaper,
   recycleBinInfo,
+  recycleBinInfoAsync,
   setBrightness,
   setLightTheme,
   setWallpaper,
   toggleTouchKeyboard,
   type BrightnessSource,
+  type RecycleBinInfo,
 } from "../native/actions-native";
 import { openUri } from "../native/desktop";
 import { setEndpointMuted, watchEndpoint, type EndpointState } from "../native/status";
@@ -27,12 +29,17 @@ export const actions = store({
   micMuted: false,
   micLevel: 0,
   micDevice: "",
-  /** null until read; "none" when neither the panel IOCTL nor DDC/CI answers. */
+  /** null until read; "none" when the display the bar is on has no brightness control or it does not answer. */
   brightnessSource: null as BrightnessSource | "none" | null,
   brightness: 0,
+  /** Windows or the apps are light: dark mode is off (themeState). */
   lightTheme: false,
+  /** Windows and the apps are in different modes (Settings' "Custom"). */
+  mixedTheme: false,
   recycleItems: 0,
   recycleBytes: 0,
+  /** The Recycle Bin has been read: until then its count and size are not known. */
+  recycleRead: false,
   wallpaper: "",
   slideshow: false,
 });
@@ -61,18 +68,15 @@ export function toggleMicMute() {
 // ---------- Brightness ----------
 
 /**
- * The built-in panel's brightness follows GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS (RegisterPowerSettingNotification
- * in shell-events.ts), the setting the quick settings slider follows: every change, keys and auto-brightness
- * included. An external monitor over DDC/CI has no change notification (its own buttons change it inside
- * the monitor), and DDC answers in tens of milliseconds over I2C: it is read again once a minute, the shown
- * value follows our own sets.
+ * The brightness of the display the bar is on (actions-native.ts barDisplay), read again when the displays
+ * change (WM_DISPLAYCHANGE: docking, the lid, another primary display). The built-in panel's follows
+ * GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS (RegisterPowerSettingNotification in shell-events.ts), the setting
+ * the quick settings slider follows: every change, keys and auto-brightness included. An external monitor
+ * over DDC/CI has no change notification (its own buttons change it inside the monitor), and DDC answers in
+ * tens of milliseconds over I2C: it is read again once a minute.
  */
 let brightnessReads = 0;
 let brightnessSets = 0;
-/** The level of the set still on its way, so steps clicked meanwhile add up. */
-let requestedBrightness: number | null = null;
-/** The last level the device took while newer sets were still on their way. */
-let takenBrightness: number | null = null;
 let latestRead: Promise<void> = Promise.resolve();
 
 /**
@@ -89,61 +93,81 @@ async function readIntoStore(): Promise<void> {
   const sets = brightnessSets;
   const b = await readBrightness();
   if (read !== brightnessReads) return latestRead;
-  if (sets === brightnessSets) assign({ brightnessSource: b?.source ?? "none", brightness: b?.level ?? 0 });
+  if (sets !== brightnessSets) return;
+  assign(b ? { brightnessSource: b.source, brightness: b.level } : { brightnessSource: "none" });
+  followDdc();
 }
 
 const ddcPoller = createPoller(60_000, refreshBrightness);
+let brightnessUsers = 0;
+let stopBrightnessEvents: (() => void) | null = null;
+let releaseDdc: (() => void) | null = null;
+
+/** The minute's check runs only while the source is an external monitor over DDC/CI. */
+function followDdc() {
+  if (brightnessUsers && actions.brightnessSource === "ddc") releaseDdc ??= ddcPoller.acquire();
+  else {
+    releaseDdc?.();
+    releaseDdc = null;
+  }
+}
 
 export const brightnessPoller = {
   acquire(): () => void {
-    let live = true;
-    let releaseDdc: (() => void) | null = null;
-    const followDdc = () => {
-      if (live && actions.brightnessSource === "ddc") releaseDdc ??= ddcPoller.acquire();
-    };
-    void refreshBrightness().then(followDdc);
-    const off = onShellEvent((event) => {
-      if (event.type !== "brightness") return;
-      if (actions.brightnessSource === "panel") assign({ brightness: event.level });
-      // A panel that answered nothing before (driver loaded late): read it now.
-      else if (actions.brightnessSource !== "ddc") void refreshBrightness().then(followDdc);
-    });
+    if (brightnessUsers++ === 0) {
+      stopBrightnessEvents = onShellEvent((event) => {
+        if (event.type === "display") void refreshBrightness();
+        else if (event.type !== "brightness") return;
+        else if (actions.brightnessSource === "panel") assign({ brightness: event.level });
+        // A panel that answered nothing before (driver loaded late): read it now.
+        else if (actions.brightnessSource !== "ddc") void refreshBrightness();
+      });
+    }
+    void refreshBrightness();
+    let released = false;
     return () => {
-      live = false;
-      off();
+      if (released) return;
+      released = true;
+      if (--brightnessUsers) return;
+      stopBrightnessEvents?.();
+      stopBrightnessEvents = null;
       releaseDdc?.();
       releaseDdc = null;
     };
   },
 };
 
-/** Shown once the last set on its way ended: the last level the device took (it may refuse one). */
+/**
+ * The level asked for is shown at once, so a drag or held keys build on it; when the device refuses the
+ * last one asked, its own level, read again, replaces it.
+ */
 export function changeBrightness(level: number) {
   const source = actions.brightnessSource;
   if (source !== "panel" && source !== "ddc") return;
   const next = Math.round(Math.max(0, Math.min(100, level)));
   const set = ++brightnessSets;
-  requestedBrightness = next;
+  assign({ brightness: next });
   void setBrightness(source, next).then((ok) => {
-    if (ok) takenBrightness = next;
-    if (set !== brightnessSets) return;
-    requestedBrightness = null;
-    if (takenBrightness !== null) assign({ brightness: takenBrightness });
-    takenBrightness = null;
+    if (!ok && set === brightnessSets) void refreshBrightness();
   });
 }
 
 /** One step from the level last asked for. */
 export function stepBrightness(delta: number) {
-  changeBrightness((requestedBrightness ?? actions.brightness) + delta);
+  changeBrightness(actions.brightness + delta);
 }
 
 // ---------- Theme ----------
 
+/** Dark mode is on with Windows and the apps both dark, as Settings' "Dark"; one of them light ("Custom") is not dark mode. */
+export function themeState({ appsLight, systemLight }: { appsLight: boolean; systemLight: boolean }) {
+  return { lightTheme: appsLight || systemLight, mixedTheme: appsLight !== systemLight };
+}
+
 /** Light/dark follows WM_SETTINGCHANGE "ImmersiveColorSet", the broadcast Windows sends when it flips. */
 export const themePoller = {
   acquire(): () => void {
-    const read = () => assign({ lightTheme: readTheme().appsLight });
+    const read = () => assign(themeState(readTheme()));
     read();
     return onShellEvent((event) => {
       if (event.type === "setting" && event.area === "ImmersiveColorSet") read();
@@ -151,9 +175,10 @@ export const themePoller = {
   },
 };
 
+/** Both modes to the other one, as Settings' "Light" or "Dark": from "Custom" to dark. */
 export function toggleTheme() {
   const light = !actions.lightTheme;
-  assign({ lightTheme: light });
+  assign(themeState({ appsLight: light, systemLight: light }));
   setLightTheme(light);
 }
 
@@ -165,37 +190,56 @@ const tabTip = () =>
 /** The taskbar's touch keyboard button; starts TabTip.exe first when its server is not running. */
 export function toggleKeyboard() {
   if (toggleTouchKeyboard()) return;
-  if (!openUri(tabTip())) return;
-  // TabTip registers its COM server a moment after it starts.
-  let tries = 0;
-  const retry = () => {
-    if (toggleTouchKeyboard() || ++tries >= 6) return;
-    setTimeout(retry, 250);
-  };
-  setTimeout(retry, 300);
+  void openUri(tabTip()).then((started) => {
+    if (!started) return;
+    // TabTip registers its COM server a moment after it starts.
+    let tries = 0;
+    const retry = () => {
+      if (toggleTouchKeyboard() || ++tries >= 6) return;
+      setTimeout(retry, 250);
+    };
+    setTimeout(retry, 300);
+  });
 }
 
 // ---------- Recycle Bin ----------
 
-function readRecycleBin() {
-  const info = recycleBinInfo();
-  assign({ recycleItems: info?.items ?? 0, recycleBytes: info?.bytes ?? 0 });
+let recycleReads = 0;
+
+function applyRecycleBin(info: RecycleBinInfo) {
+  assign({ recycleItems: info?.items ?? 0, recycleBytes: info?.bytes ?? 0, recycleRead: true });
+}
+
+/** Reads the bin off the JS thread; a read overtaken by a newer one is dropped. */
+async function readRecycleBin() {
+  const read = ++recycleReads;
+  try {
+    const info = await recycleBinInfoAsync();
+    if (read === recycleReads) applyRecycleBin(info);
+  } catch (error) {
+    // The call failed on its worker.
+    console.error("[actions] recycle bin", error);
+  }
 }
 
 /**
  * The Recycle Bin is read when the shell reports a change in it (SHChangeNotifyRegister on each drive's
  * $Recycle.Bin and on CSIDL_BITBUCKET, see shell-events.ts) or a drive comes or goes, as Explorer's
- * Recycle Bin icon follows it. SHQueryRecycleBinW walks every item (66 ms with ~1000 items, on the JS
- * thread), so a burst (recycling a folder of files) is read once, after it settles.
+ * Recycle Bin icon follows it. SHQueryRecycleBinW walks every item (66 ms with ~1000 items), so it runs
+ * off the JS thread, and a burst (recycling a folder of files) is read once, after it settles. `now`
+ * reads at once a bin never read: the bar's tile at start shows the bin as it is from its first frame.
  */
 export const recyclePoller = {
-  acquire(): () => void {
+  acquire(now = false): () => void {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    readRecycleBin();
+    if (now && !actions.recycleRead) {
+      ++recycleReads;
+      applyRecycleBin(recycleBinInfo());
+    } else void readRecycleBin();
     const off = onShellEvent((event) => {
       if (event.type !== "recycleBin" && event.type !== "freeSpace") return;
       clearTimeout(timer);
-      timer = setTimeout(readRecycleBin, 300);
+      timer = setTimeout(() => void readRecycleBin(), 300);
     });
     return () => {
       clearTimeout(timer);
@@ -208,8 +252,7 @@ export function emptyRecycle() {
   // After the menu closes: the confirmation dialog is modal.
   setTimeout(() => {
     emptyRecycleBin();
-    const info = recycleBinInfo();
-    assign({ recycleItems: info?.items ?? 0, recycleBytes: info?.bytes ?? 0 });
+    void readRecycleBin();
   }, 50);
 }
 

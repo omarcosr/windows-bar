@@ -8,6 +8,7 @@
 import { expireRemote, remoteGet } from "./remote";
 
 import { t as tr, language } from "../i18n";
+import { currencyDigits, formatMoney, formatNumber } from "../native/locale-format";
 const DAY_MS = 86_400_000;
 const UA = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" };
 
@@ -281,34 +282,19 @@ async function json<T>(name: string, url: string, init?: RequestInit): Promise<T
   return (await res.json()) as T;
 }
 
-const numberFormats = new Map<string, Intl.NumberFormat>();
-
-/** A pt-BR Intl.NumberFormat, built once per set of options (each costs ~15 µs, the widgets format on every render). */
-function numberFormat(options: Intl.NumberFormatOptions) {
-  const key = JSON.stringify(options);
-  let format = numberFormats.get(key);
-  if (!format) numberFormats.set(key, (format = new Intl.NumberFormat(language, options)));
-  return format;
-}
-
 export type MoneyFormat = "compact" | "full";
 
-/** pt-BR currency text: "compact" abbreviates from 10 mil (R$ 12,3 mil), "full" keeps the cents. */
+/** Currency text in the regional format: "compact" abbreviates from 10 thousand (R$ 12,3 mil), "full" keeps the cents. */
 export function money(amount: number, currency: string, format: MoneyFormat = "compact") {
   const big = format === "compact" && Math.abs(amount) >= 10_000;
   try {
-    return numberFormat(
-      format === "full"
-        ? { style: "currency", currency: currency.toUpperCase() }
-        : {
-            style: "currency",
-            currency: currency.toUpperCase(),
-            notation: big ? "compact" : "standard",
-            maximumFractionDigits: big ? 1 : Math.abs(amount) < 100 ? 2 : 0,
-          },
-    ).format(amount);
+    return formatMoney(
+      amount,
+      currency,
+      format === "full" ? {} : { notation: big ? "compact" : "standard", maximumFractionDigits: big ? 1 : Math.abs(amount) < 100 ? 2 : 0 },
+    );
   } catch {
-    return `${amount.toFixed(2)} ${currency.toUpperCase()}`;
+    return `${formatNumber(amount, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency.toUpperCase()}`;
   }
 }
 
@@ -318,18 +304,14 @@ function priceDigits(value: number) {
 }
 
 export function price(value: number, digits = priceDigits(value)) {
-  return numberFormat({ minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+  return formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
-/** A price with its currency symbol (R$ 1.234,56); plain number when the code is not a currency. */
-export function priceIn(value: number, currency: string, digits = priceDigits(value)) {
+/** A price with its currency symbol (R$ 1.234,56, ¥ 15.623); plain number when the code is not a currency. Without `digits`, a currency written with no decimals shows none. */
+export function priceIn(value: number, currency: string, digits?: number) {
   try {
-    return numberFormat({
-      style: "currency",
-      currency: currency.toUpperCase(),
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    }).format(value);
+    const shown = digits ?? (currencyDigits(currency) === 0 ? 0 : priceDigits(value));
+    return formatMoney(value, currency, { minimumFractionDigits: shown, maximumFractionDigits: shown });
   } catch {
     return price(value, digits);
   }

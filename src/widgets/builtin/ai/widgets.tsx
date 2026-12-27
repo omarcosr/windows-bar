@@ -20,9 +20,10 @@ import {
   type LimitUsage,
 } from "../../../services/ai-usage";
 import { gemini, geminiLimits, geminiPoller } from "../../../services/providers2-gemini";
-import { LimitRow, Logo, StatusLine, brand, demo, limitTip, rowGap, short, showsData, ticker, tight, tone, whenLabel, type Brand } from "./shared";
+import { LimitRow, Logo, StatusLine, brand, demo, limitTip, resetTone, rowGap, short, showsData, ticker, tight, tone, whenLabel, type Brand } from "./shared";
 
-import { t, language, formatDecimal } from "../../../i18n";
+import { t, formatDecimal } from "../../../i18n";
+import { formatMoney, formatNumber } from "../../../native/locale-format";
 const CLAUDE_SOURCE = t("widgets.ai.widgets.anthropicUsageApiWith");
 const CODEX_SOURCE = t("widgets.ai.widgets.limitsCodexCliReceived");
 const tipOf = (id: string, lines: () => string[]) => ({ id: `tip:${id}`, lines });
@@ -30,7 +31,7 @@ const tipOf = (id: string, lines: () => string[]) => ({ id: `tip:${id}`, lines }
 const CLAUDE_USAGE_URL = "https://claude.ai/settings/usage";
 const CODEX_USAGE_URL = "https://chatgpt.com/codex/settings/usage";
 
-function Header(props: { brand: Brand; title?: string; plan?: string; right?: string }) {
+function Header(props: { brand: Brand; title?: string; plan?: string; right?: string; rightColor?: string }) {
   return (
     <Row style={{ align: "center", gap: 6 }}>
       <Logo brand={props.brand} />
@@ -43,7 +44,7 @@ function Header(props: { brand: Brand; title?: string; plan?: string; right?: st
         ) : null}
       </Text>
       {props.right ? (
-        <Text size={10} color={ui.muted} style={{ ...numeric, ...tight() }}>
+        <Text size={10} color={props.rightColor ?? ui.muted} style={{ ...numeric, ...tight() }}>
           {props.right}
         </Text>
       ) : null}
@@ -93,7 +94,7 @@ const claude = defineWidget({
           </>
         ) : (
         <Column style={{ flex: 1, gap: 4 }}>
-          <Header brand="claude" plan={u.plan} right={showsData(u) ? resetLabel(u.session?.resetsAt ?? null) : ""} />
+          <Header brand="claude" plan={u.plan} right={showsData(u) ? resetLabel(u.session?.resetsAt ?? null) : ""} rightColor={resetTone(u.session)} />
           {showsData(u) ? <LimitRow label="5h" window={u.session} meter={74} reset={false} /> : <StatusLine usage={u} />}
         </Column>
           )}
@@ -147,7 +148,7 @@ const claudePlan = defineWidget({
           <Logo brand="claude" />
           ) : (
           <Column style={{ align: "center", gap: 3, width: 46 }}>
-              <Logo brand="claude" size={16} />
+              <Logo brand="claude" />
               <Text size={9} color={ui.muted} style={{ textAlign: "center", ...tight() }}>
                 {top ? `${top.model}` : u.plan || "Claude"}
             </Text>
@@ -250,13 +251,13 @@ const opencode = defineWidget({
     const cost = week ? u.cost7d : u.cost5h;
     const top = u.top[0];
     const tip = () => [
-      `OpenCode, ${week ? t("widgets.ai.widgets.last7Days2") : t("widgets.ai.widgets.last5H2")}: ${tokens.toLocaleString(language)} tokens${cost > 0 ? t("widgets.ai.widgets.usCostRecordedBy", { p0: cost.toFixed(2) }) : ""}`,
-      t("widgets.ai.widgets.last5HLast", { p0: tokensLabel(u.tokens5h), p1: tokensLabel(u.tokens7d), messages7d: u.messages7d }),
+      `OpenCode, ${week ? t("widgets.ai.widgets.last7Days2") : t("widgets.ai.widgets.last5H2")}: ${formatNumber(tokens)} tokens${cost > 0 ? t("widgets.ai.widgets.usCostRecordedBy", { p0: formatMoney(cost, "USD") }) : ""}`,
+      t("widgets.ai.widgets.last5HLast", { p0: tokensLabel(u.tokens5h), p1: tokensLabel(u.tokens7d), messages7d: formatNumber(u.messages7d), count: u.messages7d }),
       ...(top ? [t("widgets.ai.widgets.mostUsedModelOf", { model: top.model, share: top.share })] : []),
       preview ? t("widgets.ai.widgets.sampleData") : t("widgets.ai.widgets.sourceOpencodeLocalDatabase", { p0: u.updated ? t("widgets.ai.widgets.read", { p0: whenLabel(u.updated) }) : "" }),
     ];
     return (
-      <Tile icon={<BrandIcon brand="opencode" />} value={showsData(u) ? tokensLabel(tokens) : undefined} width={168} lead={short() ? "round" : undefined} tip={tipOf(ctx.instanceId, tip)} preview={preview}>
+      <Tile icon={<BrandIcon brand="opencode" />} value={showsData(u) ? tokensLabel(tokens) : "—"} width={168} lead={short() ? "round" : undefined} tip={tipOf(ctx.instanceId, tip)} preview={preview}>
         {short() ? (
           // One row on a 28 px tile (finance's oneRow): the brand and the tokens; the cost and the period are in the tip.
           <>
@@ -305,7 +306,7 @@ const providerOptions = [
 ] as const;
 /** The session's share used, for a minimal tile's value: "37%" in the colour of its meter. */
 function usedValue(u: Parameters<typeof showsData>[0], w: { used: number } | null | undefined) {
-  if (!showsData(u) || !w) return {};
+  if (!showsData(u) || !w) return { value: "—" };
   return { value: `${w.used}%`, valueColor: tone(w.used) };
 }
 

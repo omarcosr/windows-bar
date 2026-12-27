@@ -1,21 +1,25 @@
 import { afterAll, expect, test } from "bun:test";
 import { dlopen, ptr } from "bun:ffi";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Subprocess } from "bun";
+import { parseTaskbarState } from "../src/native/taskbar-snapshot";
 import { buildWatchdog } from "./build-watchdog";
 
-// Every snapshot here is missing or invalid: no watchdog of these tests restores the taskbar of
-// this machine's Explorer.
+// No watchdog of these tests reaches the taskbar of this machine's Explorer: each one whose dock
+// says it hid the taskbar takes for Explorer's taskbar a window class no window has (NO_TASKBAR) or
+// a stand-in Explorer's (fakeExplorer), which gets each of its messages.
 const exe = buildWatchdog(true);
 const NAME = "windowsbar-watchdog.exe";
 const k = dlopen("kernel32.dll", {
   OpenProcess: { args: ["u32", "i32", "u32"], returns: "ptr" },
   WaitForSingleObject: { args: ["ptr", "u32"], returns: "u32" },
   GetExitCodeProcess: { args: ["ptr", "ptr"], returns: "i32" },
+  TerminateProcess: { args: ["ptr", "u32"], returns: "i32" },
   QueryFullProcessImageNameW: { args: ["ptr", "u32", "ptr", "ptr"], returns: "i32" },
   DuplicateHandle: { args: ["i64", "ptr", "ptr", "ptr", "u32", "i32", "u32"], returns: "i32" },
+  CreateEventW: { args: ["ptr", "i32", "i32", "ptr"], returns: "ptr" },
   CloseHandle: { args: ["ptr"], returns: "i32" },
   CreateJobObjectW: { args: ["ptr", "ptr"], returns: "ptr" },
   SetInformationJobObject: { args: ["ptr", "i32", "ptr", "u32"], returns: "i32" },
@@ -26,6 +30,8 @@ const k = dlopen("kernel32.dll", {
 const u = dlopen("user32.dll", {
   FindWindowExW: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "ptr" },
   GetWindowThreadProcessId: { args: ["ptr", "ptr"], returns: "u32" },
+  IsWindowVisible: { args: ["u64"], returns: "i32" },
+  SendMessageTimeoutW: { args: ["u64", "u32", "u64", "i64", "u32", "u32", "ptr"], returns: "i64" },
 }).symbols;
 
 type Handle = NonNullable<ReturnType<typeof k.OpenProcess>>;
@@ -56,10 +62,14 @@ function explorerTaskbar(): boolean {
 // The watchdog starts as a child of Explorer's taskbar process: without it there is none to start.
 const withTaskbar = test.skipIf(!explorerTaskbar());
 
+/** Taken for Explorer's taskbar by the watchdog of a dock given this: no window has the class, so it waits as for an Explorer that ended. */
+const NO_TASKBAR = { WINDOWSBAR_WATCHDOG_TASKBAR: "WindowsBarTest.NoTaskbar" };
+
 const temp = mkdtempSync(join(tmpdir(), "windowsbar-watchdog-"));
 const started: Subprocess[] = [];
 afterAll(async () => {
   for (const child of started) child.kill();
+  endDoubles();
   // Their watchdogs end a moment after them, and their files can be deleted then.
   for (let tries = 1; ; tries++) {
     try {
@@ -71,6 +81,178 @@ afterAll(async () => {
   }
 });
 
+/**
+ * Stands in for the dock's exe, which a watchdog starts again: it notes how it was started in
+ * `<its path>.log`, then runs for a while. With no console, as the dock.
+ */
+const DOUBLE = `
+  import { appendFileSync } from "node:fs";
+  import { dlopen, ptr } from "bun:ffi";
+  const { OpenProcessToken, GetTokenInformation } = dlopen("advapi32.dll", {
+    OpenProcessToken: { args: ["i64", "u32", "ptr"], returns: "i32" },
+    GetTokenInformation: { args: ["u64", "i32", "ptr", "u32", "ptr"], returns: "i32" },
+  }).symbols;
+  const token = new BigUint64Array(1);
+  OpenProcessToken(-1n, 0x8 /* TOKEN_QUERY */, ptr(token));
+  const elevated = new Uint32Array(1);
+  GetTokenInformation(token[0], 20 /* TokenElevation */, ptr(elevated), 4, ptr(new Uint32Array(1)));
+  const env = process.env;
+  appendFileSync(process.execPath + ".log", JSON.stringify({ pid: process.pid, args: process.argv.slice(2), cwd: process.cwd(), marker: env.WINDOWSBAR_TEST_MARKER ?? null, user: env.USERNAME ?? null, elevated: elevated[0] }) + "\\n");
+  setTimeout(() => {}, 20_000);`;
+const doubleExe = join(temp, "double", "WindowsBar.exe");
+mkdirSync(dirname(doubleExe));
+writeFileSync(join(temp, "double", "dock.js"), DOUBLE);
+const built = Bun.spawnSync([process.execPath, "build", "--compile", "--windows-hide-console", join(temp, "double", "dock.js"), "--outfile", doubleExe], { stdout: "pipe", stderr: "pipe" });
+if (built.exitCode !== 0) throw new Error(`The dock's double did not build: ${built.stderr}`);
+
+/**
+ * Stands in for Explorer: an explorer.exe whose window, of the class in CLASS, a watchdog given that
+ * class takes for Explorer's taskbar. It answers ABM_GETSTATE, ABM_SETSTATE and ABM_REMOVE as
+ * Explorer does (WM_COPYDATA, as SHAppBarMessage sends them), and WM_APP + 1 with its state, for the
+ * tests. It starts in STATE (auto-hide by default) and hidden unless VISIBLE, as the dock leaves
+ * Explorer's taskbar; with REHIDE_MS it hides its window that long after auto-hide goes off, as
+ * Explorer may. At the bottom of the screen and fully transparent: drawn nowhere, never clicked.
+ */
+const FAKE_EXPLORER = `
+  import { dlopen, JSCallback, ptr, read } from "bun:ffi";
+  const u = dlopen("user32.dll", {
+    RegisterClassW: { args: ["ptr"], returns: "u16" },
+    CreateWindowExW: { args: ["u32", "ptr", "ptr", "u32", "i32", "i32", "i32", "i32", "ptr", "ptr", "ptr", "ptr"], returns: "u64" },
+    DefWindowProcW: { args: ["u64", "u32", "u64", "ptr"], returns: "i64" },
+    ShowWindow: { args: ["u64", "i32"], returns: "i32" },
+    PeekMessageW: { args: ["ptr", "ptr", "u32", "u32", "u32"], returns: "i32" },
+    TranslateMessage: { args: ["ptr"], returns: "i32" },
+    DispatchMessageW: { args: ["ptr"], returns: "i64" },
+    SetLayeredWindowAttributes: { args: ["u64", "u32", "u8", "u32"], returns: "i32" },
+    GetSystemMetrics: { args: ["i32"], returns: "i32" },
+  }).symbols;
+  const { GetModuleHandleW } = dlopen("kernel32.dll", { GetModuleHandleW: { args: ["ptr"], returns: "u64" } }).symbols;
+  const env = process.env;
+  const text = (value) => Buffer.from(value + "\\0", "utf16le");
+  let state = Number(env.STATE ?? 1);
+  let window = 0n;
+  const proc = new JSCallback((hwnd, message, wParam, lParam) => {
+    // WM_COPYDATA: COPYDATASTRUCT { dwData, cbData, lpData }; APPBARDATA's lParam at 32, the message at 40.
+    if (message === 0x4a && read.u32(lParam, 8) === 64) {
+      const data = read.ptr(lParam, 16);
+      const command = read.u32(data, 40);
+      if (command === 4) return BigInt(state);
+      if (command === 10) {
+        const was = state;
+        state = Number(read.i64(data, 32)) & 3;
+        console.log("setstate " + state);
+        if (env.REHIDE_MS && was & 1 && !(state & 1))
+          setTimeout(() => {
+            u.ShowWindow(window, 0);
+            console.log("rehidden");
+          }, Number(env.REHIDE_MS));
+        return 1n;
+      }
+      if (command === 1) {
+        console.log("remove " + read.u32(data, 4));
+        return 1n;
+      }
+      return 0n;
+    }
+    if (message === 0x8001) return BigInt(state);
+    return BigInt(u.DefWindowProcW(hwnd, message, wParam, lParam));
+  }, { args: ["u64", "u32", "u64", "ptr"], returns: "i64" });
+  const name = text(env.CLASS);
+  // WNDCLASSW: lpfnWndProc at 8, hInstance at 24, lpszClassName at 64.
+  const wc = new BigUint64Array(9);
+  wc[1] = BigInt(proc.ptr);
+  wc[3] = BigInt(GetModuleHandleW(null));
+  wc[8] = BigInt(ptr(name));
+  if (!u.RegisterClassW(ptr(wc))) throw new Error("RegisterClassW");
+  const width = u.GetSystemMetrics(0);
+  const height = u.GetSystemMetrics(1);
+  // WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE; WS_POPUP.
+  window = u.CreateWindowExW(0x80000 | 0x20 | 0x80 | 0x8000000, ptr(name), text("stand-in taskbar"), 0x80000000, 0, height - 48, width, 48, null, null, null, null);
+  u.SetLayeredWindowAttributes(window, 0, 0, 2 /* LWA_ALPHA */);
+  if (env.VISIBLE) u.ShowWindow(window, 8 /* SW_SHOWNA */);
+  console.log(String(window));
+  const msg = new Uint8Array(48);
+  setInterval(() => {
+    while (u.PeekMessageW(ptr(msg), null, 0, 0, 1)) {
+      u.TranslateMessage(ptr(msg));
+      u.DispatchMessageW(ptr(msg));
+    }
+  }, 5);`;
+const fakeExplorerExe = join(temp, "explorer", "explorer.exe");
+mkdirSync(dirname(fakeExplorerExe));
+writeFileSync(join(temp, "explorer", "explorer.js"), FAKE_EXPLORER);
+const builtExplorer = Bun.spawnSync([process.execPath, "build", "--compile", "--windows-hide-console", join(temp, "explorer", "explorer.js"), "--outfile", fakeExplorerExe], { stdout: "pipe", stderr: "pipe" });
+if (builtExplorer.exitCode !== 0) throw new Error(`The stand-in Explorer did not build: ${builtExplorer.stderr}`);
+
+let explorers = 0;
+/** A stand-in Explorer (FAKE_EXPLORER): the env that has a watchdog take it for Explorer's taskbar, what it was told, whether it shows and its state. */
+async function fakeExplorer(options: { state?: number; visible?: boolean; rehideMs?: number } = {}) {
+  const className = `WindowsBarTest.Taskbar.${process.pid}.${++explorers}`;
+  const env = { ...process.env, CLASS: className, STATE: String(options.state ?? 1), ...(options.visible ? { VISIBLE: "1" } : {}), ...(options.rehideMs ? { REHIDE_MS: String(options.rehideMs) } : {}) };
+  const child = Bun.spawn([fakeExplorerExe], { stdout: "pipe", stderr: "inherit", env });
+  started.push(child);
+  const told: string[] = [];
+  let hwnd = 0;
+  const ready = Promise.withResolvers<void>();
+  void (async () => {
+    let text = "";
+    for await (const chunk of child.stdout) {
+      text += new TextDecoder().decode(chunk);
+      const lines = text.split("\n");
+      text = lines.pop()!;
+      for (const line of lines.map((l) => l.trim()).filter(Boolean)) {
+        if (!hwnd) {
+          hwnd = Number(line);
+          ready.resolve();
+        } else told.push(line);
+      }
+    }
+  })();
+  await ready.promise;
+  return {
+    env: { WINDOWSBAR_WATCHDOG_TASKBAR: className },
+    /** What it was told, once its output so far is read (exitCode holds this thread meanwhile). */
+    told: async () => (await Bun.sleep(100), told),
+    visible: () => u.IsWindowVisible(BigInt(hwnd)) === 1,
+    state: () => {
+      const answer = new BigInt64Array(1);
+      return u.SendMessageTimeoutW(BigInt(hwnd), 0x8001, 0n, 0n, 2 /* SMTO_ABORTIFHUNG */, 2000, ptr(answer)) ? Number(answer[0]) : null;
+    },
+  };
+}
+
+let targets = 0;
+/** A path of its own for the dock's exe to start again: the double, linked there. */
+function target() {
+  const dir = join(temp, `relaunch-${++targets}`);
+  mkdirSync(dir);
+  const path = join(dir, "WindowsBar.exe");
+  linkSync(doubleExe, path);
+  return path;
+}
+
+const doubles: number[] = [];
+/** The starts of `target` as each noted itself, once one did or `ms` passed. */
+async function relaunched(target: string, ms = 0): Promise<{ pid: number; args: string[]; cwd: string; marker: string | null; user: string | null; elevated: number }[]> {
+  const log = `${target}.log`;
+  const read = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
+  for (const until = performance.now() + ms; !read().endsWith("\n") && performance.now() < until; ) await Bun.sleep(50);
+  const starts = read().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  doubles.push(...starts.map((start) => start.pid));
+  return starts;
+}
+
+/** Ends the doubles still running, which hold their files. */
+function endDoubles() {
+  for (const pid of doubles.splice(0)) {
+    const process = k.OpenProcess(0x1001 /* PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION */, 0, pid);
+    if (!process) continue;
+    // Its pid may name another process by now.
+    if (image(process)?.toLowerCase().startsWith(temp.toLowerCase())) k.TerminateProcess(process, 0);
+    k.CloseHandle(process);
+  }
+}
+
 let snapshots = 0;
 /** A snapshot path of its own (a watchdog lock of its own), with `text` in it, or missing. */
 function snapshot(text?: string) {
@@ -79,11 +261,16 @@ function snapshot(text?: string) {
   return path;
 }
 
+let titles = 0;
+/** A window title of its own: the window of each dock given it has the same class and title, as two docks' windows. */
+const title = () => `WindowsBar test dock ${process.pid}.${++titles}`;
+
 const DOCK = `
-  const { startWatchdog } = await import(process.env.MODULE);
+  if (process.env.ERROR_LOG) (await import(process.env.ERROR_LOG)).appLoaded();
+  const { startWatchdog, taskbarHidden, taskbarRestored, watchdogEnded } = await import(process.env.MODULE);
+  const { dlopen, ptr, read } = await import("bun:ffi");
   if (process.env.DENY) {
     // An empty DACL: not even its user may open it.
-    const { dlopen, ptr } = await import("bun:ffi");
     const { InitializeAcl, SetSecurityInfo } = dlopen("advapi32.dll", {
       InitializeAcl: { args: ["ptr", "u32", "u32"], returns: "i32" },
       SetSecurityInfo: { args: ["i64", "i32", "u32", "ptr", "ptr", "ptr", "ptr"], returns: "u32" },
@@ -94,23 +281,64 @@ const DOCK = `
     const error = SetSecurityInfo(-1n, 6, 4, null, null, ptr(acl), null);
     if (error) throw new Error("SetSecurityInfo: " + error);
   }
+  const { CreateWindowExW } = dlopen("user32.dll", {
+    CreateWindowExW: { args: ["u32", "ptr", "ptr", "u32", "i32", "i32", "i32", "i32", "ptr", "ptr", "ptr", "ptr"], returns: "ptr" },
+  }).symbols;
+  const text = (value) => Buffer.from(value + "\\0", "utf16le");
+  const window = process.env.WINDOW_TITLE ? Number(CreateWindowExW(0, text("STATIC"), text(process.env.WINDOW_TITLE), 0, 0, 0, 0, 0, null, null, null, null)) : 0;
+  const relaunch = process.env.RELAUNCH ? { exe: process.env.RELAUNCH, afterMs: Number(process.env.AFTER_MS) } : undefined;
   console.log("ready");
   setInterval(() => {}, 1 << 30);
-  for await (const _ of console) console.log(await startWatchdog(process.env.DIR, 0, process.env.SNAPSHOT).catch((error) => error.message));`;
+  for await (const line of console) {
+    // "hide <state>": the state from before handed over (taskbarHidden); "restored": given back while it ran.
+    if (line.trim().startsWith("hide")) console.log(taskbarHidden(Number(line.trim().split(" ")[1] ?? 0)) ? "hidden" : "not held");
+    else if (line.trim() === "restored") {
+      taskbarRestored();
+      console.log("restored");
+    } else if (line.trim().startsWith("watch")) {
+      // "watch <pid>": "ended" once that watchdog has ended (watchdogEnded).
+      watchdogEnded(Number(line.trim().split(" ")[1])).then(() => console.log("ended"), (error) => console.log(error.message));
+    } else if (line.trim() === "exit") process.exit(0);
+    // A native access violation, as in Tarve's code or through FFI.
+    else if (line.trim() === "segfault") read.u8(16);
+    // A rejection that cannot even be printed (see services/error-log.ts).
+    else if (line.trim() === "fatal") Promise.reject({ [Symbol.for("nodejs.util.inspect.custom")]() { throw new Error("not printable"); } });
+    else console.log(await startWatchdog(process.env.DIR, window, process.env.SNAPSHOT, relaunch).catch((error) => error.message));
+  }`;
 
 interface Dock {
-  process: Subprocess<"pipe", "pipe", "inherit">;
+  process: Subprocess<"pipe", "pipe", "inherit" | "ignore">;
   /** The next line it prints. */
   line(): Promise<string>;
+}
+
+interface DockOptions {
+  dir?: string;
+  deny?: boolean;
+  /** The exe its watchdog starts again after a crash, and how long it must have run. */
+  relaunch?: { exe: string; afterMs: number };
+  env?: Record<string, string>;
+  /** Its stderr is dropped: Bun prints a crash's report there. */
+  quiet?: boolean;
 }
 
 /**
  * A process standing in for the dock, with the app's code: once started (see start) it starts its
  * watchdog as the dock does. Killing it is the dock dying.
  */
-async function dock(path: string, options: { dir?: string; deny?: boolean } = {}): Promise<Dock> {
-  const env = { ...process.env, MODULE: join(import.meta.dir, "..", "src", "native", "watchdog.ts"), DIR: options.dir ?? join(temp, "installed"), SNAPSHOT: path, ...(options.deny ? { DENY: "1" } : {}) };
-  const child = Bun.spawn([process.execPath, "-e", DOCK], { stdin: "pipe", stdout: "pipe", stderr: "inherit", env });
+async function dock(path: string, options: DockOptions = {}): Promise<Dock> {
+  const env = {
+    ...process.env,
+    // Not the bar: its watchdog starts only with a stand-in taskbar.
+    ...NO_TASKBAR,
+    MODULE: join(import.meta.dir, "..", "src", "native", "watchdog.ts"),
+    DIR: options.dir ?? join(temp, "installed"),
+    SNAPSHOT: path,
+    ...(options.deny ? { DENY: "1" } : {}),
+    ...(options.relaunch ? { RELAUNCH: options.relaunch.exe, AFTER_MS: String(options.relaunch.afterMs) } : {}),
+    ...options.env,
+  };
+  const child = Bun.spawn([process.execPath, "-e", DOCK], { stdin: "pipe", stdout: "pipe", stderr: options.quiet ? "ignore" : "inherit", env });
   started.push(child);
   const reader = child.stdout.getReader();
   const decoder = new TextDecoder();
@@ -130,10 +358,15 @@ async function dock(path: string, options: { dir?: string; deny?: boolean } = {}
   return { process: child, line };
 }
 
+/** Writes `line` to `dock`. */
+async function tell(dock: Dock, line: string) {
+  dock.process.stdin.write(`${line}\n`);
+  await dock.process.stdin.flush();
+}
+
 /** Has `dock` start its watchdog; resolves with what it printed: the watchdog's pid, or why there is none. */
 async function start(dock: Dock) {
-  dock.process.stdin.write("go\n");
-  await dock.process.stdin.flush();
+  await tell(dock, "go");
   return dock.line();
 }
 
@@ -151,15 +384,26 @@ function exitCode(process: Handle, ms: number): number | null {
   return code[0]!;
 }
 
-/** A stand-in dock and its watchdog, armed. */
-async function watched(path: string, options: { dir?: string; deny?: boolean } = {}) {
+/** Ends `child` with exit code `code`, as a crash, Task Manager or Stop-Process gives it. */
+function end(child: Subprocess, code: number) {
+  const process = open(child.pid, 0x0001 /* PROCESS_TERMINATE */);
+  k.TerminateProcess(process, code);
+  k.CloseHandle(process);
+}
+
+/** A stand-in dock and its watchdog, armed; with `hide`, the dock has said it hid the taskbar, whose state from before was `hide` (0 for true). */
+async function watched(path: string, options: DockOptions & { hide?: boolean | number } = {}) {
   const standIn = await dock(path, options);
   const pid = await start(standIn);
   expect(pid).toMatch(/^\d+$/);
-  return { dock: standIn.process, watching: open(Number(pid)) };
+  if (options.hide !== undefined && options.hide !== false) {
+    await tell(standIn, `hide ${Number(options.hide === true ? 0 : options.hide)}`);
+    expect(await standIn.line()).toBe("hidden");
+  }
+  return { dock: standIn.process, watching: open(Number(pid)), standIn, pid: Number(pid) };
 }
 
-withTaskbar("it waits for the dock, then does nothing when a normal exit deleted the snapshot", async () => {
+withTaskbar("it waits for the dock, then does nothing without a snapshot", async () => {
   const path = snapshot();
   const { dock, watching } = await watched(path);
   expect(exitCode(watching, 300)).toBeNull();
@@ -168,13 +412,299 @@ withTaskbar("it waits for the dock, then does nothing when a normal exit deleted
   expect(existsSync(path)).toBe(false);
 }, 15_000);
 
-withTaskbar("a snapshot it cannot read is left as it is, and the taskbar alone", async () => {
-  const path = snapshot("hidden");
-  const { dock, watching } = await watched(path);
+withTaskbar("a dock learns that its watchdog has ended while it runs (watchdogEnded), and not before", async () => {
+  const { dock, watching, standIn, pid } = await watched(snapshot());
+  await tell(standIn, `watch ${pid}`);
+  const said = standIn.line();
+  expect(await Promise.race([said, Bun.sleep(500).then(() => "still running")])).toBe("still running");
+  // Ended in Task Manager.
+  const terminate = open(pid, 0x0001 /* PROCESS_TERMINATE */);
+  k.TerminateProcess(terminate, 1);
+  k.CloseHandle(terminate);
+  expect(await said).toBe("ended");
+  expect(exitCode(watching, 1000)).toBe(1);
   dock.kill();
-  expect(exitCode(watching, 3000)).toBe(3);
-  expect(readFileSync(path, "utf8")).toBe("hidden");
 }, 15_000);
+
+withTaskbar("after any end of a dock that hid the taskbar, an exit, a kill or a crash, it gives the state back and shows the taskbar, then drops the snapshot once it holds", async () => {
+  const ends: Record<string, (standIn: Dock) => unknown> = {
+    exit: (standIn) => tell(standIn, "exit"),
+    kill: (standIn) => end(standIn.process, 1),
+    crash: (standIn) => end(standIn.process, 0xc000_0005 /* access violation */),
+  };
+  const results = await Promise.all(
+    Object.entries(ends).map(async ([name, finish]) => {
+      const explorer = await fakeExplorer();
+      const path = snapshot("0");
+      const { standIn, watching } = await watched(path, { env: explorer.env, hide: true });
+      await finish(standIn);
+      const code = exitCode(watching, 10_000);
+      return [name, { code, visible: explorer.visible(), state: explorer.state(), snapshot: existsSync(path), told: await explorer.told() }];
+    }),
+  );
+  const restored = { code: 0, visible: true, state: 0, snapshot: false, told: ["setstate 0"] };
+  expect(Object.fromEntries(results)).toEqual({ exit: restored, kill: restored, crash: restored });
+}, 30_000);
+
+withTaskbar("Explorer hiding its taskbar again a while after auto-hide goes off, as on a busy machine, gets it shown again before the snapshot goes", async () => {
+  const explorer = await fakeExplorer({ rehideMs: 1200 });
+  const path = snapshot("0");
+  const { standIn, watching } = await watched(path, { env: explorer.env, hide: true });
+  const since = performance.now();
+  await tell(standIn, "exit");
+  expect(exitCode(watching, 10_000)).toBe(0);
+  // Seen to hold for 2 s once shown again.
+  expect(performance.now() - since).toBeGreaterThan(3000);
+  expect({ visible: explorer.visible(), state: explorer.state(), snapshot: existsSync(path), told: await explorer.told() }).toEqual({ visible: true, state: 0, snapshot: false, told: ["setstate 0", "rehidden"] });
+}, 20_000);
+
+withTaskbar("a taskbar the dock gave back before its exit, that holds, is left alone, and the snapshot goes", async () => {
+  const explorer = await fakeExplorer({ state: 0, visible: true });
+  const path = snapshot("0");
+  const { standIn, watching } = await watched(path, { env: explorer.env, hide: true });
+  await tell(standIn, "exit");
+  expect(exitCode(watching, 10_000)).toBe(0);
+  expect({ visible: explorer.visible(), snapshot: existsSync(path), told: await explorer.told() }).toEqual({ visible: true, snapshot: false, told: [] });
+}, 20_000);
+
+withTaskbar("a newer dock's watchdog armed while it checks the taskbar stops it, and the snapshot stays for that dock", async () => {
+  const explorer = await fakeExplorer();
+  const path = snapshot("0");
+  const older = await watched(path, { env: explorer.env, hide: true });
+  const newer = await dock(path, { env: explorer.env });
+  // It waits for the lock the older watchdog holds while its dock runs, and takes it while that one checks.
+  const launching = start(newer);
+  await Bun.sleep(300);
+  older.dock.kill();
+  expect(await launching).toMatch(/^\d+$/);
+  expect(exitCode(older.watching, 5000)).toBe(0);
+  expect({ snapshot: readFileSync(path, "utf8"), told: await explorer.told() }).toEqual({ snapshot: "0", told: ["setstate 0"] });
+}, 20_000);
+
+/** taskbar-state.json as each case leaves it at `path`, and whether the watchdog can write and drop it. */
+const SNAPSHOTS: Record<string, { leave: (path: string) => void; writable: boolean }> = {
+  garbage: { leave: (path) => writeFileSync(path, "hidden"), writable: true },
+  empty: { leave: (path) => writeFileSync(path, ""), writable: true },
+  // Made, then the power went before anything was written: an exclusive write left the snapshot so, the new one only its temporary file.
+  "cut between create and write": { leave: (path) => (writeFileSync(path, ""), writeFileSync(`${path}.tmp`, "")), writable: true },
+  "a directory": { leave: (path) => mkdirSync(path), writable: false },
+  // Refused as a full disk refuses it.
+  unwritable: { leave: (path) => (writeFileSync(path, "x"), chmodSync(path, 0o444)), writable: false },
+};
+
+withTaskbar("whatever the snapshot holds (garbage, empty, cut short, a directory, unwritable), after an exit, a kill or a crash it gives back the state the dock handed it in memory, shown, and repairs then drops the snapshot where it can", async () => {
+  const ends: Record<string, (standIn: Dock) => unknown> = {
+    exit: (standIn) => tell(standIn, "exit"),
+    kill: (standIn) => end(standIn.process, 1),
+    crash: (standIn) => end(standIn.process, 0xc000_0005 /* access violation */),
+  };
+  const cases = Object.entries(SNAPSHOTS).flatMap(([name, kind]) => Object.entries(ends).map(([how, finish]) => ({ name: `${name}, ${how}`, kind, finish })));
+  const results = await Promise.all(
+    cases.map(async ({ name, kind, finish }) => {
+      const explorer = await fakeExplorer();
+      const path = snapshot();
+      kind.leave(path);
+      // The user's own auto-hide: a 0 left by a fallback would turn it off.
+      const { standIn, watching } = await watched(path, { env: explorer.env, hide: 1 });
+      await finish(standIn);
+      exitCode(watching, 15_000);
+      return [name, { visible: explorer.visible(), state: explorer.state(), snapshot: kind.writable ? existsSync(path) : "kept" }] as const;
+    }),
+  );
+  expect(Object.fromEntries(results)).toEqual(Object.fromEntries(cases.map(({ name, kind }) => [name, { visible: true, state: 1, snapshot: kind.writable ? false : "kept" }])));
+}, 60_000);
+
+/**
+ * A watchdog launched as an older dock launched it: handed the dock and its hidden event, set (the
+ * dock hid the taskbar), but no state byte. The snapshot is then all it has.
+ */
+async function bareWatchdog(path: string, env: Record<string, string>) {
+  const standIn = await dock(path, { env });
+  const launcher = Bun.spawn([exe, "launch", "0", path], { stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...process.env, ...env } });
+  const into = open(launcher.pid, 0x0040 /* PROCESS_DUP_HANDLE */);
+  const handles = new BigUint64Array(2);
+  expect(k.DuplicateHandle(-1n /* this process */, open(standIn.process.pid), into, ptr(handles), 0, 0, 2 /* DUPLICATE_SAME_ACCESS */)).toBe(1);
+  expect(k.DuplicateHandle(-1n, k.CreateEventW(null, 1, 1 /* set */, null), into, ptr(handles, 8), 0, 0, 2)).toBe(1);
+  launcher.stdin.write(`${handles[0]} ${handles[1]}\n`);
+  await launcher.stdin.end();
+  const pid = (await new Response(launcher.stdout).text()).trim();
+  expect({ code: await launcher.exited, pid }).toEqual({ code: 0, pid: expect.stringMatching(/^\d+$/) });
+  return { standIn, watching: open(Number(pid)) };
+}
+
+// What the dock's parseTaskbarState (src/native/taskbar-snapshot.ts) makes of each text: the watchdog
+// must read it the same.
+const TEXTS = ["0", "1", "2", "3", " 1\r\n", "\t2\n", "", " \n", "4", "01", "+1", "1 1", "1.0", "-0", "\uFEFF1", "\u00A01", "hidden"];
+
+withTaskbar("with no state handed over in memory it reads the snapshot by the dock's rule, and with none it can read gives the taskbar back shown without auto-hide", async () => {
+  const results = await Promise.all(
+    TEXTS.map(async (text) => {
+      const explorer = await fakeExplorer();
+      const path = snapshot(text);
+      const { standIn, watching } = await bareWatchdog(path, explorer.env);
+      standIn.process.kill();
+      exitCode(watching, 15_000);
+      // Auto-hide alone: Windows no longer keeps always-on-top, which its taskbar always is.
+      return [JSON.stringify(text), { visible: explorer.visible(), autoHide: ((explorer.state() ?? -1) & 1) === 1 }] as const;
+    }),
+  );
+  expect(Object.fromEntries(results)).toEqual(Object.fromEntries(TEXTS.map((text) => [JSON.stringify(text), { visible: true, autoHide: ((parseTaskbarState(text) ?? 0) & 1) === 1 }])));
+  expect(TEXTS.map(parseTaskbarState)).toEqual([0, 1, 2, 3, 1, 2, null, null, null, null, null, null, null, null, null, null, null]);
+}, 90_000);
+
+withTaskbar("with Explorer's taskbar gone, it gives up and leaves the snapshot repaired with the state handed over, for the next dock", async () => {
+  for (const [name, { leave }] of Object.entries(SNAPSHOTS).filter(([, kind]) => kind.writable)) {
+    const path = snapshot();
+    leave(path);
+    const { dock, watching } = await watched(path, { env: { ...NO_TASKBAR, WINDOWSBAR_WATCHDOG_WAIT_MS: "500" }, hide: 1 });
+    dock.kill();
+    expect({ name, code: exitCode(watching, 10_000), snapshot: readFileSync(path, "utf8") }).toEqual({ name, code: 0, snapshot: "1" });
+  }
+}, 30_000);
+
+withTaskbar("a taskbar the dock gave back while it ran is left alone after its exit, whatever the user set since", async () => {
+  const explorer = await fakeExplorer({ state: 1, visible: true });
+  const path = snapshot();
+  const { standIn, watching } = await watched(path, { env: explorer.env, hide: true });
+  await tell(standIn, "restored");
+  expect(await standIn.line()).toBe("restored");
+  await tell(standIn, "exit");
+  expect(exitCode(watching, 10_000)).toBe(0);
+  expect({ state: explorer.state(), visible: explorer.visible(), told: await explorer.told() }).toEqual({ state: 1, visible: true, told: [] });
+}, 20_000);
+
+withTaskbar("a dock that never hid the taskbar has nothing to give back, whatever snapshot it found", async () => {
+  const { dock, watching } = await watched(snapshot("0"), { env: NO_TASKBAR });
+  dock.kill();
+  // It would wait for Explorer's taskbar to give the state back to.
+  expect(exitCode(watching, 3000)).toBe(0);
+}, 15_000);
+
+withTaskbar("with no Explorer taskbar it keeps trying, holds up no newer dock's watchdog, and stops once that one is armed", async () => {
+  const path = snapshot("0");
+  const exe = target();
+  const older = await watched(path, { env: NO_TASKBAR, hide: true, relaunch: { exe, afterMs: 0 } });
+  end(older.dock, 0xc000_0005 /* access violation */);
+  expect(exitCode(older.watching, 2500)).toBeNull();
+  const newer = await dock(path, { env: NO_TASKBAR });
+  const since = performance.now();
+  const pid = await start(newer);
+  expect(pid).toMatch(/^\d+$/);
+  // Armed as with no older watchdog, well within the 10 s it is given.
+  expect(performance.now() - since).toBeLessThan(3000);
+  expect(exitCode(older.watching, 2500)).toBe(0);
+  expect(readFileSync(path, "utf8")).toBe("0");
+  // The newer dock runs: its crashed predecessor is not started again.
+  await Bun.sleep(1500);
+  expect(await relaunched(exe)).toEqual([]);
+  const watching = open(Number(pid));
+  newer.process.kill();
+  expect(exitCode(watching, 3000)).toBe(0);
+}, 20_000);
+
+withTaskbar("it gives up on Explorer's taskbar after its time, then starts the crashed dock again", async () => {
+  const exe = target();
+  const { dock, watching } = await watched(snapshot("1"), { env: { ...NO_TASKBAR, WINDOWSBAR_WATCHDOG_WAIT_MS: "2000" }, hide: true, relaunch: { exe, afterMs: 0 } });
+  end(dock, 0xc000_0005 /* access violation */);
+  expect(exitCode(watching, 1000)).toBeNull();
+  expect(exitCode(watching, 5000)).toBe(0);
+  expect(await relaunched(exe, 5000)).toHaveLength(1);
+  endDoubles();
+}, 20_000);
+
+withTaskbar("it starts a dock that crashed after its time again, once, as the user starts it", async () => {
+  const exe = target();
+  // In a job, as under a terminal: the dock started again is not in it.
+  const job = k.CreateJobObjectW(null, null)!;
+  const standIn = await dock(snapshot(), { relaunch: { exe, afterMs: 300 }, env: { WINDOW_TITLE: title(), WINDOWSBAR_TEST_MARKER: "the dock's" } });
+  expect(k.AssignProcessToJobObject(job, open(standIn.process.pid, 0x0101 /* PROCESS_SET_QUOTA | PROCESS_TERMINATE */))).toBe(1);
+  const pid = await start(standIn);
+  const watching = open(Number(pid));
+  await Bun.sleep(400);
+  end(standIn.process, 0xc000_0005 /* access violation */);
+  expect(exitCode(watching, 3000)).toBe(0);
+  const [relaunch] = await relaunched(exe, 5000);
+  // Its exe alone, from its folder, with the user's environment rather than the dock's, not elevated.
+  expect({ ...relaunch!, cwd: relaunch!.cwd.toLowerCase() }).toEqual({
+    pid: expect.any(Number),
+    args: [],
+    cwd: dirname(exe).toLowerCase(),
+    marker: null,
+    user: process.env.USERNAME ?? null,
+    elevated: 0,
+  });
+  // It outlives the watchdog, outside the dock's job.
+  const again = open(relaunch!.pid);
+  expect(exitCode(again, 0)).toBeNull();
+  const inJob = new Int32Array([1]);
+  k.IsProcessInJob(again, job, ptr(inJob));
+  expect(inJob[0]).toBe(0);
+  await Bun.sleep(1000);
+  expect(await relaunched(exe)).toHaveLength(1);
+  endDoubles();
+  k.CloseHandle(job);
+}, 20_000);
+
+/** Runs a stand-in dock whose watchdog starts `exe` again after 300 ms, for 400 ms, then has `end` end it. */
+async function crash(exe: string, end: (dock: Dock) => unknown, options: DockOptions = {}) {
+  const standIn = await dock(snapshot(), { relaunch: { exe, afterMs: 300 }, ...options });
+  const watching = open(Number(await start(standIn)));
+  await Bun.sleep(400);
+  await end(standIn);
+  return { code: await standIn.process.exited, watchdog: exitCode(watching, 5000) };
+}
+
+withTaskbar("a crash's exit code starts the dock again: Bun's crash handler, a JS error it cannot handle, an abort, a fail-fast, an access violation", async () => {
+  const codes = [3, 7, 134, 0xc000_0409, 0xc000_0005];
+  const exes = codes.map(() => target());
+  await Promise.all(codes.map((code, i) => crash(exes[i]!, (standIn) => end(standIn.process, code))));
+  const starts = await Promise.all(exes.map((exe) => relaunched(exe, 5000)));
+  expect(Object.fromEntries(codes.map((code, i) => [code.toString(16), starts[i]!.length]))).toEqual(Object.fromEntries(codes.map((code) => [code.toString(16), 1])));
+  endDoubles();
+}, 30_000);
+
+withTaskbar("an access violation is a crash of Bun's (exit 3), and starts the dock again", async () => {
+  const exe = target();
+  // DO_NOT_TRACK: Bun sends no crash report.
+  expect(await crash(exe, (standIn) => tell(standIn, "segfault"), { quiet: true, env: { DO_NOT_TRACK: "1" } })).toEqual({ code: 3, watchdog: 0 });
+  expect(await relaunched(exe, 5000)).toHaveLength(1);
+  endDoubles();
+}, 20_000);
+
+withTaskbar("a JS error the dock cannot even print ends it with 7, not Task Manager's 1, and starts it again", async () => {
+  const exe = target();
+  const env = { ERROR_LOG: join(import.meta.dir, "..", "src", "services", "error-log.ts"), APPDATA: join(temp, "appdata") };
+  expect(await crash(exe, (standIn) => tell(standIn, "fatal"), { quiet: true, env })).toEqual({ code: 7, watchdog: 0 });
+  expect(await relaunched(exe, 5000)).toHaveLength(1);
+  endDoubles();
+}, 20_000);
+
+withTaskbar("no start again after an exit, a kill, a crash before its time, while another dock runs or an update is on trial", async () => {
+  const crashed = (standIn: Dock) => end(standIn.process, 0xc000_0005 /* access violation */);
+  const cases: Record<string, { end: (dock: Dock) => unknown; afterMs?: number; trial?: boolean; anotherDock?: boolean }> = {
+    exit: { end: (standIn) => tell(standIn, "exit") },
+    "Task Manager": { end: (standIn) => end(standIn.process, 1) },
+    "Stop-Process": { end: (standIn) => end(standIn.process, 0xffff_ffff) },
+    "crash before its time": { end: crashed, afterMs: 60_000 },
+    "update on trial": { end: crashed, trial: true },
+    "another dock running": { end: crashed, anotherDock: true },
+  };
+  const ended = await Promise.all(
+    Object.entries(cases).map(async ([name, { end, afterMs = 300, trial, anotherDock }]) => {
+      const exe = target();
+      if (trial) writeFileSync(`${exe}.update-trial`, "");
+      const windowTitle = title();
+      if (anotherDock) await dock(snapshot(), { env: { WINDOW_TITLE: windowTitle } });
+      const { watchdog } = await crash(exe, end, { relaunch: { exe, afterMs }, env: { WINDOW_TITLE: windowTitle } });
+      return { name, exe, watchdog };
+    }),
+  );
+  // A start would have noted itself by now.
+  await Bun.sleep(2000);
+  const results = await Promise.all(ended.map(async ({ name, exe, watchdog }) => [name, { watchdog, starts: (await relaunched(exe)).length }]));
+  expect(Object.fromEntries(results)).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, { watchdog: 0, starts: 0 }])));
+  endDoubles();
+}, 30_000);
 
 // Stands in for an elevated dock, which a watchdog with Explorer's token cannot open either.
 withTaskbar("it watches a dock that it may not open itself", async () => {
@@ -244,11 +774,12 @@ withTaskbar("a newer watchdog starts beside an older one still running from its 
   copyFileSync(exe, olderExe);
   const olderDock = await dock(snapshot());
   const launcher = Bun.spawn([olderExe, "launch", "0", snapshot()], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
-  // As the dock hands over its own handle.
+  // As the dock hands over its own handle and its hidden event's.
   const into = open(launcher.pid, 0x0040 /* PROCESS_DUP_HANDLE */);
-  const handle = new BigUint64Array(1);
-  expect(k.DuplicateHandle(-1n /* this process */, open(olderDock.process.pid), into, ptr(handle), 0, 0, 2 /* DUPLICATE_SAME_ACCESS */)).toBe(1);
-  launcher.stdin.write(`${handle[0]}\n`);
+  const handles = new BigUint64Array(2);
+  expect(k.DuplicateHandle(-1n /* this process */, open(olderDock.process.pid), into, ptr(handles), 0, 0, 2 /* DUPLICATE_SAME_ACCESS */)).toBe(1);
+  expect(k.DuplicateHandle(-1n, k.CreateEventW(null, 1, 0, null), into, ptr(handles, 8), 0, 0, 2)).toBe(1);
+  launcher.stdin.write(`${handles[0]} ${handles[1]}\n`);
   await launcher.stdin.end();
   const olderPid = (await new Response(launcher.stdout).text()).trim();
   expect({ code: await launcher.exited, pid: olderPid }).toEqual({ code: 0, pid: expect.stringMatching(/^\d+$/) });
@@ -277,3 +808,10 @@ withTaskbar("an installed watchdog that was cut short is written again before it
   expect(readFileSync(file).equals(readFileSync(exe))).toBe(true);
   expect(existsSync(partial)).toBe(false);
 }, 15_000);
+
+test("a test or script that is not the bar, without a stand-in taskbar, cannot start the real watchdog: its dock never hides Windows' taskbar", async () => {
+  const dir = join(temp, "not-the-bar");
+  const notTheBar = await dock(snapshot(), { dir, env: { WINDOWSBAR_WATCHDOG_TASKBAR: "" } });
+  expect(await start(notTheBar)).toStartWith("Not the bar");
+  expect(existsSync(dir)).toBe(false);
+});

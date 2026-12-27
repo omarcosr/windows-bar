@@ -13,7 +13,7 @@ import {
 } from "../../menu/dock-menu";
 import { dragGhost, endDragGhost, moveDragGhost, startDragGhost } from "../../menu/drag-ghost";
 import { cursorPos } from "../../native/win32";
-import { isDoubleClick, pointIcon, windowPidOf } from "../../native/tray-host";
+import { isDoubleClick, pointIcon, windowPidOf, type IconBox } from "../../native/tray-host";
 import { readUserValue } from "../../native/shell-item";
 import { onShellEvent } from "../../native/shell-events";
 import { DockWindow } from "../../native/dock-window";
@@ -31,8 +31,8 @@ import { inkedIcon } from "../../services/picture-color";
 import { launch, prettyName } from "../../services/windows";
 import { config } from "../../config";
 import { dockEdge, dockVertical } from "../../services/taskbar-prefs";
-import { devicePx, ui, veil, onWhite } from "../../theme";
-import { HitReach, HoverGlow, HoverLight, Tile } from "../ui";
+import { devicePx, iconScale, lightMaterial, ui, veil, onWhite } from "../../theme";
+import { HitReach, HoverGlow, HoverLight, Tile, dockButton } from "../ui";
 import { HoverTip, hideTip, hoverTip, hoverTipAt } from "../../menu/hover-tip";
 import { defineWidget } from "../types";
 
@@ -43,7 +43,7 @@ type InlineMode = "promoted" | "all" | "none";
  * Tray icons at the size Windows draws them, the small-icon size (SM_CXSMICON: 16 px at 100 %) on
  * whole device pixels, so an icon made at that size is not resampled; the icon size setting scales it.
  */
-const trayIcon = () => devicePx(16 * Math.max(0.7, Math.min(1.3, Number(config.iconScale ?? 100) / 100)));
+const trayIcon = () => devicePx(16 * iconScale());
 
 const TRAY_NOTIFY = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\TrayNotify";
 /** Windows 11's "Hidden icon menu" (Settings > Personalization > Taskbar > Other system tray icons); off (0) puts every icon on the taskbar, with no arrow. */
@@ -52,6 +52,43 @@ const trayPrefs = store({ chevron: true });
 
 /** The last click on a bar icon: the next one may complete a double click (isDoubleClick). */
 let lastClick: { key: string; at: number; x: number; y: number } | null = null;
+
+/**
+ * A left click on a tray icon at screen box `box`: one soon after on the same icon plays the app's
+ * double click. One from the keyboard (`keyAt`: the icon's centre, where it anchors) is a single
+ * click and pairs with none.
+ */
+export function leftClickTrayIcon(icon: TrayIcon, box: IconBox | null, keyAt?: { x: number; y: number }) {
+  hideTip();
+  if (keyAt) {
+    lastClick = null;
+    return clickTrayIcon(icon, "left", box, undefined, keyAt);
+  }
+  const click = { key: icon.key, at: performance.now(), ...cursorPos() };
+  const double = lastClick?.key === icon.key && isDoubleClick(lastClick, click);
+  lastClick = double ? null : click;
+  clickTrayIcon(icon, double ? "double" : "left", box);
+}
+
+/** A right click on a tray icon (its app's menu); `onRelease` runs just before the click reaches the app. */
+export function rightClickTrayIcon(icon: TrayIcon, box: IconBox | null, onRelease?: () => void) {
+  hideTip();
+  clickTrayIcon(icon, "right", box, onRelease);
+}
+
+/**
+ * The pointer on a tray icon drawn outside the dock window (`cell`: its screen box), as Windows'
+ * overflow does: the pointer's move to the app, then the app's own popup or the standard tooltip.
+ */
+export function hoverFloatingIcon(icon: TrayIcon, hovered: boolean, cell: () => IconBox | null, tipId: string) {
+  if (hovered) pointIcon(icon, cursorPos(), cell());
+  if (ownsPopup(icon)) return hoverTrayIcon(icon, hovered, cell);
+  hoverTipAt(tipId, () => tipLines(icon), hovered, cell);
+}
+
+/** The icons a placed tray keeps behind its arrow, as it last drew them (another surface lists them as the flyout does). */
+export const hiddenTray = store({ icons: [] as TrayIcon[] });
+let publishedHidden = "";
 
 /**
  * Moving icons between the taskbar and the hidden-icons flyout by dragging, as on Windows 11: the
@@ -186,8 +223,8 @@ function leaveGoneButton(rowIds: string[], prefix: string) {
 
 /** Apps give white icons to a dark taskbar: on a white bar those are drawn in ink. */
 const shownIcon = (icon: TrayIcon) => (onWhite() && inkedIcon(icon.image)) || icon.image;
-/** The flyout is a popup, white only on white pearl: on a bar painted in a light app's colour it stays dark. */
-const flyoutIcon = (icon: TrayIcon) => (config.material === "pearl" && inkedIcon(icon.image)) || icon.image;
+/** The flyout is a popup, light on a light bar: on a bar painted in a light app's colour it keeps the bar's own mode. */
+export const flyoutIcon = (icon: TrayIcon) => (lightMaterial() && inkedIcon(icon.image)) || icon.image;
 
 function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolean; placer?: Placer; id?: string }) {
   const { icon } = props;
@@ -256,17 +293,8 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
         },
       }
     : undefined;
-  const onClick = () => {
-    hideTip();
-    const click = { key: icon.key, at: performance.now(), ...cursorPos() };
-    const double = lastClick?.key === icon.key && isDoubleClick(lastClick, click);
-    lastClick = double ? null : click;
-    clickTrayIcon(icon, double ? "double" : "left", box());
-  };
-  const onContextMenu = () => {
-    hideTip();
-    clickTrayIcon(icon, "right", box());
-  };
+  const onClick = () => leftClickTrayIcon(icon, box());
+  const onContextMenu = () => rightClickTrayIcon(icon, box());
   const leaving = trayDrag.leaving === icon.key;
   // Lifted once its copy is up over it: folded away while the gap shows where it goes.
   const lifted = leaving || (trayDrag.key === icon.key && dragGhost.ready && trayDrag.slot >= 0);
@@ -275,7 +303,8 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
     <HoverTip id={`tip:tray:${icon.key}`} tip={() => tipLines(icon)} disabled={props.preview || popup} side="full">
     <Pressable
       id={props.id}
-      focusable={false}
+      aria-label={trayIconLabel(icon)}
+      {...dockButton}
       onClick={onClick}
       onContextMenu={onContextMenu}
       onHover={props.preview ? undefined : onHover}
@@ -318,7 +347,8 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
   );
 }
 
-const label = (icon: TrayIcon) => icon.tip.split("\n")[0]!.trim() || (icon.exe ? prettyName(icon.exe) : t("widgets.tray.icon"));
+/** An icon's name as the taskbar gives it: its tooltip (its lines run together), else its program's. */
+export const trayIconLabel = (icon: TrayIcon) => tipLines(icon).filter(Boolean).join(" ") || (icon.exe ? prettyName(icon.exe) : t("widgets.tray.icon"));
 
 const OVERFLOW_MENU = "tray-overflow";
 /** The hidden-icons flyout draws its icons at the small-icon size too (SM_CXSMICON, 16 px), as Windows' does. */
@@ -350,25 +380,18 @@ export function overflowSpec(icons: TrayIcon[], zones: string[]): DockMenuSpec &
     const cell = () => gridCellRect(OVERFLOW_MENU, index);
     return {
     key: icon.key,
-    label: label(icon),
+    label: trayIconLabel(icon),
     icon: { image: flyoutIcon(icon) },
     onSelect: () => {
       hideTip();
       clickTrayIcon(icon, "left", cell());
     },
     onDoubleSelect: () => clickTrayIcon(icon, "double", cell()),
-    onContextMenu: () => {
-      hideTip();
-      // From the release: a hold started on the press could run out while the button is held.
-      clickTrayIcon(icon, "right", cell(), () => holdDockMenu(windowPidOf(icon.hwnd)));
-    },
+    // From the release: a hold started on the press could run out while the button is held.
+    onContextMenu: () => rightClickTrayIcon(icon, cell(), () => holdDockMenu(windowPidOf(icon.hwnd))),
     // Each icon in the flyout has its popup, as in Windows' overflow: the app's own one
     // (NIN_POPUPOPEN / NIN_POPUPCLOSE) or the standard tooltip with its tip text, above the icon.
-    onHover: (hovered) => {
-      if (hovered) pointIcon(icon, cursorPos(), cell());
-      if (ownsPopup(icon)) return hoverTrayIcon(icon, hovered, cell);
-      hoverTipAt(`tip:tray-overflow:${icon.key}`, () => tipLines(icon), hovered, cell);
-    },
+    onHover: (hovered) => hoverFloatingIcon(icon, hovered, cell, `tip:tray-overflow:${icon.key}`),
     // Dragged out of the flyout and released on this tray in the bar: shown on the taskbar.
     drag: zones.length
       ? {
@@ -520,6 +543,11 @@ export default defineWidget({
       shownOverflow = key;
       queueMicrotask(() => updateDockMenu(OVERFLOW_MENU, overflow.length ? overflowSpec(overflow, zones) : null));
     }
+    const hiddenKey = overflowKey(overflow, []);
+    if (!preview && hiddenKey !== publishedHidden) {
+      publishedHidden = hiddenKey;
+      queueMicrotask(() => (hiddenTray.icons = overflow));
+    }
     // A bar icon held over the arrow opens the flyout; dropped there it goes behind it (IsPromoted 0), as on Windows 11.
     const arrowDrop = movable
       ? {
@@ -549,12 +577,20 @@ export default defineWidget({
           },
         }
       : {};
+    const openArrow = () => {
+      if (overflow.length) openOverflow(overflow, arrow, zones);
+    };
+    const arrowHover = preview ? undefined : (on: boolean) => hoverTip(arrow, () => [t("widgets.tray.showHiddenIcons")], on);
     return (
       <Tile padding={{ left: 4, right: 4 }} gap={0} side="full">
         {allShown ? null : (
         <Pressable
           id={preview ? undefined : arrow}
-          onClick={() => overflow.length && openOverflow(overflow, arrow, zones)}
+          aria-label={t("widgets.tray.showHiddenIcons")}
+          // As the tray's icons: no keyboard kept, the taskbar's tooltip, the bar's whole height (HitReach).
+          {...dockButton}
+          onClick={openArrow}
+          onHover={arrowHover}
           {...arrowDrop}
           style={{
             width: vertical ? 30 : 26,
@@ -570,6 +606,7 @@ export default defineWidget({
             background: trayDrag.over ? veil(0.12) : undefined,
           }}
         >
+          <HitReach height={vertical ? 30 : 36} onClick={openArrow} onHover={arrowHover} drag={arrowDrop} />
           <HoverGlow radius={7} />
           <HoverLight radius={7} />
           {/* The taskbar's "Mostrar ícones ocultos" arrow (ChevronUp glyph). */}

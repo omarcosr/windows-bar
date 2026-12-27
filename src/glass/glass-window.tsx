@@ -1,4 +1,5 @@
-import { Image, View, Window, setWindowPeek, store, type AppHandle, type ImageRgbaSource } from "@tarve/core";
+import { Image, View, setWindowPeek, store, type AppHandle, type ImageRgbaSource } from "@tarve/core";
+import { Window } from "../window";
 import { config, followsAppColor, glassBar, onConfigSaved, pearlBar, reservesSpace } from "../config";
 import { acrossShift, dockUi } from "../dock/state";
 import { POPUP_RENDERER } from "../dock/surfaces";
@@ -8,6 +9,7 @@ import { onShellEvent, onWatchChange, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA } fr
 import { isCloaked, setWindowPosOffThread, stayOnStrip, windowRect, type HWND, type Rect } from "../native/win32";
 import { appColor } from "../services/app-color";
 import { dockEdge } from "../services/taskbar-prefs";
+import { barOpacity } from "../menu/popup";
 import { ui } from "../theme";
 import { raster, toneOf, type Body, type Raster } from "./crystal";
 import { PearlLayer, pearlOf, setPearl } from "./pearl";
@@ -56,7 +58,7 @@ function GlassView() {
       <View style={{ position: "relative", flex: 1, opacity: dockUi.shown ? 1 : 0, transition: { opacity: { duration: 180, easing: "easeOut" } } }}>
         <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, ...(config.mode === "full" ? {} : acrossShift()) }}>
         {picture.shown && image ? (
-          <Image key={picture.n} src={image} width={picture.width} height={picture.height} fit="fill" style={{ position: "absolute", left: 0, top: 0, radius: 0 }} />
+          <Image key={picture.n} src={image} width={picture.width} height={picture.height} fit="fill" style={{ position: "absolute", left: 0, top: 0, radius: 0, opacity: barOpacity() }} />
         ) : null}
         {picture.shown ? <PearlLayer /> : null}
         </View>
@@ -159,6 +161,24 @@ let again = false;
 const waiting: (() => void)[] = [];
 const drawn = (window: AppHandle) => new Promise<void>((done) => onceDrawn(window, done));
 
+/** How Tarve words a request its window thread did not answer within 10 s, which it reports itself. */
+const UNANSWERED = "Native request timed out";
+
+/**
+ * `window`'s boxes of `ids`. A window thread held up past Tarve's 10 s (docs/tarve-gaps.md) is asked
+ * again once the dock draws, which shows the thread (every window's) is back.
+ */
+export async function layoutAnswered(window: AppHandle, ids: string[], drawsBy = dock!) {
+  for (;;) {
+    try {
+      return await window.layoutAsync(ids);
+    } catch (error) {
+      if (!(error instanceof Error && error.message.startsWith(UNANSWERED))) throw error;
+      await drawn(drawsBy);
+    }
+  }
+}
+
 /** Done once what was just set is on the bar and on its glass. */
 export async function glassDrawn() {
   // With the dock painting its strip the glass window goes, as it may meanwhile: a hidden window draws no frame.
@@ -209,14 +229,17 @@ const imageOf = (r: Raster, key: string): ImageRgbaSource => ({
   cacheKey: key,
 });
 
+/** The glass bends the wallpaper behind it: not where the dock paints the app's colour `strip` (flat, nothing to bend), nor over apps. */
+export const refractsWallpaper = (strip: string | null) => !strip && (config.glassWallpaper || pearlBar()) && reservesSpace();
+
 async function update() {
   const window = DockWindow.handle();
   if (!glassBar() || !window) return retire();
-  const barBox = (await dock!.layoutAsync([GLASS_BAR]))?.[GLASS_BAR];
+  const barBox = (await layoutAnswered(dock!, [GLASS_BAR]))?.[GLASS_BAR];
   if (!barBox) return;
   const dockRect = windowRect(window);
   const strip = followsAppColor() ? appColor.color : null;
-  const refracts = !strip && (config.glassWallpaper || pearlBar()) && reservesSpace();
+  const refracts = refractsWallpaper(strip);
   const next = placeOf(dockRect, DockWindow.scale(), refracts ? OVER : 0);
   if (!sameRect(place?.rect, next.rect) || place?.scale !== next.scale) wallStale = true;
   place = next;
@@ -304,7 +327,7 @@ async function showWindow(rect: Rect) {
     cloak(hwnd, true);
     handle.show({ activate: false });
     // Answered once the window's thread has shown it, which sets its style anew.
-    await handle.layoutAsync([]);
+    await layoutAnswered(handle, []);
     stayOnStrip(hwnd);
   }
   await setWindowPosOffThread(hwnd, Number(above), rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, 0x10 /* SWP_NOACTIVATE */);

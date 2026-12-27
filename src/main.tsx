@@ -10,16 +10,24 @@ import { surfaceChanged } from "./dock/surfaces";
 import { setGalleryOpener } from "./dock/widget-menu";
 import { initGlass } from "./glass/glass-window";
 import { initCover } from "./glass/cover";
-import { GALLERY_TITLE, GalleryView, PREVIEW_PREFIX, prepareGallery, releaseGallery, setGalleryPage, type GalleryPage } from "./gallery/Gallery";
+import { GALLERY_TITLE, GalleryView, PREVIEW_PREFIX, followGallerySight, prepareGallery, releaseGallery, setGalleryPage, type GalleryPage } from "./gallery/Gallery";
 import { setRestarter, t } from "./i18n";
-import { chartPanelOpen, initChartPanel } from "./menu/chart-panel";
-import { glyph, initDockMenu, menuOpen, showDockMenu } from "./menu/dock-menu";
+import { initChartPanel } from "./menu/chart-panel";
+import { initColorPicker, pickingColor } from "./menu/color-picker";
+import { glyph, initDockMenu, showDockMenu } from "./menu/dock-menu";
 import { initDragGhost } from "./menu/drag-ghost";
 import { initHoverTip } from "./menu/hover-tip";
-import { initMediaFlyout, mediaFlyoutOpen } from "./menu/media-flyout";
-import { hidePeek, initWidgetPeek, peekOpen } from "./menu/widget-peek";
-import { hidePreview, initWindowPreview, previewOpen } from "./menu/window-preview";
+import { initMediaFlyout } from "./menu/media-flyout";
+import { onScreen } from "./menu/on-screen";
+import { initPanels } from "./menu/panel";
+import { hidePeek, initWidgetPeek } from "./menu/widget-peek";
+import { prepareHome } from "./panels/home";
+import { prepareQuick } from "./panels/quick";
+import { prepareDisks } from "./panels/disks";
+import { hidePreview, initWindowPreview } from "./menu/window-preview";
 import { DockWindow } from "./native/dock-window";
+import { forgetPointerOnLeave, wheelAtPointer } from "./native/pointer-return";
+import { watchHoverBlocks } from "./menu/hover-blocks";
 import { labelTask } from "./native/ffi";
 import { waitForProcessExit, windowProcess } from "./native/process-wait";
 import { HSHELL, onShellEvent, startShellEvents } from "./native/shell-events";
@@ -33,7 +41,7 @@ import { exitApp } from "./services/exit";
 import { releaseTrayIcon } from "./services/taskbar-host";
 import { watchStalls } from "./services/stall-log";
 import { dockAlign, dockEdge, dockVertical, onTaskbarPrefsChange, watchTaskbarPrefs } from "./services/taskbar-prefs";
-import { checkNow, restartToUpdate, startUpdater, updateNow, updater } from "./services/updater";
+import { checkNow, restartToUpdate, startUpdater, updateNow, updater, updateStarted } from "./services/updater";
 import { clearFlashing, launch, markFlashing, noteForeground, scheduleRefresh, windowGone, windowShown } from "./services/windows";
 import { ui, windowOverlapPx } from "./theme";
 import "./widgets/builtin";
@@ -113,10 +121,13 @@ function openGallery(page: GalleryPage = "placed") {
   }
   surfaceChanged();
   prepareGallery();
-  gallery = app.openWindow(GalleryView, { id: "gallery", msaa: MSAA, closeBehavior: "exit" });
+  gallery = app.openWindow(GalleryView, { id: "gallery", msaa: MSAA, closeBehavior: "exit", pointerEvents: true });
+  wheelAtPointer(gallery);
+  const unfollow = followGallerySight(gallery);
   gallery.ready.then(() => gallery?.activate());
   gallery.closed.then(() => {
     gallery = undefined;
+    unfollow();
     if (confirmTyped(config.widgets.map((w) => w.config))) saveConfig();
     dockUi.editing = false;
     surfaceChanged();
@@ -137,6 +148,7 @@ function openBarMenu() {
   hidePreview(true);
   hidePeek();
   showDockMenu({
+    dismissOnly: true,
     sections: [
       [
         { label: t("app.taskManager"), icon: glyph.activity, onSelect: () => launch("taskmgr.exe") },
@@ -196,19 +208,56 @@ app.onScreensChange(pace);
  */
 let closing = false;
 let relaunchArgs: string[] | undefined;
-// The app can close at any point of the start below (`--quit` as its window appears): what is left
-// of the start then fails on the closed app, so the taskbar is given back and the dock exits here.
+let appClosed = false;
+/** The start ran to its end (updateStarted): a close from then on is no failed start. */
+let started = false;
+/** Windows ends the session: the close that may come with it was asked for, as a quit. */
+let sessionEnding = false;
+onShellEvent((event) => {
+  if (event.type === "sessionEnd") sessionEnding = true;
+});
+// The app can close at any point of the start below (`--quit` as its window appears, its window
+// lost): the start stops at its next step (step), the taskbar is given back and the dock exits here.
+// With 0 only for a close that was asked for or came once the start had ended: an update on trial
+// that exits otherwise (its window lost, Tarve's start failing) is rolled back, not kept.
 const shutdown = app.closed.then(() => {
+  appClosed = true;
+  const code = closing || sessionEnding || started ? 0 : 1;
   if (relaunchArgs) relaunch(relaunchArgs);
   const dock = dockWindow;
-  if (!dock) exitApp(0);
+  if (!dock) exitApp(code);
   dock.dispose();
-  // Explorer hides its taskbar again a moment after the restore (see settleTaskbar).
-  return dock.settleTaskbar().finally(() => exitApp(0));
+  // Explorer may hide its taskbar again a moment after the restore (see DockWindow.settleTaskbar).
+  return dock.settleTaskbar().finally(() => exitApp(code));
 });
+/** What a step of the start gives once the app is closing: it never settles, so the start goes no further. */
+const stopped = new Promise<never>(() => {});
+/**
+ * One step of the start below. None runs once the app is closing (a quit or restart, its window
+ * lost), and one under way ends the start there; what it throws because of the close is no error.
+ * A step that fails while the app stays open is a failed start, reported as an uncaught error.
+ */
+async function step<T>(run: () => T | PromiseLike<T>): Promise<T> {
+  if (closing || appClosed) return stopped;
+  try {
+    const value = await run();
+    if (!closing && !appClosed) return value;
+  } catch (error) {
+    // Tarve turns the window's requests away and settles app.closed in one call: by the next task
+    // shutdown has run.
+    await new Promise((resolve) => setTimeout(resolve));
+    if (!closing && !appClosed) throw error;
+  }
+  return stopped;
+}
 function quit() {
   closing = true;
-  app.close();
+  if (dockWindow) dockWindow.close();
+  else {
+    // Closed before it is ready, Tarve reports its window as lost.
+    const close = () => app.close();
+    void app.ready.then(close, close);
+  }
 }
 function relaunch(args: string[]) {
   const exe = process.execPath;
@@ -230,9 +279,9 @@ primary.onSecondInstance(({ args }) => {
 void migrateAutostart().then(readAutostart).then((on) => {
   if (config.autostart !== on) config.autostart = on;
 });
-setGalleryOpener(() => openGallery());
+setGalleryOpener(() => openGallery(), openSettings);
 
-await app.ready;
+await step(() => app.ready);
 probeEvents("dock", app);
 
 // The dock lays itself on the primary display (DockWindow.layout): it snaps to that display's
@@ -242,7 +291,7 @@ const followScale = (screens: readonly ScreenInfo[]) => {
   const primary = screens.find((s) => s.primary);
   if (primary && setDockScale(primary.scale) && dockWindow) applyNative();
 };
-void app.screens().then(({ screens }) => followScale(screens));
+void step(() => app.screens()).then(({ screens }) => followScale(screens));
 app.onScreensChange(followScale);
 
 const taskbarMeasured = watchTaskbarPrefs();
@@ -328,22 +377,25 @@ startShellEvents((event) => labelTask(`shell event ${event.type}`, () => {
 // Explorer's taskbar exists: it has nothing to hide or take the place of yet. Wait for Explorer to
 // announce it (TaskbarCreated, see shell-events.ts); 30 s at most, for a PC without Explorer's shell.
 if (!explorerTray()) {
-  await new Promise<void>((resolve) => {
-    const done = () => {
-      off();
-      clearTimeout(giveUp);
-      resolve();
-    };
-    const off = onShellEvent((event) => {
-      if (event.type === "explorerRestarted" && explorerTray()) done();
-    });
-    const giveUp = setTimeout(done, 30_000);
-    if (explorerTray()) done();
-  });
+  await step(
+    () =>
+      new Promise<void>((resolve) => {
+        const done = () => {
+          off();
+          clearTimeout(giveUp);
+          resolve();
+        };
+        const off = onShellEvent((event) => {
+          if (event.type === "explorerRestarted" && explorerTray()) done();
+        });
+        const giveUp = setTimeout(done, 30_000);
+        if (explorerTray()) done();
+      }),
+  );
 }
 // The strip is reserved at the taskbar's height from the start: applyNative only follows changes
 // once the windows below are open.
-await taskbarMeasured;
+await step(() => taskbarMeasured);
 // Settings changed in the gallery (saved) or in Windows (taskbar alignment, height) apply to the
 // native window right away; nothing is polled.
 let applied = JSON.stringify(nativeOptions());
@@ -354,12 +406,14 @@ const applyNative = () => {
   dockWindow?.update(nativeOptions());
 };
 dockWindow = DockWindow.attach(app, nativeOptions());
+forgetPointerOnLeave(app);
+watchHoverBlocks(app);
 // Started (or restarted by an update) under a full-screen app: no shell event comes until it changes.
 dockWindow.checkFullscreen();
 // The logical length of the dock's edge of its monitor, the primary one (DockWindow.layout): its
 // width, or height on a side edge, the room the dock may take.
 const followScreen = () =>
-  void app.screens().then(({ screens }) => {
+  void step(() => app.screens()).then(({ screens }) => {
     const screen = screens.find((s) => s.primary);
     const width = screen ? (dockVertical() ? screen.height : screen.width) / screen.scale : 0;
     if (width && Math.abs(dockRoom.screen - width) > 0.5) dockRoom.screen = width;
@@ -369,21 +423,21 @@ app.onScreensChange(followScreen);
 if (pendingSize) dockWindow.setContentSize(...pendingSize);
 settleEntrance();
 setTimeout(() => (dockUi.shown = true), 1500);
-watchAppColor(
-  () => DockWindow.handle(),
-  followsAppColor,
-  () => previewOpen() || menuOpen() || mediaFlyoutOpen(),
-);
-startAutoHide(app, () => dockWindow, () => previewOpen() || menuOpen() || mediaFlyoutOpen() || peekOpen() || chartPanelOpen());
-await initGlass(app);
-await initCover(app);
-await initDockMenu(app);
-await initWindowPreview(app);
-await initHoverTip(app);
-await initDragGhost(app);
-await initWidgetPeek(app);
-await initMediaFlyout(app);
-await initChartPanel(app);
+/** One of the dock's flyouts is up (a tip is none). */
+const flyoutUp = () => onScreen().some((s) => s.name !== "tip");
+watchAppColor(() => DockWindow.handle(), followsAppColor, flyoutUp);
+startAutoHide(app, () => dockWindow, () => flyoutUp() || pickingColor());
+await step(() => initGlass(app));
+await step(() => initCover(app));
+await step(() => initDockMenu(app));
+await step(() => initWindowPreview(app));
+await step(() => initHoverTip(app));
+await step(() => initDragGhost(app));
+await step(() => initWidgetPeek(app));
+await step(() => initMediaFlyout(app));
+await step(() => initChartPanel(app));
+await step(() => initPanels(app));
+await step(() => initColorPicker(app));
 
 onConfigSaved(applyNative);
 onTaskbarPrefsChange(applyNative);
@@ -406,7 +460,7 @@ app.tray({
   onClick: () => openGallery(),
   menu: [
     { id: "settings", label: t("app.settings"), onSelect: openSettings },
-    { id: "widgets", label: "Widgets…", onSelect: () => openGallery() },
+    { id: "widgets", label: t("app.widgets"), onSelect: () => openGallery() },
     { id: "update", label: t("app.checkForUpdates"), onSelect: () => (updater.status === "ready" ? restartToUpdate() : void checkNow()) },
     { type: "separator" },
     { id: "quit", label: t("app.quit"), onSelect: quit },
@@ -416,6 +470,12 @@ app.tray({
 if (process.argv.includes("--widgets")) openGallery();
 if (process.argv.includes("--settings")) openSettings();
 
+started = true;
+updateStarted();
 startUpdater();
+// What the bar's tiles open is read before their first click, as tiles and options change.
+prepareHome(() => config.widgets);
+prepareQuick(() => config.widgets);
+prepareDisks(() => config.widgets);
 
 await shutdown;

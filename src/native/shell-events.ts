@@ -24,7 +24,7 @@ import { onExit } from "../services/exit.ts";
 const HOME = process.env.USERPROFILE ?? process.env.HOME ?? "";
 
 /**
- * Registry keys (HKCU) and folders watched for changes, by id. A `lazy` watch is waited on only while
+ * Registry keys (HKCU, or HKLM with `machine`) and folders watched for changes, by id. A `lazy` watch is waited on only while
  * acquireWatch() holds it; `rest` (ms) is the least time between two of its events (a log appended to
  * many times a second reports once, then the change waiting in the handle when the rest ends).
  */
@@ -39,6 +39,9 @@ const WATCHES = {
   // The wallpaper in use, also as a slideshow turns it.
   desktop: { reg: "Control Panel\\Desktop" },
   notifyIcons: { reg: "Control Panel\\NotifyIconSettings", subtree: true },
+  // Who uses the microphone or camera (privacy.ts): the user's apps, and the machine's where it records some.
+  consentStore: { reg: "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore", subtree: true, lazy: true },
+  consentStoreMachine: { reg: "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore", machine: true, subtree: true, lazy: true },
   notifications: { dir: `${process.env.LOCALAPPDATA}\\Microsoft\\Windows\\Notifications` },
   // The local logs the AI widgets read (ai-usage.ts): Claude Code transcripts, Codex sessions, OpenCode's database.
   claudeProjects: { dir: `${process.env.CLAUDE_CONFIG_DIR || `${HOME}\\.claude`}\\projects`, subtree: true, lazy: true, rest: 10_000 },
@@ -170,7 +173,8 @@ export function followForeground(test: (hwnd: number) => boolean, current: numbe
   };
 }
 
-type WatchSpec = { reg?: string; dir?: string; subtree?: boolean; lazy?: boolean; rest?: number };
+/** `machine`: the `reg` key is under HKLM instead of HKCU. */
+type WatchSpec = { reg?: string; machine?: boolean; dir?: string; subtree?: boolean; lazy?: boolean; rest?: number };
 const watchSpecs = Object.entries(WATCHES) as [WatchId, WatchSpec][];
 
 const WM_SETTINGCHANGE = 0x1a, WM_POWERBROADCAST = 0x218, WM_DISPLAYCHANGE = 0x7e, WM_WTSSESSION_CHANGE = 0x2b1, WM_TIMECHANGE = 0x1e;
@@ -249,14 +253,27 @@ function className(hwnd: number) {
 }
 const foreground = () => Number(N().user.symbols.GetForegroundWindow() ?? 0);
 
-/** A message-only window that only hooks `winEvents` (out of context, on its own thread). */
-function hookWindow(winEvents: MessageWindowWinEvent[], onEvent: (event: Extract<MessageWindowEvent, { type: "winEvent" }>) => void): MessageWindow | null {
+/**
+ * A message-only window that only hooks `winEvents` (out of context, on its own thread). A failure
+ * `expected()` explains is not logged.
+ */
+function hookWindow(winEvents: MessageWindowWinEvent[], onEvent: (event: Extract<MessageWindowEvent, { type: "winEvent" }>) => void, expected?: () => boolean): MessageWindow | null {
   try {
     return messageWindow({ messageOnly: true, winEvents, onMessage: (event) => void (event.type === "winEvent" && onEvent(event)) });
   } catch (error) {
-    console.error("[shell-events]", error);
+    if (!expected?.()) console.error("[shell-events]", error);
     return null;
   }
+}
+
+/**
+ * Whether `thread` is a GUI thread, the only kind SetWinEventHook takes (ERROR_INVALID_THREAD_ID
+ * otherwise): not one that has ended, nor the console app's own thread a console window names as
+ * its owner (conhost owns the window).
+ */
+function guiThread(thread: number) {
+  threadInfo.setUint32(0, 72, true);
+  return N().user.symbols.GetGUIThreadInfo(thread, new Uint8Array(threadInfo.buffer)) !== 0;
 }
 
 let core: MessageWindow | undefined;
@@ -268,11 +285,11 @@ function watchExists(spec: WatchSpec) {
   if (spec.dir) return existsSync(spec.dir);
   const key = new BigUint64Array(1);
   const reg = N().reg.symbols;
-  if (reg.RegOpenKeyExW(0x80000001n, Buffer.from(`${spec.reg!}\0`, "utf16le"), 0, 0x20019 /* KEY_READ */, new Uint8Array(key.buffer)) !== 0) return false;
+  if (reg.RegOpenKeyExW(spec.machine ? 0x80000002n : 0x80000001n, Buffer.from(`${spec.reg!}\0`, "utf16le"), 0, 0x20019 /* KEY_READ */, new Uint8Array(key.buffer)) !== 0) return false;
   reg.RegCloseKey(Number(key[0]));
   return true;
 }
-const registryWatch = (spec: WatchSpec) => ({ key: `HKCU\\${spec.reg}`, subtree: !!spec.subtree });
+const registryWatch = (spec: WatchSpec) => ({ key: `${spec.machine ? "HKLM" : "HKCU"}\\${spec.reg}`, subtree: !!spec.subtree });
 // FILE_NOTIFY_CHANGE_FILE_NAME | SIZE | LAST_WRITE
 const folderWatch = (spec: WatchSpec) => ({ path: spec.dir!, subtree: !!spec.subtree, filter: 0x19 });
 
@@ -397,7 +414,7 @@ function syncDestroyHook() {
     if (event.idObject !== 0 || !destroyWatched.delete(hwnd)) return;
     emit({ type: "destroyed", hwnd });
     scheduleDestroyHook();
-  }) : null;
+  }, () => [...destroyWatched].some(([hwnd, thread]) => ownerOf(hwnd).thread !== thread)) : null;
   // A thread can still end between the check and the hook: try again without its windows.
   if (!next && threads.length) {
     destroyWanted = "";
@@ -649,7 +666,9 @@ function followMoves(hwnd: number) {
   moveHook = thread ? hookWindow([{ min: 0x800b, thread }], (event) => {
     const target = Number(event.hwnd);
     if (event.idObject === 0 && target && target === foreground()) emit({ type: "moved", hwnd: target });
-  }) : null;
+  }, () => !guiThread(thread)) : null;
+  // Tried again at the next foreground change, a window of the same thread included.
+  if (!moveHook) moveThread = 0;
 }
 
 /**

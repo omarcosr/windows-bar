@@ -1,15 +1,18 @@
 import { asOnBar } from "../widgets/form";
 import { Column, Image, Input, Pressable, Row, Text, View, store, type Child } from "@tarve/core";
-import { attentionPresets, config, defaultConfig, followsAppColor, glassBar, glassPresets, lightBar, pearlBar, reservesSpace, saveConfig, type BarMaterial, type BlockHover, type DockConfig, type DockMode } from "../config";
+import { attentionPresets, config, defaultConfig, followsAppColor, glassBar, glassOwnPicture, glassPresets, lightBar, pearlBar, reservesSpace, saveConfig, type BarMaterial, type BlockHover, type DockConfig, type DockMode } from "../config";
 import { languagePending, restartApp, t } from "../i18n";
 import { formatDate, formatTime } from "../native/locale-format";
 import { readAutostart, setAutostart } from "../services/autostart";
 import { turnInto } from "../glass/cover";
 import { iconFor } from "../services/icons";
-import { taskbarPrefs } from "../services/taskbar-prefs";
+import { dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
+import { barOpacity, barOpacityTop, readableBarOpacity } from "../menu/popup";
+import { stillMotion } from "../motion";
 import { APP_VERSION, checkNow, download, restartToUpdate, updater } from "../services/updater";
 import { desktop, launch } from "../services/windows";
-import { BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, configuredHeight, ui } from "../theme";
+import { surfaceLook } from "../panels/options";
+import { BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, configuredHeight, heightFixedByEdge, takesMode, iconScaleFor, iconSizeRange, ui } from "../theme";
 import { attentionColor, attentionLook, attentionMotion, parseHexColor } from "../widgets/builtin/apps/attention";
 import { activePlate } from "../widgets/builtin/apps/plate";
 import { MAGNIFIED, magnifyRowProps, magnifyStyles, maxExtra, spreading, type MagnifyMetrics } from "../widgets/magnify";
@@ -121,8 +124,20 @@ export function AppearancePage() {
   const floating = config.mode === "floating";
   const pearl = pearlBar();
   const glass = glassBar() && !pearl;
-  // Without a strip of its own the bar lies over the apps: its background is Windows' blur.
-  const refracts = glass && reservesSpace() && (config.glassWallpaper || followsAppColor());
+  // Glass with a picture of its own behind the bar has no background of the dock's to blur.
+  const ownPicture = glassOwnPicture();
+  // Only the wallpaper has anything for the glass to bend and frost: the app's colour is flat.
+  const refracts = glass && reservesSpace() && config.glassWallpaper;
+  // The plain bar over the strip in the app's colour does not blur (menu/popup.ts barBlurs).
+  const overStrip = !glassBar() && floating && reservesSpace() && config.stripFollowsApp;
+  const noBlur = !taskbarPrefs.transparency ? t("settings.acrylicNeedsTransparency") : overStrip ? t("settings.acrylicNotOverStrip") : undefined;
+  // The full bar in the app's colour is that colour: it has no background of its own to fade.
+  const painted = config.mode === "full" && followsAppColor() && !glassBar();
+  const opacity = Math.round(barOpacity() * 100);
+  const readable = readableBarOpacity();
+  const fixedHeight = heightFixedByEdge();
+  const icons = iconSizeRange();
+  const side = dockVertical();
   return (
     <Column style={{ gap: 16 }}>
       <Row style={{ gap: 10 }}>
@@ -138,6 +153,20 @@ export function AppearancePage() {
           {row.length < 4 ? <View style={{ flex: 1, basis: 0 }} /> : null}
         </Row>
       ))}
+      {/* Smoke and black pearl are dark by name, pearl white: no mode to choose. */}
+      {!takesMode(config.material) ? null : <Card>
+        <Setting label={t("settings.colorMode")} description={t("settings.colorModeDescription")}>
+          <Choice
+            value={config.colorMode}
+            options={[
+              { value: "system", label: t("settings.colorModeSystem") },
+              { value: "light", label: t("settings.colorModeLight") },
+              { value: "dark", label: t("settings.colorModeDark") },
+            ]}
+            onChange={(v) => set("colorMode", v)}
+          />
+        </Setting>
+      </Card>}
       <Pair>
         <Card title={glass || pearl ? t("settings.glass") : t("settings.background")}>
           <RangeSetting label={t("settings.pearlClear")} when={pearl} value={config.pearlClear} min={0} max={100} step={5} unit="%" onChange={(v) => set("pearlClear", Math.round(v))} />
@@ -151,29 +180,76 @@ export function AppearancePage() {
             onChange={(v) => set("glassWallpaper", v)}
           />
           <RangeSetting label={t("settings.glassLight")} when={glass} value={config.glassLight} min={0} max={200} step={5} unit="%" onChange={(v) => set("glassLight", Math.round(v))} />
-          <RangeSetting label={t("settings.glassFrost")} when={refracts} value={config.glassFrost} min={0} max={100} step={5} unit="%" onChange={(v) => set("glassFrost", Math.round(v))} />
+          <RangeSetting
+            label={t("settings.glassFrost")}
+            description={followsAppColor() ? t("settings.glassOverWallpaperOnly") : undefined}
+            when={refracts}
+            value={config.glassFrost}
+            min={0}
+            max={100}
+            step={5}
+            unit="%"
+            onChange={(v) => set("glassFrost", Math.round(v))}
+          />
           <RangeSetting label={t("settings.glassRefraction")} when={refracts} value={config.glassRefraction} min={0} max={40} step={1} unit=" px" onChange={(v) => set("glassRefraction", Math.round(v))} />
           <RangeSetting label={t("settings.glassDispersion")} when={refracts} value={config.glassDispersion} min={0} max={300} step={5} unit="%" onChange={(v) => set("glassDispersion", Math.round(v))} />
-          <RangeSetting label={t("settings.opacity")} when={!refracts && !pearl && !lightBar()} value={Math.round(config.opacity * 100)} min={0} max={100} step={5} unit="%" onChange={(v) => set("opacity", Math.round(v) / 100)} />
-          <ToggleSetting label={t("settings.acrylic")} description={t("settings.acrylicDescription")} when={!refracts && !(pearl && reservesSpace())} checked={config.acrylic !== false} onChange={(v) => set("acrylic", v)} />
+          <RangeSetting
+            label={t("settings.opacity")}
+            description={painted ? t("settings.opacityAppColour") : opacity < readable ? t("gallery.panels.opacityLow", { pct: readable }) : undefined}
+            value={opacity}
+            min={0}
+            max={Math.round(barOpacityTop() * 100)}
+            step={1}
+            unit="%"
+            disabled={painted}
+            onChange={(v) => set("opacity", Math.round(v) / 100)}
+          />
+          <ToggleSetting
+            label={t("settings.acrylic")}
+            description={noBlur ?? t("settings.acrylicDescription")}
+            when={!ownPicture}
+            checked={config.acrylic !== false && !noBlur}
+            disabled={!!noBlur}
+            onChange={(v) => set("acrylic", v)}
+          />
         </Card>
         <Card title={t("settings.measures")}>
-          <ToggleSetting label={t("settings.sameAsWindowsTaskbar")} checked={!config.barHeight} onChange={(v) => set("barHeight", v ? 0 : configuredHeight())} />
-          <RangeSetting label={t("settings.height")} when={!!config.barHeight} value={configuredHeight()} min={BAR_HEIGHT_MIN} max={BAR_HEIGHT_MAX} step={2} unit=" px" onChange={(v) => set("barHeight", Math.round(v / 2) * 2)} />
+          <ToggleSetting
+            label={t("settings.sameAsWindowsTaskbar")}
+            description={fixedHeight ? t("settings.heightFixedByEdge") : undefined}
+            checked={!config.barHeight || fixedHeight}
+            disabled={fixedHeight}
+            onChange={(v) => set("barHeight", v ? 0 : configuredHeight())}
+          />
+          <RangeSetting label={t("settings.height")} when={!!config.barHeight && !fixedHeight} value={configuredHeight()} min={BAR_HEIGHT_MIN} max={BAR_HEIGHT_MAX} step={2} unit=" px" onChange={(v) => set("barHeight", Math.round(v / 2) * 2)} />
           <RangeSetting label={t("settings.corners")} when={floating} value={ui.dock.radius} min={0} max={32} step={1} unit=" px" onChange={(v) => set("cornerRadius", Math.round(v))} />
-          <RangeSetting label={t("settings.iconSize")} value={config.iconScale} min={70} max={130} step={5} unit="%" onChange={(v) => set("iconScale", Math.round(v))} />
-          <ToggleSetting label={t("settings.joinWidgets")} description={t("settings.widgetsSideBySide")} checked={config.joinWidgets === true} onChange={(v) => set("joinWidgets", v)} />
-          <RangeSetting label={t("settings.spaceBetweenWidgets")} when={config.joinWidgets !== true} value={ui.dock.gap} min={0} max={16} step={1} unit=" px" onChange={(v) => set("widgetGap", Math.round(v))} />
+          {/* In the px it draws at: every step is another size. */}
+          <RangeSetting label={t("settings.iconSize")} when={icons.min < icons.max} value={Math.round(ui.app.icon)} min={icons.min} max={icons.max} step={2} unit=" px" onChange={(v) => set("iconScale", iconScaleFor(v))} />
+          <ToggleSetting label={t("settings.joinWidgets")} description={t(glassBar() ? "settings.widgetsWithoutGap" : "settings.widgetsSideBySide")} checked={config.joinWidgets === true} onChange={(v) => set("joinWidgets", v)} />
+          {/* Joined widgets still keep it from the apps and the lines beside them. */}
+          <RangeSetting label={t("settings.spaceBetweenWidgets")} value={ui.dock.gap} min={0} max={16} step={1} unit=" px" onChange={(v) => set("widgetGap", Math.round(v))} />
         </Card>
       </Pair>
       {lightBar() ? (
         <Card title={t("settings.lights")}>
-          <ToggleSetting label={t("settings.appLight")} description={t("settings.appLightDescription")} checked={config.appLight} onChange={(v) => set("appLight", v)} />
-          <ToggleSetting label={t("settings.songLight")} description={t("settings.songLightDescription")} checked={config.songLight} onChange={(v) => set("songLight", v)} />
-          <ToggleSetting label={t("settings.pointerLight")} description={t("settings.pointerLightDescription")} checked={config.pointerLight} onChange={(v) => set("pointerLight", v)} />
+          <ToggleSetting label={t("settings.appLight")} description={side ? t("settings.appLightSideDescription") : t("settings.appLightDescription")} checked={config.appLight} onChange={(v) => set("appLight", v)} />
+          <ToggleSetting
+            label={t("settings.songLight")}
+            description={side ? t("settings.notOnSideBar") : t("settings.songLightDescription")}
+            checked={config.songLight && !side}
+            disabled={side}
+            onChange={(v) => set("songLight", v)}
+          />
+          <ToggleSetting
+            label={t("settings.pointerLight")}
+            description={side ? t("settings.notOnSideBar") : t("settings.pointerLightDescription")}
+            checked={config.pointerLight && !side}
+            disabled={side}
+            onChange={(v) => set("pointerLight", v)}
+          />
           <RangeSetting
             label={t("settings.lightStrength")}
-            when={config.appLight || config.songLight || config.pointerLight}
+            when={config.appLight || (!side && (config.songLight || config.pointerLight))}
             value={config.lightStrength}
             min={20}
             max={200}
@@ -192,6 +268,7 @@ export function AppearancePage() {
 export function PositionPage() {
   const floating = config.mode === "floating";
   const full = config.mode === "full";
+  const still = stillMotion();
   return (
     <Column style={{ gap: 16 }}>
       <Card title={t("settings.placeOnScreen")}>
@@ -206,7 +283,17 @@ export function PositionPage() {
             onChange={(v) => set("align", v)}
           />
         </Setting>
-        <RangeSetting label={t("settings.distanceFromEdge")} when={floating} value={config.bottomMargin} min={0} max={24} step={1} unit=" px" onChange={(v) => set("bottomMargin", Math.round(v))} />
+        <RangeSetting
+          label={t("settings.distanceFromEdge")}
+          description={heightFixedByEdge() ? t("settings.distanceThinsBar") : undefined}
+          when={floating}
+          value={config.bottomMargin}
+          min={0}
+          max={24}
+          step={1}
+          unit=" px"
+          onChange={(v) => set("bottomMargin", Math.round(v))}
+        />
         <ToggleSetting
           label={t("settings.reserveScreenSpace")}
           description={config.autoHide ? t("settings.autoHideReservesNothing") : t("settings.maximizedWindowsStopAbove")}
@@ -228,7 +315,13 @@ export function PositionPage() {
           checked={config.fullFollowsApp}
           onChange={(v) => set("fullFollowsApp", v)}
         />
-        <ToggleSetting label={t("settings.colorChangeAnimation")} when={followsAppColor()} checked={config.colorTransition} onChange={(v) => set("colorTransition", v)} />
+        <ToggleSetting
+          label={t("settings.colorChangeAnimation")}
+          description={still ? t("settings.animationsOff") : t("settings.colorChangeDescription")}
+          checked={config.colorTransition && !still}
+          disabled={still}
+          onChange={(v) => set("colorTransition", v)}
+        />
         <ToggleSetting
           label={t("settings.hideWindowsTaskbar")}
           description={full ? t("settings.fullBarAlwaysHides") : undefined}
@@ -236,13 +329,14 @@ export function PositionPage() {
           disabled={full}
           onChange={(v) => set("hideNativeTaskbar", v)}
         />
-        <ToggleSetting label={t("settings.showDesktopInBar")} checked={config.showDesktop} onChange={(v) => set("showDesktop", v)} />
+        {/* A floating dock that reserves no strip carries the button at its own end, not at the screen's corner. */}
+        <ToggleSetting label={floating && !reservesSpace() ? t("settings.showDesktopAtEnd") : t("settings.showDesktopInBar")} checked={config.showDesktop} onChange={(v) => set("showDesktop", v)} />
       </Card>
       <Card title={t("settings.autoHide")}>
         <ToggleSetting label={t("settings.autoHideWhenUnused")} description={t("settings.autoHideDescription")} checked={config.autoHide} onChange={(v) => set("autoHide", v)} />
         <RangeSetting label={t("settings.autoHideShowDelay")} when={config.autoHide} value={config.autoHideShowDelay} min={0} max={1000} step={25} unit=" ms" onChange={(v) => set("autoHideShowDelay", Math.round(v))} />
         <RangeSetting label={t("settings.autoHideHideDelay")} when={config.autoHide} value={config.autoHideHideDelay} min={0} max={3000} step={50} unit=" ms" onChange={(v) => set("autoHideHideDelay", Math.round(v))} />
-        <Setting label={t("settings.autoHideAnimation")} when={config.autoHide}>
+        <Setting label={t("settings.autoHideAnimation")} description={still ? t("settings.animationsOff") : undefined} when={config.autoHide}>
           <Choice
             value={config.autoHideAnimation}
             options={[
@@ -256,12 +350,14 @@ export function PositionPage() {
         </Setting>
         <RangeSetting
           label={t("settings.autoHideDuration")}
+          description={still ? t("settings.animationsOff") : undefined}
           when={config.autoHide && config.autoHideAnimation !== "none"}
           value={config.autoHideDuration}
           min={50}
           max={600}
           step={10}
           unit=" ms"
+          disabled={still}
           onChange={(v) => set("autoHideDuration", Math.round(v))}
         />
       </Card>
@@ -370,11 +466,15 @@ function nearestPreviewDelay(ms: number): string {
 
 export function IconsPage() {
   const hovers = config.hoverEffect !== "none";
+  const still = stillMotion();
+  const speedNote = still ? t("settings.animationsOff") : t("settings.lowerIsFaster0");
+  // The bar's elastic motion, the panels' own (Panels page) and auto-hide's spring all spring at it.
+  const springs = config.motion === "elastic" || surfaceLook().motion === "elastic" || (config.autoHide && config.autoHideAnimation === "spring");
   return (
     <Column style={{ gap: 16 }}>
       <HoverPreview />
       <Card title={t("settings.motion")}>
-        <Setting label={t("settings.motionStyle")} description={t("settings.motionDescription")}>
+        <Setting label={t("settings.motionStyle")} description={still ? t("settings.animationsOff") : t("settings.motionDescription")}>
           <Choice
             value={config.motion}
             options={[
@@ -384,7 +484,18 @@ export function IconsPage() {
             onChange={(v) => set("motion", v)}
           />
         </Setting>
-        <RangeSetting label={t("settings.elasticity")} when={config.motion === "elastic"} value={config.elasticity} min={0} max={100} step={5} unit="%" onChange={(v) => set("elasticity", Math.round(v))} />
+        <RangeSetting
+          label={t("settings.elasticity")}
+          description={still ? t("settings.animationsOff") : undefined}
+          when={springs}
+          value={config.elasticity}
+          min={0}
+          max={100}
+          step={5}
+          unit="%"
+          disabled={still}
+          onChange={(v) => set("elasticity", Math.round(v))}
+        />
       </Card>
       <Card title={t("settings.hoverEffect")}>
         <Setting label={t("settings.effect")}>
@@ -393,13 +504,14 @@ export function IconsPage() {
         <RangeSetting label={t("settings.intensity")} when={hovers} value={config.hoverIntensity} min={25} max={200} step={5} unit="%" onChange={(v) => set("hoverIntensity", Math.round(v))} />
         <RangeSetting
           label={t("settings.animationSpeed")}
-          description={t("settings.lowerIsFaster0")}
+          description={speedNote}
           when={hovers}
           value={config.hoverSpeed}
           min={0}
           max={500}
           step={10}
           unit=" ms"
+          disabled={still}
           onChange={(v) => set("hoverSpeed", Math.round(v))}
         />
         <Setting label={t("settings.glowColor")} when={config.hoverEffect === "glow"}>
@@ -420,7 +532,7 @@ export function IconsPage() {
           />
         </Setting>
         <RangeSetting label={t("settings.intensity")} when={config.blockHover !== "none"} value={config.blockHoverIntensity} min={25} max={200} step={5} unit="%" onChange={(v) => set("blockHoverIntensity", Math.round(v))} />
-        <RangeSetting label={t("settings.animationSpeed")} description={t("settings.lowerIsFaster0")} when={config.blockHover !== "none"} value={config.blockHoverSpeed} min={0} max={500} step={10} unit=" ms" onChange={(v) => set("blockHoverSpeed", Math.round(v))} />
+        <RangeSetting label={t("settings.animationSpeed")} description={speedNote} when={config.blockHover !== "none"} value={config.blockHoverSpeed} min={0} max={500} step={10} unit=" ms" disabled={still} onChange={(v) => set("blockHoverSpeed", Math.round(v))} />
       </Card>
       <Pair>
         <Card title={t("settings.openApps")}>
@@ -446,7 +558,15 @@ export function IconsPage() {
               onChange={(v) => set("previewDelay", Number(v))}
             />
           </Setting>
-          <ToggleSetting label={t("settings.fadePopups")} when={config.motion !== "elastic"} checked={config.fadePopups} onChange={(v) => set("fadePopups", v)} />
+          {/* Only smooth movement has a choice: elastic always springs, and the look's "none" (Panels page) never moves. */}
+          <ToggleSetting
+            label={t("settings.fadePopups")}
+            description={still ? t("settings.animationsOff") : undefined}
+            when={surfaceLook().motion === "smooth"}
+            checked={config.fadePopups && !still}
+            disabled={still}
+            onChange={(v) => set("fadePopups", v)}
+          />
         </Card>
       </Pair>
     </Column>
@@ -530,6 +650,7 @@ function AttentionColorPicker() {
 export function AlertsPage() {
   const custom = config.attentionStyle === "custom";
   const plate = custom && config.attentionEffect !== "none";
+  const still = stillMotion();
   return (
     <Column style={{ gap: 16 }}>
       <AttentionPreview />
@@ -568,7 +689,8 @@ export function AlertsPage() {
         <RangeSetting label={t("settings.attentionIntensity")} when={plate} value={config.attentionPlateIntensity} min={0} max={100} step={1} unit="%" onChange={(v) => set("attentionPlateIntensity", Math.round(v))} />
         <RangeSetting
           label={t("settings.attentionSpeed")}
-          description={t("settings.attentionSpeedDescription")}
+          description={still ? t("settings.animationsOff") : t("settings.attentionSpeedDescription")}
+          disabled={still}
           when={custom && (config.attentionEffect === "pulse" || config.attentionEffect === "pulseThenLit")}
           value={config.attentionSpeed}
           min={200}
@@ -598,7 +720,7 @@ export function AlertsPage() {
             onChange={(v) => set("attentionPillLength", v)}
           />
         </Setting>
-        <Setting label={t("settings.attentionMotion")} when={custom}>
+        <Setting label={t("settings.attentionMotion")} description={still ? t("settings.animationsOff") : undefined} when={custom}>
           <Choice
             value={config.attentionMotion}
             options={[

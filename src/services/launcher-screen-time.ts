@@ -7,6 +7,7 @@ import { idleMs } from "../native/launcher-idle";
 import { desktop, windowsPoller } from "./windows";
 import { onExit } from "./exit";
 import { awaitInput, onShellEvent } from "../native/shell-events";
+import { formatDuration as spanText } from "../native/locale-format";
 
 import { t as tr } from "../i18n";
 /**
@@ -222,13 +223,8 @@ export function topApps(count: number, limit = 5): (AppUsage & { key: string })[
   return [...sum.values()].sort((a, b) => b.seconds - a.seconds).slice(0, limit);
 }
 
-/** "2h 05m", "12m", "<1m". */
-export function formatDuration(seconds: number) {
-  const m = Math.floor(seconds / 60);
-  if (m < 1) return "<1m";
-  const h = Math.floor(m / 60);
-  return h ? `${h}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`;
-}
+/** Seconds as the panels write a span: "2 h 5 min", "12 min", "<1 min". */
+export const formatDuration = (seconds: number) => spanText(seconds / 60);
 
 export type AppKind = "browser" | "dev" | "chat" | "media" | "office" | "game" | "other";
 

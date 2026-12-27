@@ -4,13 +4,13 @@ import { onClock, type ClockSubscription } from "../../../services/clock";
 import { aiUsage, opencodePoller, refreshOpencode, resetLabel, tokensLabel } from "../../../services/ai-usage";
 import { gemini, geminiDemo, geminiPoller, refreshGemini } from "../../../services/providers2-gemini";
 import { lineBox, numeric, ui } from "../../../theme";
-import { Meter, Tile } from "../../ui";
+import { Badge, Meter, Tile } from "../../ui";
 import { BrandIcon } from "../../brand-icons";
 import { defineWidget, type WidgetContext } from "../../types";
-import { Badge } from "../finance/shared";
 import { StatusLine, demo, rowGap, short, showsData, tight, tone, whenLabel } from "../ai/shared";
 
-import { t, language } from "../../../i18n";
+import { t } from "../../../i18n";
+import { formatMoney, formatNumber } from "../../../native/locale-format";
 // ---------------------------------------------------------------- Gemini CLI
 
 /** Re-renders exactly when a shown "renova em" label changes (the shared clock, like ai/shared's ticker). */
@@ -66,7 +66,7 @@ const geminiWidget = defineWidget({
       t("widgets.providers2.local.clickToOpenUsage"),
     ];
     return (
-      <Tile icon={<BrandIcon brand="googlegemini" />} value={u.status === "ok" && rows[0] ? `${rows[0].used}%` : undefined} valueColor={rows[0] ? tone(rows[0].used) : undefined} width={196} onClick={() => launch(GEMINI_URL)} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
+      <Tile icon={<BrandIcon brand="googlegemini" />} value={u.status === "ok" && rows[0] ? `${rows[0].used}%` : "—"} valueColor={rows[0] ? tone(rows[0].used) : undefined} style={{ minWidth: 196 }} onClick={() => launch(GEMINI_URL)} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         <Column style={{ flex: 1, gap: rowGap(3) }}>
           {u.status === "ok" && rows.length ? (
             rows.map((m) => (
@@ -110,7 +110,7 @@ const geminiWidget = defineWidget({
 
 // ---------------------------------------------------------------- OpenCode plan (5 h + 7 days + top model)
 
-const dollars = new Intl.NumberFormat(language, { style: "currency", currency: "USD" });
+const dollars = (value: number) => formatMoney(value, "USD");
 
 function UsageLine(props: { label: string; tokens: number; cost: number }) {
   return (
@@ -122,7 +122,7 @@ function UsageLine(props: { label: string; tokens: number; cost: number }) {
         {tokensLabel(props.tokens)}
       </Text>
       <Text size={10} color={ui.muted} style={{ ...numeric, ...tight() }}>
-        {props.cost > 0 ? dollars.format(props.cost) : ""}
+        {props.cost > 0 ? dollars(props.cost) : ""}
       </Text>
     </Row>
   );
@@ -144,14 +144,14 @@ const opencodePlan = defineWidget({
     const u = preview ? demo.opencode() : aiUsage.opencode;
     const top = u.top[0];
     const tip = () => [
-      t("widgets.providers2.local.opencodeLast5H", { p0: u.tokens5h.toLocaleString(language), p1: u.cost5h > 0 ? ` · ${dollars.format(u.cost5h)}` : "" }),
-      t("widgets.providers2.local.last7DaysTokens", { p0: u.tokens7d.toLocaleString(language), p1: u.cost7d > 0 ? ` · ${dollars.format(u.cost7d)}` : "", messages7d: u.messages7d }),
+      t("widgets.providers2.local.opencodeLast5H", { p0: formatNumber(u.tokens5h), p1: u.cost5h > 0 ? ` · ${dollars(u.cost5h)}` : "", count: u.tokens5h }),
+      t("widgets.providers2.local.last7DaysTokens", { p0: formatNumber(u.tokens7d), p1: u.cost7d > 0 ? ` · ${dollars(u.cost7d)}` : "", messages7d: formatNumber(u.messages7d), count: u.messages7d }),
       ...(top ? [t("widgets.providers2.local.mostUsedModelOf", { model: top.model, share: top.share })] : []),
       t("widgets.providers2.local.costIsWhatOpencode"),
       preview ? t("widgets.providers2.local.sampleData") : t("widgets.providers2.local.sourceOpencodeLocalDatabase", { p0: u.updated ? t("widgets.providers2.local.read", { p0: whenLabel(u.updated) }) : "" }),
     ];
     return (
-      <Tile icon={<BrandIcon brand="opencode" />} value={showsData(u) ? tokensLabel(u.tokens5h) : undefined} width={short() ? 176 : 214} gap={10} lead={short() ? "round" : undefined} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
+      <Tile icon={<BrandIcon brand="opencode" />} value={showsData(u) ? tokensLabel(u.tokens5h) : "—"} width={short() ? 176 : 214} gap={10} lead={short() ? "round" : undefined} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         {/* Badge and model are 30 px tall: on a 28 px tile the model is in the tip. */}
         {short() ? (
           <Badge color="#3b3b40" letter="O" />

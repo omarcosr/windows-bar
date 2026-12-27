@@ -17,11 +17,11 @@ const ASFW_ANY = 0xffffffff;
 
 export interface JumpItem {
   label: string;
-  /** What the shell draws its icon from: a file path, the link's icon file or its target. */
+  /** What the shell draws its icon from: a file path, the link's icon file, the picture a packaged app gave it, or its target. */
   iconPath: string;
   /** The link's own icon resource (IShellLink::GetIconLocation), drawn instead when set. */
   iconIndex: number | null;
-  /** That resource at the size the list was read for; null without one. */
+  /** That resource or picture at the size the list was read for; null without one. */
   icon: ImageRgbaSource | null;
   /** In the list's "Fixado" category. */
   pinned: boolean;

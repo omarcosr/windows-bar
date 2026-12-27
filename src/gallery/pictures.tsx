@@ -1,15 +1,14 @@
-import { Image, OffscreenCanvas, View, createImageBitmap, store, type Child, type ImageRgbaSource } from "@tarve/core";
-import { readFile } from "node:fs/promises";
+import { Image, View, store, type Child, type ImageRgbaSource } from "@tarve/core";
 import { config, glassPresets, type BarMaterial } from "../config";
-import { buildScene, raster, toneOf, type Raster } from "../glass/crystal";
+import { raster, toneOf, type Raster } from "../glass/crystal";
 import { nacreOver, pearlOf } from "../glass/pearl";
+import { sceneOf } from "../glass/scene-worker";
 import { glassOf } from "../glass/state";
-import { readWallpaper } from "../native/actions-native";
-import { wallpaperPixels } from "../native/desktop-picture";
+import { imageFilePixels, wallpaperFilePath, wallpaperPixels } from "../native/desktop-picture";
 import { DockWindow } from "../native/dock-window";
 import { systemScale } from "../native/shell-icon";
 import { monitorOf } from "../native/win32";
-import { dockBackground } from "../theme";
+import { dockBackground, lightMaterial } from "../theme";
 
 /** The settings' pictures of the bar: the user's wallpaper, and over it the bar in its real material. */
 
@@ -18,6 +17,8 @@ export const PICTURE_WIDTH = 800;
 
 const desk = store({ n: 0, tone: [90, 110, 160] as [number, number, number] });
 let wall: Raster | null = null;
+/** The wallpaper at each picture width: a few pictures share one. */
+const narrowed = new Map<number, Raster>();
 
 /** `from` at `width` px, each pixel the average of those it covers. */
 function shrunk(from: Raster, width: number): Raster {
@@ -39,7 +40,11 @@ function shrunk(from: Raster, width: number): Raster {
         }
       }
       const n = (y1 - y0) * (x1 - x0);
-      to.data.set([r / n, g / n, b / n, 255], (y * width + x) * 4);
+      const at = (y * width + x) * 4;
+      to.data[at] = r / n;
+      to.data[at + 1] = g / n;
+      to.data[at + 2] = b / n;
+      to.data[at + 3] = 255;
     }
   }
   return to;
@@ -47,17 +52,8 @@ function shrunk(from: Raster, width: number): Raster {
 
 /** The wallpaper's own file, cut to the screen's shape: the desktop as painted has the user's icons on it. */
 async function wallpaperFile(width: number, height: number): Promise<Raster | null> {
-  const path = readWallpaper()?.path;
-  if (!path) return null;
-  const file = await readFile(path);
-  const picture = await createImageBitmap(new Blob([new Uint8Array(file)]));
-  const scale = Math.max(width / picture.width, height / picture.height);
-  const canvas = new OffscreenCanvas(width, height);
-  const context = canvas.getContext("2d")!;
-  const [w, h] = [picture.width * scale, picture.height * scale];
-  context.drawImage(picture, (width - w) / 2, (height - h) / 2, w, h);
-  picture.close();
-  return { width, height, data: new Uint8ClampedArray(context.getImageData(0, 0, width, height).data) };
+  const path = await wallpaperFilePath();
+  return path ? imageFilePixels(path, width, height) : null;
 }
 
 let reads = 0;
@@ -75,6 +71,7 @@ export async function readDesktop() {
   const seen = file ?? (await wallpaperPixels(monitor));
   if (!seen || read !== reads) return;
   wall = shrunk(seen, width);
+  narrowed.clear();
   made.clear();
   desk.tone = toneOf(wall);
   desk.n++;
@@ -84,6 +81,7 @@ export async function readDesktop() {
 export function forgetDesktop() {
   reads++;
   wall = null;
+  narrowed.clear();
   made.clear();
   looks.clear();
 }
@@ -93,14 +91,16 @@ export const deskTone = (share: number, base: number) => `rgb(${desk.tone.map((v
 
 /** The middle of the wallpaper at the picture's width, a little below its centre. */
 function crop(width: number, height: number): Raster {
-  const small = shrunk(wall!, width);
+  let small = narrowed.get(width);
+  if (!small) narrowed.set(width, (small = shrunk(wall!, width)));
   const picture = raster(width, height);
   const top = Math.max(0, Math.round((small.height - height) * 0.55));
   picture.data.set(small.data.subarray(top * width * 4, (top + height) * width * 4));
   return picture;
 }
 
-const made = new Map<string, { back: ImageRgbaSource; bar: ImageRgbaSource | null }>();
+/** By key: a picture's layers, or null while the glass on it is made (off the JS thread, scene-worker.ts). */
+const made = new Map<string, { back: ImageRgbaSource; bar: ImageRgbaSource | null } | null>();
 let count = 0;
 const source = (r: Raster): ImageRgbaSource => ({
   rgba: new Uint8Array(r.data.buffer),
@@ -123,24 +123,40 @@ function pictures(width: number, height: number, material: BarMaterial, bar: Bar
   const pearl = material === "pearl" || material === "pearlDark" ? pearlOf(bar.full ? "top" : undefined, material === "pearlDark") : undefined;
   const glass = material === "default" ? null : pearl ? glassOf() : glassOf(material, material === config.material ? config : glassPresets[material as "crystal"]);
   const key = JSON.stringify([width, height, bar, pearl ? [pearl, config.pearlColour] : glass]);
-  let known = made.get(key);
-  if (!known) {
-    if (made.size > 40) made.clear();
-    const s = systemScale();
-    const back = crop(Math.round(width * s), Math.round(height * s));
-    const box = {
-      x: bar.full ? 0 : (back.width - bar.width * s) / 2,
-      y: (height - bar.bottom - bar.height) * s,
-      w: bar.full ? back.width : bar.width * s,
-      h: bar.height * s,
-      r: bar.radius * s,
-    };
-    const shown = glass && buildScene(back, { pearl, bodies: bar.full ? [] : [box], glass, scale: s, slab: bar.full ? box : undefined }).shown;
-    if (shown && pearl) nacreOver(shown, box, pearl, s);
-    known = { back: source(back), bar: shown && source(shown) };
+  if (made.has(key)) return made.get(key)!;
+  if (made.size > 40) made.clear();
+  const s = systemScale();
+  const back = crop(Math.round(width * s), Math.round(height * s));
+  if (!glass) {
+    const known = { back: source(back), bar: null };
     made.set(key, known);
+    return known;
   }
-  return known;
+  const box = {
+    x: bar.full ? 0 : (back.width - bar.width * s) / 2,
+    y: (height - bar.bottom - bar.height) * s,
+    w: bar.full ? back.width : bar.width * s,
+    h: bar.height * s,
+    r: bar.radius * s,
+  };
+  made.set(key, null);
+  const from = wall;
+  const current = () => wall === from && made.has(key);
+  // Turns of their own: the worker's answers come in together, and a pearl's nacre and the render
+  // that shows it each take ~10 ms.
+  void sceneOf(back, { pearl, bodies: bar.full ? [] : [box], glass, scale: s, slab: bar.full ? box : undefined }).then((scene) =>
+    setTimeout(() => {
+      if (!current()) return;
+      const shown = scene?.shown ?? null;
+      if (shown && pearl) nacreOver(shown, box, pearl, s);
+      setTimeout(() => {
+        if (!current()) return;
+        made.set(key, { back: source(back), bar: shown && source(shown) });
+        desk.n++;
+      }, 0);
+    }, 0),
+  );
+  return null;
 }
 
 interface Look {
@@ -169,16 +185,16 @@ const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as c
 export function BarPicture(props: { id: string; width: number; height: number; material: BarMaterial; bar: Bar; children: Child }) {
   const { width, height, material, bar } = props;
   const seen = desk.n > 0 && wall ? pictures(width, height, material, bar) : null;
-  const layer = (image: ImageRgbaSource) => (
-    <View style={{ ...FILL, align: "center", pointerEvents: "none" }}>
+  const layer = (image: ImageRgbaSource, opacity = 1) => (
+    <View style={{ ...FILL, align: "center", pointerEvents: "none", opacity }}>
       <Image src={image} width={width} height={height} style={{ radius: 0, shrink: 0 }} />
     </View>
   );
-  const layers = layersOf(props.id, material, { seen, background: material === "default" ? dockBackground(config.opacity) : undefined });
+  const layers = layersOf(props.id, material, { seen, background: material === "default" ? dockBackground(config.opacity, lightMaterial(material)) : undefined });
   const drawn = ({ look: { seen, background }, n, coming }: (typeof layers)[number]) => (
     <View key={n} motionFrom={coming ? { opacity: 0 } : undefined} style={{ ...FILL, opacity: 1, transition: { opacity: { duration: COME_MS, easing: "easeInOut" } } }}>
       {seen ? layer(seen.back) : null}
-      {seen?.bar ? layer(seen.bar) : null}
+      {seen?.bar ? layer(seen.bar, Math.max(0, Math.min(1, Number(config.opacity ?? 1)))) : null}
       <View style={{ position: "absolute", left: 0, right: 0, bottom: bar.bottom, height: bar.height, align: "center" }}>
         <View style={{ height: bar.height, width: bar.full ? "100%" : bar.width, radius: bar.full ? 0 : bar.radius, background }} />
       </View>

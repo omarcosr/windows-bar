@@ -1,21 +1,22 @@
 import { glassBar } from "../../config";
-import { elastic } from "../../motion";
+import { elastic, motionMs } from "../../motion";
 import { Image, Pressable, View, store, type ImageRgbaSource, type Style } from "@tarve/core";
 import { systemScale } from "../../native/shell-icon";
 import { showDockMenu, updateDockMenu, type DockMenuItem, type DockMenuSpec } from "../../menu/dock-menu";
-import { openStartMenu, openUri, signOut, sleep } from "../../native/desktop";
+import { hoverTip } from "../../menu/hover-tip";
+import { fullForm } from "../form";
+import { fastStartup, openStartMenu, openUri, signOut, sleep } from "../../native/desktop";
 import { readWinX, type WinXEntry } from "../../native/winx";
 import { iconFor, withIcons } from "../../services/icons";
 import { exePathOf, foregroundWindow, windowPid } from "../../native/win32";
 import { launch } from "../../services/windows";
 import { accentMark, darken, devicePx, litPlate, ui, veil, onWhite } from "../../theme";
 import { dockVertical, taskbarPrefs } from "../../services/taskbar-prefs";
-import { WindowsLogo, axisBox, iconLook, pressLook, windowsHighlight } from "../ui";
+import { WindowsLogo, axisBox, dockButton, iconLook, pressLook, windowsHighlight } from "../ui";
 import { defineWidget } from "../types";
 import { MAGNIFIED, dockIndex, dockMetrics, magnifyBitmap, magnifying, magnifyStyles, spreading, waving } from "../magnify";
 import { run as runProcess } from "../../runtime/proc";
 import { followForeground } from "../../native/shell-events";
-import { dlopen } from "../../native/ffi";
 
 import { t } from "../../i18n";
 /** Segoe Fluent Icons characters, as Windows draws these entries' icons. */
@@ -72,42 +73,6 @@ function run(...args: string[]) {
     runProcess(args);
 }
 
-const advapi32 = dlopen("advapi32.dll", {
-  RegGetValueW: { args: ["u64", "ptr", "ptr", "u32", "ptr", "ptr", "ptr"], returns: "i32" },
-});
-
-/** A DWORD under HKEY_LOCAL_MACHINE, or null when it is missing. */
-function machineDword(sub: string, name: string): number | null {
-  const wide = (text: string) => Buffer.from(`${text}\0`, "utf16le");
-  const value = new Uint32Array(1);
-  const size = new Uint32Array([4]);
-  const status = advapi32.symbols.RegGetValueW(0xffffffff80000002n /* HKEY_LOCAL_MACHINE */, wide(sub), wide(name), 0x10 /* RRF_RT_REG_DWORD */, null, new Uint8Array(value.buffer), new Uint8Array(size.buffer));
-  return status === 0 ? value[0]! : null;
-}
-
-const powrprof = dlopen("powrprof.dll", {
-  GetPwrCapabilities: { args: ["ptr"], returns: "u8" },
-});
-
-/** A hibernation file exists (SYSTEM_POWER_CAPABILITIES.HiberFilePresent): `powercfg /h off` leaves HiberbootEnabled as it was. */
-function hiberFilePresent(): boolean {
-  const caps = new Uint8Array(76); // sizeof(SYSTEM_POWER_CAPABILITIES)
-  return powrprof.symbols.GetPwrCapabilities(caps) !== 0 && caps[8] !== 0;
-}
-
-/**
- * Fast Startup, which Start's Shut down keeps with a hybrid shutdown: Power Options' "Turn on fast
- * startup", or the "Require use of fast startup" policy, which can only force it on; either way
- * only while hibernation is on, as Power Options offers it.
- */
-function fastStartup(): boolean {
-  return (
-    (machineDword("SOFTWARE\\Policies\\Microsoft\\Windows\\System", "HiberbootEnabled") === 1 ||
-      machineDword("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power", "HiberbootEnabled") === 1) &&
-    hiberFilePresent()
-  );
-}
-
 /** A Win+X entry's icon: the shell item a shell: argument opens (Run, Search…), else the shortcut's own. */
 function winxIcon(entry: WinXEntry): DockMenuItem["icon"] {
   const image = iconFor(/^shell:/i.test(entry.args) ? entry.args : entry.path, 16);
@@ -125,7 +90,7 @@ export function showStartMenu() {
         group.map((entry): DockMenuItem => ({
           label: entry.label,
           icon: winxIcon(entry),
-          onSelect: () => (entry.terminal ? openUri("wt.exe", undefined, entry.terminal) : launch(entry.path)),
+          onSelect: () => (entry.terminal ? void openUri("wt.exe", undefined, entry.terminal) : launch(entry.path)),
         })),
       );
       // "Desligar ou sair" is a submenu on Windows, above the last group; the dock menu lists its entries.
@@ -362,7 +327,7 @@ export default defineWidget({
     // that box, and leaves the plate in place.
     const press: Style =
       effect === "windows" && !elastic()
-        ? { transition: { transform: { duration: 280, easing: "spring" } }, groupActive: { transform: "scale(0.85)" } }
+        ? { transition: { transform: { duration: motionMs(280), easing: "spring" } }, groupActive: { transform: "scale(0.85)" } }
         : effect !== "none"
           ? pressLook()
           : {};
@@ -394,9 +359,12 @@ export default defineWidget({
         )}
         <Pressable
           id={id}
-          focusable={false}
+          aria-label={t("widgets.start.start")}
+          {...dockButton}
           onClick={toggleStart}
           onContextMenu={showStartMenu}
+          // The taskbar's Start button shows its name on hover; not in the gallery's pictures.
+          onHover={fullForm() ? undefined : (on) => hoverTip(id, () => [t("widgets.start.start")], on)}
           // Over the bar's whole height (Fitts's law, as HitReach does for the apps). Square: a
           // Pressable's radius also rounds the area it takes the pointer in.
           style={{

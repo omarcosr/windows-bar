@@ -3,13 +3,14 @@ import { launch } from "../../../services/windows";
 import { graphql } from "../../../services/online-http";
 import { nextLinkOf, remoteJson as getJson } from "../../../services/remote";
 import { numeric, ui, onWhite } from "../../../theme";
-import { Tile, compactView, compactWidth } from "../../ui";
+import { BADGE, Badge, DemoTag, Tile, compactView, compactWidth } from "../../ui";
 import { BrandIcon } from "../../brand-icons";
 import { defineWidget } from "../../types";
-import { Badge, Stat, Title, compact, refreshNow, sourceLines } from "./common";
+import { Stat, Title, compact, refreshNow, sourceLines } from "./common";
 import { TITLE_ROW, oneRow, remote } from "../finance/shared";
 
-import { t, language } from "../../../i18n";
+import { t } from "../../../i18n";
+import { formatNumber } from "../../../native/locale-format";
 const API = "https://api.github.com";
 const tokenOf = (c: { token: string }) => String(c.token || "").trim();
 const headers = (token: string) => ({
@@ -77,13 +78,16 @@ const github = defineWidget({
     ];
     return (
       <Tile icon={<BrandIcon brand="github" />} value={value} valueColor={unread ? ui.text : ui.muted} onClick={() => launch("https://github.com/notifications")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview} style={{ minWidth: 112 }}>
-        <GithubMark size={18} />
+        <GithubMark size={BADGE.lead} />
         <Column style={{ flex: 1, gap: l.gap, lineHeight: l.lineHeight }}>
-          <Text size={l.primary} weight={700} color={unread ? ui.text : ui.muted} style={numeric}>
-            {value}
-          </Text>
-          <Text size={l.secondary - 2} color={state.error ? ui.danger : ui.muted}>
-            {state.error ? t("widgets.online.github.error") : state.demo ? t("widgets.online.github.unreadDemo") : t("widgets.online.github.unread")}
+          <Row style={{ align: "center", gap: 4 }}>
+            <Text size={l.primary} weight={700} color={unread ? ui.text : ui.muted} style={numeric}>
+              {value}
+            </Text>
+            <DemoTag demo={state.demo} error={state.error ? t("widgets.online.github.error") : undefined} />
+          </Row>
+          <Text size={l.secondary - 2} color={ui.muted}>
+            {t("widgets.online.github.unread")}
           </Text>
         </Column>
       </Tile>
@@ -147,9 +151,9 @@ const overview = defineWidget({
       return [
         ...(d
           ? [
-              t("widgets.online.github.unreadNotifications2", { p0: d.login || "GitHub", unread: d.unread }),
-              t("widgets.online.github.ofYourPullRequests", { p0: d.prs }),
-              t("widgets.online.github.starsAcrossYourRepositories", { p0: d.stars.toLocaleString(language) }),
+              t("widgets.online.github.unreadNotifications2", { p0: d.login || "GitHub", unread: formatNumber(d.unread), count: d.unread }),
+              t("widgets.online.github.ofYourPullRequests", { p0: formatNumber(d.prs), count: d.prs }),
+              t("widgets.online.github.starsAcrossYourRepositories", { p0: formatNumber(d.stars), count: d.stars }),
             ]
           : []),
         ...sourceLines(state, t("widgets.online.github.githubApi"), t("widgets.online.github.clickToOpenNotifications"), t("widgets.online.github.enterTokenInSettings")),
@@ -167,7 +171,7 @@ const overview = defineWidget({
           )}
           <Row style={{ align: "center", gap: 8 }}>
             {oneRow() ? <GithubMark size={14} /> : null}
-            <Stat label="notif." value={d ? String(d.unread) : "—"} color={d?.unread ? ui.blue : ui.text} />
+            <Stat label={t("widgets.online.github.notifShort")} value={d ? String(d.unread) : "—"} color={d?.unread ? ui.blue : ui.text} />
             <Stat label="PRs" value={d ? String(d.prs) : "—"} />
             <Stat label="★" value={d ? compact(d.stars) : "—"} />
           </Row>
@@ -310,8 +314,8 @@ const activity = defineWidget({
             ...(data
               ? [
                   t("widgets.online.github.currentStreakWithContributions", { count: streak }),
-                  t("widgets.online.github.contributionsInLast12", { p0: data.total.toLocaleString(language) }),
-                  t("widgets.online.github.gridLastWeeksStronger", { weeks }),
+                  t("widgets.online.github.contributionsInLast12", { p0: formatNumber(data.total), count: data.total }),
+                  t("widgets.online.github.gridLastWeeksStronger", { weeks, count: weeks }),
                 ]
               : []),
             ...sourceLines(state, t("widgets.online.github.githubApiContributionscollection"), t("widgets.online.github.clickToOpenYour"), t("widgets.online.github.enterTokenInSettings")),
@@ -321,11 +325,14 @@ const activity = defineWidget({
       >
         <WeekGrid gap={gap}>{columns}</WeekGrid>
         <Column style={{ gap: l.gap, lineHeight: l.lineHeight }}>
-          <Text size={l.primary} weight={700} color={streak ? ui.green : ui.muted} style={numeric}>
-            {data ? t("widgets.online.github.days", { count: streak }) : "—"}
-          </Text>
-          <Text size={l.secondary - 2} color={state.error ? ui.danger : ui.muted}>
-            {state.error ? t("widgets.online.github.error") : data ? t("widgets.online.github.thisYear", { p0: compact(data.total), p1: state.demo ? " · demo" : "" }) : ""}
+          <Row style={{ align: "center", gap: 4 }}>
+            <Text size={l.primary} weight={700} color={streak ? ui.green : ui.muted} style={numeric}>
+              {data ? t("widgets.online.github.days", { count: streak }) : "—"}
+            </Text>
+            <DemoTag demo={state.demo} error={state.error ? t("widgets.online.github.error") : undefined} />
+          </Row>
+          <Text size={l.secondary - 2} color={ui.muted}>
+            {data ? t("widgets.online.github.thisYear", { p0: compact(data.total), p1: "" }) : ""}
           </Text>
         </Column>
       </Tile>

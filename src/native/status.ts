@@ -42,10 +42,17 @@ const openWlan = () =>
       WlanQueryInterface: { args: ["ptr", "buffer", "u32", "ptr", "buffer", "buffer", "ptr"], returns: "u32", async: true },
       WlanRegisterNotification: { args: ["ptr", "u32", "i32", "ptr", "ptr", "ptr", "ptr"], returns: "u32", async: true },
       WlanFreeMemory: { args: ["ptr"], returns: "void", async: true },
+      WlanGetAvailableNetworkList: { args: ["ptr", "buffer", "u32", "ptr", "buffer"], returns: "u32", async: true },
+      WlanScan: { args: ["ptr", "buffer", "ptr", "ptr", "ptr"], returns: "u32", async: true },
+      WlanConnect: { args: ["ptr", "buffer", "buffer", "ptr"], returns: "u32", async: true },
+      WlanDisconnect: { args: ["ptr", "buffer", "ptr"], returns: "u32", async: true },
+      WlanSetProfile: { args: ["ptr", "buffer", "u32", "buffer", "ptr", "i32", "ptr", "buffer"], returns: "u32", async: true },
+      WlanGetProfile: { args: ["ptr", "buffer", "buffer", "ptr", "buffer", "buffer", "ptr"], returns: "u32", async: true },
+      WlanDeleteProfile: { args: ["ptr", "buffer", "buffer", "ptr"], returns: "u32", async: true },
     },
     "windows-bar",
   ).symbols;
-const wlanQueries = worker(openWlan);
+export const wlanQueries = worker(openWlan);
 /** Registration on a worker of its own: the first one waits ~400 ms, and Wi-Fi reads must not queue behind it. */
 const wlanNotifications = worker(openWlan);
 
@@ -393,7 +400,8 @@ const ifRow = new Uint8Array(1352);
 
 let wlan: Promise<number | null> | undefined;
 
-function wlanHandle(): Promise<number | null> {
+/** The process's WLAN client handle (WlanOpenHandle), shared by every reader; null without the WLAN service. */
+export function wlanHandle(): Promise<number | null> {
   wlan ??= (async () => {
     const version = new Uint32Array(1);
     const handle = new BigUint64Array(1);
@@ -402,42 +410,137 @@ function wlanHandle(): Promise<number | null> {
   return wlan;
 }
 
+export interface WlanInterface {
+  guid: Uint8Array;
+  /** WLAN_INTERFACE_STATE: 1 connected. */
+  state: number;
+}
+
 /**
- * Signal quality and SSID of the connected Wi-Fi interface, from the WLAN service (the source the
- * taskbar's network icon uses): WlanQueryInterface(wlan_intf_opcode_current_connection).
+ * The Wi-Fi interfaces (WlanEnumInterfaces), copied out of the list before it is freed; null without
+ * the WLAN service. WLAN_INTERFACE_INFO_LIST: two DWORDs, then 532-byte entries (GUID, description, state).
  */
-async function readWifi(): Promise<{ signal: number; name: string }> {
+export async function wlanInterfaces(): Promise<{ handle: number; interfaces: WlanInterface[] } | null> {
   const handle = await wlanHandle();
-  if (!handle) return { signal: 100, name: "" };
+  if (!handle) return null;
   const W = wlanQueries();
   const list = new BigUint64Array(1);
-  if ((await W.WlanEnumInterfaces(handle, null, list)) !== 0 || !list[0]) return { signal: 100, name: "" };
-  const interfaces = Number(list[0]);
+  if ((await W.WlanEnumInterfaces(handle, null, list)) !== 0 || !list[0]) return null;
+  const pointer = Number(list[0]);
   try {
-    const count = read.u32(interfaces, 0);
-    for (let i = 0; i < count; i++) {
-      // WLAN_INTERFACE_INFO_LIST: two DWORDs, then 532-byte entries (GUID, description, state).
-      const item = interfaces + 8 + i * 532;
-      if (read.u32(item, 16 + 512) !== 1 /* wlan_interface_state_connected */) continue;
-      const guid = new Uint8Array(toArrayBuffer(item, 0, 16));
-      const size = new Uint32Array(1);
-      const data = new BigUint64Array(1);
-      if ((await W.WlanQueryInterface(handle, guid, 7, null, size, data, null)) !== 0 || !data[0]) continue;
-      const attributes = Number(data[0]);
-      try {
-        // WLAN_CONNECTION_ATTRIBUTES: the association attributes start at 520 (SSID length, SSID
-        // bytes), the signal quality (0-100) at 520 + 56.
-        const length = Math.min(32, read.u32(attributes, 520));
-        const name = new TextDecoder().decode(new Uint8Array(toArrayBuffer(attributes, 524, length)));
-        return { signal: read.u32(attributes, 576), name };
-      } finally {
-        await W.WlanFreeMemory(attributes);
-      }
+    const interfaces: WlanInterface[] = [];
+    for (let i = 0, count = read.u32(pointer, 0); i < count; i++) {
+      const item = pointer + 8 + i * 532;
+      interfaces.push({ guid: new Uint8Array(toArrayBuffer(item, 0, 16)).slice(), state: read.u32(item, 16 + 512) });
     }
+    return { handle, interfaces };
   } finally {
-    await W.WlanFreeMemory(interfaces);
+    await W.WlanFreeMemory(pointer);
+  }
+}
+
+/**
+ * The interface's current connection (WlanQueryInterface(wlan_intf_opcode_current_connection)), null
+ * without one. WLAN_CONNECTION_ATTRIBUTES: the state first, the connection mode at 4, the profile's
+ * name at 8 (256 WCHARs), the association attributes at 520 (SSID length, SSID bytes), the signal
+ * quality (0-100) at 520 + 56.
+ */
+export async function wlanConnection(handle: number, guid: Uint8Array): Promise<{ state: number; mode: number; profile: string; ssid: Uint8Array; signal: number } | null> {
+  const W = wlanQueries();
+  const size = new Uint32Array(1);
+  const data = new BigUint64Array(1);
+  if ((await W.WlanQueryInterface(handle, guid, 7, null, size, data, null)) !== 0 || !data[0]) return null;
+  const attributes = Number(data[0]);
+  try {
+    const length = Math.min(32, read.u32(attributes, 520));
+    let name = 0;
+    while (name < 256 && read.u16(attributes, 8 + name * 2) !== 0) name++;
+    return {
+      state: read.u32(attributes, 0),
+      mode: read.u32(attributes, 4),
+      profile: Buffer.from(toArrayBuffer(attributes, 8, name * 2)).toString("utf16le"),
+      ssid: new Uint8Array(toArrayBuffer(attributes, 524, length)).slice(),
+      signal: read.u32(attributes, 576),
+    };
+  } finally {
+    await W.WlanFreeMemory(attributes);
+  }
+}
+
+/**
+ * Signal quality and SSID of the connected Wi-Fi interface, from the WLAN service (the source the
+ * taskbar's network icon uses).
+ */
+async function readWifi(): Promise<{ signal: number; name: string }> {
+  const found = await wlanInterfaces();
+  for (const { guid, state } of found?.interfaces ?? []) {
+    if (state !== 1 /* wlan_interface_state_connected */) continue;
+    const connection = await wlanConnection(found!.handle, guid);
+    if (connection) return { signal: connection.signal, name: new TextDecoder().decode(connection.ssid) };
   }
   return { signal: 100, name: "" };
+}
+
+/** A WLAN notification: its source (ACM 0x8, MSM 0x10), code and interface GUID. */
+export interface WlanNotification {
+  source: number;
+  code: number;
+  guid: Uint8Array;
+}
+const wlanListeners = new Set<{ fn: (notification: WlanNotification) => void }>();
+let wlanWatch: { callback: ThreadsafeCallback; ready: Promise<boolean> } | null = null;
+/** Registrations and unregistrations run in the order asked for: a quick stop and start must not end on the stop. */
+let wlanOrder: Promise<unknown> = Promise.resolve();
+
+function inWlanOrder<T>(work: () => Promise<T>): Promise<T> {
+  const run = wlanOrder.then(work);
+  wlanOrder = run.catch(() => {});
+  return run;
+}
+
+/**
+ * One WlanRegisterNotification (ACM and MSM sources) for the whole process, shared by its listeners:
+ * a client handle holds one registration, a second would replace the first. WLAN_NOTIFICATION_DATA's
+ * source, code and interface GUID are copied during the call (its pData is freed once it returns).
+ * `ready` settles once registered (false without the WLAN service); close() drops the listener, the
+ * last one unregisters.
+ */
+export function watchWlanNotifications(fn: (notification: WlanNotification) => void): { ready: Promise<boolean>; close: () => void } {
+  const entry = { fn };
+  wlanListeners.add(entry);
+  if (!wlanWatch) {
+    const callback = threadsafeCallback(
+      (data: Uint8Array | null) => {
+        if (!data) return;
+        const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        const notification = { source: view.getUint32(0, true), code: view.getUint32(4, true), guid: data.slice(8, 24) };
+        for (const listener of wlanListeners) listener.fn(notification);
+      },
+      { args: ["ptr", "ptr"], copy: { arg: 0, bytes: 24 } },
+    );
+    const ready = inWlanOrder(async () => {
+      const handle = await wlanHandle();
+      return !!handle && (await wlanNotifications().WlanRegisterNotification(handle, 0x8 | 0x10 /* ACM | MSM */, 1, callback.pointer, null, null, null)) === 0;
+    }).catch((error) => {
+      console.error("[network]", error);
+      return false;
+    });
+    wlanWatch = { callback, ready };
+  }
+  const watch = wlanWatch;
+  return {
+    ready: watch.ready,
+    close: () => {
+      if (!wlanListeners.delete(entry) || wlanListeners.size || wlanWatch !== watch) return;
+      wlanWatch = null;
+      // A closed callback stays safe to call until the unregistration is made.
+      watch.callback.close();
+      inWlanOrder(async () => {
+        const handle = await wlanHandle();
+        if (handle && (await watch.ready)) await wlanNotifications().WlanRegisterNotification(handle, 0 /* WLAN_NOTIFICATION_SOURCE_NONE */, 0, null, null, null, null);
+      }).catch((error) => console.error("[network]", error));
+    },
+  };
 }
 
 export async function readNetwork(): Promise<{ kind: NetworkKind; internet: boolean; signal: number; name: string }> {
@@ -480,9 +583,11 @@ const networkListeners = new Set<{ fn: () => void }>();
 interface NetworkWatch {
   callbacks: ThreadsafeCallback[];
   handles: BigUint64Array;
-  wlan: boolean;
+  /** Drops the WLAN listener, made once the route went through Wi-Fi. */
+  wlan: (() => void) | null;
   /** Creates one more callback that reports a change (once per burst); returns its address. */
   callback: () => number;
+  changed: () => void;
   timer?: ReturnType<typeof setTimeout>;
 }
 let network: NetworkWatch | null = null;
@@ -491,18 +596,18 @@ function startNetwork() {
   const state: NetworkWatch = {
     callbacks: [],
     handles: new BigUint64Array(2),
-    wlan: false,
+    wlan: null,
     callback: () => {
-      const made = threadsafeCallback(changed, { args: [] });
+      const made = threadsafeCallback(state.changed, { args: [] });
       state.callbacks.push(made);
       return Number(made.pointer);
     },
-  };
-  const changed = () => {
-    clearTimeout(state.timer);
-    state.timer = setTimeout(() => {
-      for (const listener of networkListeners) listener.fn();
-    }, 100);
+    changed: () => {
+      clearTimeout(state.timer);
+      state.timer = setTimeout(() => {
+        for (const listener of networkListeners) listener.fn();
+      }, 100);
+    },
   };
   const I = iphlpapi.symbols;
   I.NotifyNetworkConnectivityHintChange(state.callback(), null, 0, new Uint8Array(state.handles.buffer, 0, 8));
@@ -515,25 +620,14 @@ function startNetwork() {
  * once the route to the internet goes through Wi-Fi (readNetwork), never on a wired PC.
  */
 function watchWlan(state: NetworkWatch) {
-  state.wlan = true;
-  wlanHandle()
-    .then(async (handle) => {
-      // Stopped (or restarted) while the handle opened.
-      if (!handle || network !== state) return;
-      if ((await wlanNotifications().WlanRegisterNotification(handle, 0x8 | 0x10 /* ACM | MSM */, 1, state.callback(), null, null, null)) !== 0) state.callbacks.pop()?.close();
-    })
-    .catch((error) => console.error("[network]", error));
+  state.wlan = watchWlanNotifications(() => state.changed()).close;
 }
 
 function stopNetwork() {
   if (!network) return;
   clearTimeout(network.timer);
   for (const handle of network.handles) if (handle) iphlpapi.symbols.CancelMibChangeNotify2(Number(handle));
-  // Queued after any registration still on its way; a closed callback stays safe to call until then.
-  if (network.wlan)
-    wlanHandle()
-      .then((handle) => handle && wlanNotifications().WlanRegisterNotification(handle, 0 /* WLAN_NOTIFICATION_SOURCE_NONE */, 0, null, null, null, null))
-      .catch((error) => console.error("[network]", error));
+  network.wlan?.();
   for (const callback of network.callbacks) callback.close();
   network = null;
 }

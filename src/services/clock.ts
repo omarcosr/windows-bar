@@ -1,5 +1,5 @@
 import { onShellEvent } from "../native/shell-events";
-import { dockCovered, onDockCoveredChange } from "./poller";
+import { dockAway, dockCovered, onDockCoveredChange } from "./poller";
 
 /**
  * One clock for the whole dock, like the taskbar clock: Explorer keeps a single timer armed for the
@@ -31,6 +31,30 @@ interface Sub {
   fire: (now: number) => void;
   at: number | null;
   last: number;
+  group?: Group;
+}
+
+interface Group {
+  resting: boolean;
+  seen: () => boolean;
+  subs: Set<Sub>;
+  cancels: Set<() => void>;
+}
+
+/**
+ * Subscriptions that rest and wake together: a gallery preview's clocks, while it cannot be seen.
+ * They ignore the dock's full-screen cover, not a locked session or a display that is off; whether
+ * they can be seen is asked as a wake comes due.
+ */
+export interface ClockGroup {
+  /** Rests them all, or wakes them, each catching up once on a wake missed meanwhile. */
+  rest(resting: boolean): void;
+  /** Asked when a wake comes due: false skips it (the next due one asks again). */
+  sight(seen: () => boolean): void;
+  /** Whoever missed a wake while unseen catches up once (unless resting); for when it is seen again. */
+  catchUp(): void;
+  /** Whether `fn` is the cancel of one of them. */
+  owns(fn: () => void): boolean;
 }
 
 /** Landing just after the boundary, so `new Date()` in the callback already shows the new value. */
@@ -78,10 +102,36 @@ function call(sub: Sub, now: number) {
 
 function plan(sub: Sub, now: number) {
   try {
-    sub.at = sub.next(now, dockCovered());
+    sub.at = sub.group?.resting ? null : sub.next(now, sub.group ? dockAway() : dockCovered());
   } catch (error) {
     console.error("[clock]", error);
     sub.at = null;
+  }
+}
+
+/** Whether `group` can be seen, asked once per `asked` for groups sharing a question. */
+function seen(group: Group, asked = new Map<() => boolean, boolean>()) {
+  let answer = asked.get(group.seen);
+  if (answer === undefined) {
+    try {
+      answer = group.seen();
+    } catch (error) {
+      console.error("[clock]", error);
+      answer = true;
+    }
+    asked.set(group.seen, answer);
+  }
+  return answer;
+}
+
+/** Back in sight: whoever of `which` had a wake due while resting catches up once. */
+function catchUp(which: Iterable<Sub>, now: number) {
+  for (const sub of [...which]) {
+    let due: number | null = null;
+    try {
+      due = sub.next(sub.last, false);
+    } catch {}
+    if (due !== null && due <= now && subs.has(sub)) call(sub, now);
   }
 }
 
@@ -112,17 +162,20 @@ function wake() {
   if (jumped()) return resync(true);
   const now = Date.now();
   const due = [...subs].filter((sub) => sub.at !== null && sub.at <= now);
-  for (const sub of due) call(sub, now);
+  const asked = new Map<() => boolean, boolean>();
+  for (const sub of due) if (subs.has(sub) && (!sub.group || seen(sub.group, asked))) call(sub, now);
   for (const sub of due) if (subs.has(sub)) plan(sub, now);
   arm();
 }
 
-/** Re-plans everyone; `all` also fires them (the time they show may be wrong after a jump). */
+/** Re-plans everyone; `all` also fires those awake (the time they show may be wrong after a jump). */
 function resync(all: boolean) {
   const now = Date.now();
   const covered = dockCovered();
+  const asked = new Map<() => boolean, boolean>();
   for (const sub of [...subs]) {
-    if (all && !covered && subs.has(sub)) call(sub, now);
+    const awake = sub.group ? !sub.group.resting && !dockAway() && seen(sub.group, asked) : !covered;
+    if (all && awake && subs.has(sub)) call(sub, now);
     if (subs.has(sub)) plan(sub, now);
   }
   arm();
@@ -131,15 +184,10 @@ function resync(all: boolean) {
 function listen() {
   const offCover = onDockCoveredChange(() => {
     const now = Date.now();
-    if (!dockCovered()) {
-      // Back in front: whoever had a wake due while resting catches up once.
-      for (const sub of [...subs]) {
-        let due: number | null = null;
-        try {
-          due = sub.next(sub.last, false);
-        } catch {}
-        if (due !== null && due <= now && subs.has(sub)) call(sub, now);
-      }
+    if (!dockCovered()) catchUp([...subs].filter((sub) => !sub.group), now);
+    if (!dockAway()) {
+      const asked = new Map<() => boolean, boolean>();
+      catchUp([...subs].filter((sub) => sub.group && !sub.group.resting && seen(sub.group, asked)), now);
     }
     resync(false);
   });
@@ -157,31 +205,74 @@ function listen() {
   };
 }
 
+let joining: Group | undefined;
+
+/**
+ * Runs `make`; the subscriptions it makes form a group that rests (at first) and wakes together,
+ * a wake catching up once on one missed meanwhile.
+ */
+export function clockGroup<T>(make: () => T): [T, ClockGroup] {
+  const group: Group = { resting: true, seen: () => true, subs: new Set(), cancels: new Set() };
+  const outer = joining;
+  joining = group;
+  let made: T;
+  try {
+    made = make();
+  } finally {
+    joining = outer;
+  }
+  return [
+    made,
+    {
+      rest(resting) {
+        if (group.resting === resting) return;
+        group.resting = resting;
+        const now = Date.now();
+        if (!resting && seen(group)) catchUp(group.subs, now);
+        for (const sub of group.subs) if (subs.has(sub)) plan(sub, now);
+        arm();
+      },
+      sight(fn) {
+        group.seen = fn;
+      },
+      catchUp() {
+        if (!group.resting) catchUp(group.subs, Date.now());
+      },
+      owns: (fn) => group.cancels.has(fn),
+    },
+  ];
+}
+
 /** Subscribes `fire` to the shared clock; it runs whenever `next` comes due. */
 export function onClock(next: NextWake, fire: (now: number) => void): ClockSubscription {
   const now = Date.now();
-  const sub: Sub = { next, fire, at: null, last: now };
+  const group = joining;
+  const sub: Sub = { next, fire, at: null, last: now, group };
   if (!subs.size) {
     offset = now - performance.now();
     offEvents = listen();
   }
   subs.add(sub);
+  group?.subs.add(sub);
   plan(sub, now);
   arm();
+  const cancel = () => {
+    group?.subs.delete(sub);
+    if (!subs.delete(sub)) return;
+    if (!subs.size) {
+      offEvents?.();
+      offEvents = undefined;
+    }
+    arm();
+  };
+  group?.cancels.add(cancel);
   return {
     update() {
       if (!subs.has(sub)) return;
       plan(sub, Date.now());
       arm();
     },
-    cancel() {
-      if (!subs.delete(sub)) return;
-      if (!subs.size) {
-        offEvents?.();
-        offEvents = undefined;
-      }
-      arm();
-    },
+    cancel,
   };
 }
 

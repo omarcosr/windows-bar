@@ -127,7 +127,7 @@ export const gumroad = revenueWidget({
     {
       kind: "text",
       key: "key",
-      label: "Access token",
+      label: t("widgets.finance.providers.accessToken"),
       description: t("widgets.finance.providers.settingsAdvancedApplicationsView"),
       secret: true,
     },

@@ -1,14 +1,20 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** What `code` logs as JSON, run in a process of its own with a sandbox APPDATA and an English UI. */
+/**
+ * What `code` logs as JSON, run in a process of its own behind scripts/no-effects.ts (it draws widgets),
+ * with a sandbox APPDATA whose config sets an English UI: the walls load the bar's config and its
+ * language before `code` runs.
+ */
 function run<T>(code: string): T {
   const appData = mkdtempSync(join(tmpdir(), "windowsbar-tray-battery-"));
   try {
-    const result = Bun.spawnSync([process.execPath, "-e", code], {
+    mkdirSync(join(appData, "windows-bar"));
+    writeFileSync(join(appData, "windows-bar", "config.json"), JSON.stringify({ language: "en-US", widgets: [] }));
+    const result = Bun.spawnSync([process.execPath, "--preload", "./scripts/no-effects-preload.ts", "-e", code], {
       cwd: fileURLToPath(new URL("..", import.meta.url)),
       env: { ...process.env, APPDATA: appData },
       stdout: "pipe",
@@ -26,14 +32,9 @@ function run<T>(code: string): T {
 type Battery = { glyph: number; plug: boolean; tip: string };
 type Reading = { percent: number; plugged: boolean; charging: boolean };
 
-const ENGLISH_UI = `
-    import { mock } from "bun:test";
-    import * as locale from "./src/native/locale-format.ts";
-    mock.module("./src/native/locale-format.ts", () => ({ ...locale, windowsDisplayIsPortuguese: () => false }));`;
-
 /** The tray block's battery icon (its glyph's code, and whether the plug is drawn over it) and tip for each power state. */
 function batteries(states: Reading[]): Battery[] {
-  return run(`${ENGLISH_UI}
+  return run(`
     const { status } = await import("./src/services/status.ts");
     const widget = (await import("./src/widgets/builtin/tray-status.tsx")).default;
     const { Plug } = await import("./src/widgets/builtin/hardware/shared.tsx");
@@ -72,7 +73,7 @@ type Tile = { label: string; tip: string; mark: "bolt" | "plug" | null };
 
 /** The hardware battery tiles' label, tip and the mark beside the charge for each power state. */
 function tiles(states: Reading[]): Tile[] {
-  return run(`${ENGLISH_UI}
+  return run(`
     const { system } = await import("./src/services/system.ts");
     const { Bolt, Plug, battery, batteryLabel, batteryTip, chargeMark } = await import("./src/widgets/builtin/hardware/shared.tsx");
     const out = [];
@@ -106,7 +107,7 @@ test("the tray's battery draws the bolt only while charging and the plug on main
 test("the battery tiles say charging and show the bolt only while charging, the plug on mains otherwise", () => {
   const [charging, full, limited, unplugged] = tiles(READINGS);
   expect(charging).toEqual({ label: "Charging", tip: "Battery: 60% (charging, plugged in)", mark: "bolt" });
-  expect(full).toEqual({ label: "Charged", tip: "Battery: 100% (charged, plugged in)", mark: "plug" });
+  expect(full).toEqual({ label: "Fully charged", tip: "Battery: 100% (fully charged, plugged in)", mark: "plug" });
   expect(limited).toEqual({ label: "Plugged in", tip: "Battery: 80% (not charging, plugged in)", mark: "plug" });
   expect(unplugged).toEqual({ label: "On battery", tip: "Battery: 80% remaining", mark: null });
 }, 30_000);

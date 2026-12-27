@@ -90,22 +90,27 @@ test("text reads over a black pearl that lies over a white app, however clear it
   expect(least).toBeGreaterThan(4.5);
 }, 40_000);
 
-test("white text reads over glass that lies over a white app, at the lowest opacity", () => {
+test("white text reads over glass that lies over a white app, from the opacity Settings calls readable up", () => {
   const contrasts = run<Record<string, number>>(`
     import { config } from "./src/config.ts";
     import { glassOverApps, glassUi } from "./src/glass/state.ts";
+    import { readableBarOpacity } from "./src/menu/popup.ts";
+    import { modeShown } from "./src/theme.ts";
+    // The dark glass, whatever mode Windows is in (light glass has its own test in color-mode.test.ts).
+    modeShown.light = false;
     const linear = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
     const light = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
     const contrasts = {};
     for (const material of ["crystal", "ice", "smoke", "light"]) for (const tone of [[90, 110, 160], [255, 255, 255]]) {
       config.material = material;
       glassUi.tone = tone;
-      const [r, g, b, a] = glassOverApps(0).match(/[\\d.]+/g).map(Number);
+      // Under it the bar's text takes its strongest ink and Settings says it may not read.
+      const [r, g, b, a] = glassOverApps(readableBarOpacity() / 100).match(/[\\d.]+/g).map(Number);
       contrasts[material + " " + tone] = 1.05 / (light([r, g, b].map((v) => v * a + 255 * (1 - a))) + 0.05);
     }
     console.log(JSON.stringify(contrasts));
     process.exit(0);`);
-  expect(Object.entries(contrasts).filter(([, contrast]) => contrast <= 4.5)).toEqual([]);
+  expect(Object.entries(contrasts).filter(([, contrast]) => contrast < 4.5)).toEqual([]);
 });
 
 test("the pearl's colours do not flow on a bar put away, where nobody sees them", () => {

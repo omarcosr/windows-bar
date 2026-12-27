@@ -1,5 +1,6 @@
 import { Column, Text, store } from "@tarve/core";
 import { openNotificationCenter } from "../../native/desktop";
+import { homeClick, homeClickSetting, homeClickTip, homeHover } from "../../panels/home";
 import { launch } from "../../services/windows";
 import { numeric, ui } from "../../theme";
 import { Tile } from "../ui";
@@ -11,7 +12,6 @@ import { onWatchChange } from "../../native/shell-events";
 import { every, onClock } from "../../services/clock";
 
 import { t } from "../../i18n";
-const windowsTip = () => clockTip(true);
 
 /** Time over date, right-aligned, as at the end of the Windows 11 taskbar. */
 export default defineWidget({
@@ -21,8 +21,8 @@ export default defineWidget({
   description: t("widgets.trayClock.timeAndDateIn"),
   category: "clock",
   // Time and date formats, and the seconds, follow Windows (Formato regional; Barra de tarefas).
-  defaultConfig: { showDate: true },
-  settings: [{ kind: "toggle", key: "showDate", label: t("widgets.trayClock.showDate") }],
+  defaultConfig: { showDate: true, click: "panel" },
+  settings: [{ kind: "toggle", key: "showDate", label: t("widgets.trayClock.showDate") }, homeClickSetting],
   setup(ctx) {
     const state = store({ now: new Date(), seconds: clockShowsSeconds() });
     // One wake per shown minute (or second), on the shared clock, as Explorer's clock does.
@@ -57,7 +57,13 @@ export default defineWidget({
     const vertical = dockVertical() && !preview;
     const date = vertical ? formatDayMonth(now) : formatDate(now, "short");
     return (
-      <Tile onClick={openNotificationCenter} preview={preview} side="full" tip={{ id: `tip:${ctx.instanceId}`, lines: windowsTip }}>
+      <Tile
+        onClick={homeClick(ctx.config, `tip:${ctx.instanceId}`)}
+        panelHover={homeHover(ctx.config, `tip:${ctx.instanceId}`)}
+        preview={preview}
+        side="full"
+        tip={{ id: `tip:${ctx.instanceId}`, lines: () => [...clockTip(true), homeClickTip(ctx.config)] }}
+      >
         <Column style={{ align: vertical ? "center" : "end", gap: ui.tile.lines.gap }}>
           <Text size={ui.tile.lines.primary} weight={400} color={ui.text} style={{ ...numeric, lineHeight: ui.tile.lines.lineHeight }}>
             {time}

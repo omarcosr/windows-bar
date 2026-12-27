@@ -28,7 +28,7 @@ mkdirSync(out, { recursive: true });
 process.env.APPDATA = join(work, "appdata");
 const { glassPresets } = await import("../src/config");
 const { glassOf } = await import("../src/glass/state");
-const glass = Object.fromEntries(Object.entries(glassPresets).map(([id, options]) => [id, glassOf(id, options)]));
+const glass = Object.fromEntries(Object.entries(glassPresets).map(([id, options]) => [id, glassOf(id as keyof typeof glassPresets, options, false)]));
 const data = (type: string, file: string) => `data:image/${type};base64,${readFileSync(file).toString("base64")}`;
 const icons = Object.fromEntries(readdirSync(join(here, "icons")).map((f) => [f.replace(".svg", ""), data("svg+xml", join(here, "icons", f))]));
 const assets = { GLASS: glass, ICONS: icons, LOGO: data("png", join(import.meta.dir, "..", "assets", "icon.png")) };

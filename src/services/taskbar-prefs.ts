@@ -12,7 +12,11 @@ function readGlom(name: "TaskbarGlomLevel" | "MMTaskbarGlomLevel"): GlomLevel {
   const v = readUserValue("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", name, "dword");
   return v === 1 || v === 2 ? v : 0;
 }
-
+const PERSONALIZE = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+/** Personalization > Colors > "Choose your Windows mode": the taskbar's and Start's (SystemUsesLightTheme; missing is dark, as readTheme takes it). */
+const readSystemLight = () => (readUserValue(PERSONALIZE, "SystemUsesLightTheme", "dword") ?? 0) !== 0;
+/** Personalization > Colors > "Transparency effects" (EnableTransparency; missing is on): off, the taskbar is solid. */
+const readTransparency = () => (readUserValue(PERSONALIZE, "EnableTransparency", "dword") ?? 1) !== 0;
 
 /** Windows taskbar settings the dock mirrors (Settings > Personalization > Taskbar). */
 export const taskbarPrefs = store({
@@ -20,6 +24,10 @@ export const taskbarPrefs = store({
   align: "center" as "center" | "left",
   /** Windows accent colour (Personalization > Colors), for the active-app indicator. */
   accent: "#0a84ff",
+  /** Windows' mode is light. Read as the module loads, so the bar's first frame is already in it. */
+  light: readSystemLight(),
+  /** Windows' transparency effects are on: the bar's acrylic can blur. */
+  transparency: readTransparency(),
   /** Height of Explorer's taskbar in logical px (48 on Windows 11), which the dock takes by default. */
   height: 48,
   /** Taskbar items > Search: 0 hidden, 1 icon, 2 box, 3 icon and label (SearchboxTaskbarMode). */
@@ -57,6 +65,10 @@ export const taskbarPrefs = store({
    * button goes to the app's last active window, then to its next ones, as Ctrl+click does, instead of listing them.
    */
   lastActiveClick: false,
+});
+
+onWatchChange(["personalize"], () => {
+  taskbarPrefs.transparency = readTransparency();
 });
 
 export type TaskbarEdge = "left" | "top" | "right" | "bottom";
@@ -196,6 +208,11 @@ export function watchTaskbarPrefs(): Promise<void> {
   onWatchChange(["advanced", "search", "dwm"], tick);
   let settle: ReturnType<typeof setTimeout> | undefined;
   onShellEvent((event) => {
+    if (event.type === "setting" && event.area === "ImmersiveColorSet" && readSystemLight() !== taskbarPrefs.light) {
+      // The mode is written before the broadcast: the bar turns with the taskbar, not after the settle.
+      taskbarPrefs.light = !taskbarPrefs.light;
+      notify();
+    }
     const relevant =
       event.type === "display" ||
       event.type === "explorerRestarted" ||

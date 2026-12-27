@@ -1,8 +1,10 @@
 import { Pressable, Text, View } from "@tarve/core";
+import { hideTip, hoverTip } from "../../../menu/hover-tip";
+import { fullForm } from "../../form";
 import { openRunDialog, openStartMenu } from "../../../native/desktop";
 import { launch } from "../../../services/windows";
 import { ui } from "../../../theme";
-import { HitReach, Tile, axisBox, iconLook, pressLook } from "../../ui";
+import { HitReach, Tile, axisBox, dockButton, iconLook, pressLook } from "../../ui";
 import { defineWidget } from "../../types";
 import { MAGNIFIED, SEARCH_TYPE, dockIndex, dockMetrics, inDockGroup, magnifyStyles, searchLook, searchSlots } from "../../magnify";
 import { Glyph, fluentGlyph } from "./shared";
@@ -60,15 +62,25 @@ export default defineWidget({
     const shown = look === "hidden" ? "icon" : look;
     const onClick = preview ? undefined : openStartMenu;
     const grouped = !preview && inDockGroup(ctx.instanceId);
+    // The taskbar's search box and button are named "Search" and show it on hover.
+    const tip = { id: `tip:${ctx.instanceId}`, lines: () => [t("widgets.launcher.search.search")] };
 
     if (grouped && shown === "icon") {
       // One app slot, magnified with the icons like the Start button.
       const magnify = magnifyStyles("dock", dockIndex(ctx.instanceId, 0), dockMetrics());
       const id = `search:${ctx.instanceId}`;
+      const hover = fullForm() ? undefined : (on: boolean) => hoverTip(id, tip.lines, on);
+      const click = () => {
+        hideTip();
+        openStartMenu();
+      };
       return (
         <Pressable
           id={id}
-          onClick={onClick}
+          aria-label={tip.lines()[0]}
+          {...dockButton}
+          onClick={click}
+          onHover={hover}
           style={{
             position: "relative",
             ...axisBox(ui.app.slot, ui.tile.height),
@@ -80,7 +92,7 @@ export default defineWidget({
             ...magnify.slot,
           }}
         >
-          <HitReach height={ui.tile.height} onClick={onClick} />
+          <HitReach height={ui.tile.height} onClick={click} onHover={hover} />
           <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, radius: 10, ...iconLook({ magnified: true }) }}>
             <View style={magnify.box}>
               <View style={magnify.icon}>
@@ -99,7 +111,7 @@ export default defineWidget({
       const width = searchSlots(shown) * ui.app.slot;
       return (
         <View style={{ width, height: ui.tile.height, align: "center", justify: "center", shrink: 0 }}>
-          <Tile width={width - 8} padding={{ left: 12, right: 12 }} gap={9} onClick={onClick} style={{ radius: ui.tile.height / 2 }}>
+          <Tile width={width - 8} padding={{ left: 12, right: 12 }} gap={9} onClick={onClick} preview={preview} tip={tip} style={{ radius: ui.tile.height / 2 }}>
             <Glyph code={fluentGlyph.search} size={16} color={ui.muted} />
             <Text size={ui.tile.lines.primary} color={ui.muted} style={{ whiteSpace: "nowrap" }}>
               {t("widgets.launcher.search.search")}
@@ -111,13 +123,13 @@ export default defineWidget({
 
     if (shown === "icon") {
       return (
-        <Tile padding={{ left: 12, right: 12 }} onClick={onClick}>
+        <Tile padding={{ left: 12, right: 12 }} onClick={onClick} preview={preview} tip={tip}>
           <Glyph code={fluentGlyph.search} size={18} />
         </Tile>
       );
     }
     return (
-      <Tile width={TILE_WIDTH[shown]} padding={{ left: 12, right: 12 }} gap={9} onClick={onClick}>
+      <Tile width={TILE_WIDTH[shown]} padding={{ left: 12, right: 12 }} gap={9} onClick={onClick} preview={preview} tip={tip}>
         <Glyph code={fluentGlyph.search} size={16} color={ui.muted} />
         <Text size={ui.tile.lines.primary} color={ui.muted} style={{ whiteSpace: "nowrap" }}>
           {t("widgets.launcher.search.search")}

@@ -5,11 +5,16 @@ import { editWidgetSettings } from "../widgets/settings";
 
 import { t } from "../i18n";
 let openGallery: () => void = () => {};
+let openSettings: () => void = () => {};
 
-/** main.tsx hands over how to open the widget gallery. */
-export function setGalleryOpener(open: () => void) {
-  openGallery = open;
+/** main.tsx hands over how to open the widget gallery and the bar's settings. */
+export function setGalleryOpener(gallery: () => void, settings: () => void) {
+  openGallery = gallery;
+  openSettings = settings;
 }
+
+/** Opens the bar's own settings. */
+export const openBarSettings = () => openSettings();
 
 /** Opens the gallery with this widget's settings popup. */
 export function openWidgetSettings(id: string) {

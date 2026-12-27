@@ -1,11 +1,11 @@
 import { Row, Text, View, store, toRaw } from "@tarve/core";
 import { numeric, ui } from "../../../theme";
-import { Meter } from "../../ui";
+import { Badge, Meter } from "../../ui";
 import type { WidgetContext } from "../../types";
 import { onClock, type ClockSubscription } from "../../../services/clock";
-import { aiUsage, resetLabel, type LimitUsage, type LocalUsage, type UsageWindow } from "../../../services/ai-usage";
+import { aiUsage, forecast, nextForecastChange, resetLabel, type LimitUsage, type LocalUsage, type UsageWindow } from "../../../services/ai-usage";
 import { oneRow } from "../finance/shared";
-import { formatTime } from "../../../native/locale-format";
+import { formatDayMonth, formatTime, formatWeekday } from "../../../native/locale-format";
 
 import { t, language } from "../../../i18n";
 /**
@@ -36,21 +36,24 @@ export type Brand = keyof typeof brand;
 export const tone = (used: number) => (used >= 90 ? ui.danger : used >= 70 ? ui.amber : ui.green);
 
 /**
- * The next moment a "resets in" label (resetLabel) changes, over every reset time in `aiUsage`:
- * whole minutes below a day ("2h 13min", "5min", "agora"), the weekday and time above.
+ * The next moment a "resets in" label (resetLabel) or a pace forecast changes, over every window in
+ * `aiUsage`: whole minutes below a day ("2h 13min", "5min", "agora"), the weekday and time above,
+ * and the forecast's own moments (nextForecastChange).
  */
 function nextLabelChange(now: number): number | null {
   let next = Infinity;
   const visit = (value: unknown) => {
     if (!value || typeof value !== "object") return;
-    for (const [key, item] of Object.entries(value)) {
-      if (key !== "resetsAt") visit(item);
-      else if (typeof item === "number" && item > now) {
-        const minutes = Math.ceil((item - now) / 60_000);
-        const at = item - (Math.min(minutes, 24 * 60) - 1) * 60_000;
-        if (at < next) next = at;
+    const w = value as UsageWindow;
+    if (typeof w.resetsAt === "number" && typeof w.used === "number") {
+      if (w.resetsAt > now) {
+        const minutes = Math.ceil((w.resetsAt - now) / 60_000);
+        next = Math.min(next, w.resetsAt - (Math.min(minutes, 24 * 60) - 1) * 60_000);
       }
+      next = Math.min(next, nextForecastChange(w, now) ?? Infinity);
+      return;
     }
+    for (const item of Object.values(value)) visit(item);
   };
   visit(toRaw(aiUsage));
   return next === Infinity ? null : next;
@@ -77,15 +80,14 @@ export function ticker<C extends object>(ctx: WidgetContext<C>) {
 
 export function Logo(props: { brand: Brand; size?: number }) {
   const b = brand[props.brand];
-  const size = props.size ?? 14;
-  return (
-    <View style={{ width: size, height: size, radius: size / 2, background: b.color, align: "center", justify: "center", shrink: 0 }}>
-      <Text size={Math.round(size * 0.62)} weight={800} color="#fff">
-        {b.letter}
-      </Text>
-    </View>
-  );
+  return <Badge color={b.color} letter={b.letter} size={props.size} />;
 }
+
+/** A window that runs out before it resets at its pace so far: its reset text turns amber. */
+export const runsOut = (w: UsageWindow | null | undefined) => forecast(w ?? null)?.kind === "runsOut";
+
+/** The reset text's colour on a tile: muted, amber when the window runs out first. */
+export const resetTone = (w: UsageWindow | null | undefined) => (runsOut(w) ? ui.amber : ui.muted);
 
 /** "5h ▬▬▬── 37% 2h 13min" */
 export function LimitRow(props: { label: string; window: UsageWindow | null; meter?: number; reset?: boolean }) {
@@ -101,7 +103,7 @@ export function LimitRow(props: { label: string; window: UsageWindow | null; met
         {props.window ? `${used}%` : "—"}
       </Text>
       {reset ? (
-        <Text size={10} color={ui.muted} style={{ ...numeric, ...tight() }}>
+        <Text size={10} color={resetTone(props.window)} style={{ ...numeric, ...tight() }}>
           {reset}
         </Text>
       ) : null}
@@ -122,16 +124,14 @@ export function StatusLine(props: { usage: LimitUsage | LocalUsage }) {
 
 export const showsData = (u: LimitUsage | LocalUsage) => u.status === "ok";
 
-const dayFormat = new Intl.DateTimeFormat(language, { weekday: "short", day: "2-digit", month: "2-digit" });
-
-/** "hoje às 16:40", "amanhã às 09:00", "dom., 18/05 às 01:00". */
+/** "hoje às 16:40", "amanhã às 09:00", "Dom, 18/05 às 01:00". */
 export function whenLabel(ms: number) {
   const day = new Date(ms);
   day.setHours(0, 0, 0, 0);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const diff = Math.round((day.getTime() - today.getTime()) / 86_400_000);
-  const date = diff === 0 ? t("widgets.ai.shared.today") : diff === 1 ? t("widgets.ai.shared.tomorrow") : diff === -1 ? t("widgets.ai.shared.yesterday") : dayFormat.format(new Date(ms));
+  const date = diff === 0 ? t("widgets.ai.shared.today") : diff === 1 ? t("widgets.ai.shared.tomorrow") : diff === -1 ? t("widgets.ai.shared.yesterday") : `${formatWeekday(new Date(ms), language)}, ${formatDayMonth(new Date(ms))}`;
   return t("widgets.ai.shared.at", { date, p1: formatTime(new Date(ms)) });
 }
 
@@ -142,19 +142,33 @@ export function windowLine(label: string, w: UsageWindow | null) {
   return t("widgets.ai.shared.used", { label, used: w.used, reset });
 }
 
+/** "No ritmo atual, acaba em 1h 20min", "No ritmo atual, dura até renovar", "Esgotado até renovar"; "" when unknown. */
+export function forecastLine(w: UsageWindow | null) {
+  const f = forecast(w);
+  if (!f) return "";
+  if (f.kind === "usedUp") return t("widgets.ai.shared.usedUp");
+  if (f.kind === "lasts") return t("widgets.ai.shared.lasts");
+  return t("widgets.ai.shared.runsOut", { p0: resetLabel(f.at) });
+}
+
 /**
- * The tip of a plan-limit tile: each window with its reset, where the numbers come from and when
- * they were read, and what a click does.
+ * The tip of a plan-limit tile: each window with its reset and pace forecast, where the numbers come
+ * from and when they were read, and what a click does.
  */
 export function limitTip(options: { name: string; usage: LimitUsage; source: string; preview?: boolean; click?: string; windows?: ("session" | "weekly" | "model")[] }) {
   const u = options.usage;
   const lines = [`${options.name}${u.plan ? t("widgets.ai.shared.plan", { plan: u.plan }) : ""}`];
+  const add = (label: string, w: UsageWindow | null) => {
+    lines.push(windowLine(label, w));
+    const pace = forecastLine(w);
+    if (pace) lines.push(pace);
+  };
   if (u.status !== "ok") lines.push(u.note || (u.status === "loading" ? t("widgets.ai.shared.loading2") : t("widgets.ai.shared.unavailable2")));
   else {
     const windows = options.windows ?? ["session", "weekly", "model"];
-    if (windows.includes("session")) lines.push(windowLine(t("widgets.ai.shared.n5HourSession"), u.session));
-    if (windows.includes("weekly") && u.weekly) lines.push(windowLine(t("widgets.ai.shared.weeklyLimit"), u.weekly));
-    if (windows.includes("model") && u.weeklyModel) lines.push(windowLine(t("widgets.ai.shared.weeklyFor", { label: u.weeklyModel.label }), u.weeklyModel));
+    if (windows.includes("session")) add(t("widgets.ai.shared.n5HourSession"), u.session);
+    if (windows.includes("weekly") && u.weekly) add(t("widgets.ai.shared.weeklyLimit"), u.weekly);
+    if (windows.includes("model") && u.weeklyModel) add(t("widgets.ai.shared.weeklyFor", { label: u.weeklyModel.label }), u.weeklyModel);
   }
   lines.push(options.preview ? t("widgets.ai.shared.sampleData") : t("widgets.ai.shared.source", { source: options.source, p1: u.updated ? t("widgets.ai.shared.read", { p0: whenLabel(u.updated) }) : "" }));
   if (options.click) lines.push(options.click);
@@ -162,23 +176,25 @@ export function limitTip(options: { name: string; usage: LimitUsage; source: str
 }
 
 const inHours = (h: number) => Date.now() + h * 3_600_000;
+const SESSION = 5 * 3_600_000;
+const WEEK = 168 * 3_600_000;
 
 export const demo = {
   claude: (): LimitUsage => ({
     status: "ok",
     note: "",
     plan: "Max",
-    session: { used: 37, resetsAt: inHours(2.2) },
-    weekly: { used: 58, resetsAt: inHours(76) },
-    weeklyModel: { used: 64, resetsAt: inHours(76), label: "Opus" },
+    session: { used: 37, resetsAt: inHours(2.2), windowMs: SESSION },
+    weekly: { used: 58, resetsAt: inHours(76), windowMs: WEEK },
+    weeklyModel: { used: 64, resetsAt: inHours(76), windowMs: WEEK, label: "Opus" },
     updated: Date.now(),
   }),
   codex: (): LimitUsage => ({
     status: "ok",
     note: "",
     plan: "Plus",
-    session: { used: 73, resetsAt: inHours(3.4) },
-    weekly: { used: 41, resetsAt: inHours(98) },
+    session: { used: 73, resetsAt: inHours(3.4), windowMs: SESSION },
+    weekly: { used: 41, resetsAt: inHours(98), windowMs: WEEK },
     weeklyModel: null,
     updated: Date.now(),
   }),

@@ -1,11 +1,11 @@
 import { Column, Row, Text } from "@tarve/core";
-import { showDockMenu, updateDockMenu, type DockMenuItem, type DockMenuSpec } from "../../../menu/dock-menu";
+import { updateDockMenu, type DockMenuItem, type DockMenuSpec } from "../../../menu/dock-menu";
 import { withIcons } from "../../../services/icons";
 import { recentItems, type Shortcut } from "../../../services/launcher-shortcuts";
 import { launch, openFileLocation } from "../../../services/windows";
 import { ui } from "../../../theme";
 import { HoverTip } from "../../../menu/hover-tip";
-import { Tile } from "../../ui";
+import { Tile, menuClick } from "../../ui";
 import { defineWidget } from "../../types";
 import { Glyph, fluentGlyph, shellMenuIcon } from "./shared";
 
@@ -25,20 +25,22 @@ function items(recent: Shortcut[]): DockMenuItem[] {
   }));
 }
 
-function openList() {
-  const recent = recentItems(LIMIT);
-  const spec = (): DockMenuSpec =>
-    withIcons(
-      () => ({
-        id: RECENT_MENU,
-        title: t("widgets.launcher.recent.recentlyOpened"),
-        subtitle: recent.length ? t("widgets.launcher.recent.clickToOpenRight") : t("widgets.launcher.recent.nothingOpenedRecently"),
-        sections: [items(recent), [{ label: t("widgets.launcher.recent.openRecentFolder"), icon: { fluent: fluentGlyph.openFolder }, onSelect: () => launch("shell:recent") }]],
-      }),
-      () => updateDockMenu(RECENT_MENU, spec),
-    );
-  showDockMenu(spec());
-}
+/** The list, opened from node `anchor`; a second click there puts it away. */
+const openList = (anchor: string) =>
+  menuClick(anchor, () => {
+    const recent = recentItems(LIMIT);
+    const spec = (): DockMenuSpec & { id: string } =>
+      withIcons(
+        () => ({
+          id: RECENT_MENU,
+          title: t("widgets.launcher.recent.recentlyOpened"),
+          subtitle: recent.length ? t("widgets.launcher.recent.clickToOpenRight") : t("widgets.launcher.recent.nothingOpenedRecently"),
+          sections: [items(recent), [{ label: t("widgets.launcher.recent.openRecentFolder"), icon: { fluent: fluentGlyph.openFolder }, onSelect: () => launch("shell:recent") }]],
+        }),
+        () => updateDockMenu(RECENT_MENU, spec),
+      );
+    return spec();
+  });
 
 export default defineWidget({
   type: "launcher-recent",
@@ -58,7 +60,7 @@ export default defineWidget({
     const label = ctx.config.showLabel;
     return (
       <HoverTip id={`tip:${ctx.instanceId}`} tip={() => [t("widgets.launcher.recent.recentlyOpened"), ...recentItems(3).map((i) => i.name), t("widgets.launcher.recent.clickToSeeList")]} disabled={preview}>
-      <Tile padding={{ left: 10, right: label ? 12 : 10 }} gap={8} onClick={preview ? undefined : openList}>
+      <Tile padding={{ left: 10, right: label ? 12 : 10 }} gap={8} onClick={preview ? undefined : openList(`tip:${ctx.instanceId}`)}>
         <Glyph code={fluentGlyph.history} size={18} />
         {label ? (
           <Column style={{ gap: lines.gap }}>

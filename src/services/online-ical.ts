@@ -1,3 +1,4 @@
+import { store } from "@tarve/core";
 import { t as tr } from "../i18n";
 /**
  * Minimal iCalendar (RFC 5545) reader for the calendar widget: VEVENTs with DTSTART/DTEND/DURATION
@@ -288,4 +289,36 @@ export function parseIcs(text: string, from: number, to: number): CalendarEvent[
     }
   }
   return out.sort((a, b) => a.start - b.start || Number(b.allDay) - Number(a.allDay));
+}
+
+/**
+ * What the iCal calendar widgets on the bar have read, for the Home panel's calendar: their events
+ * from `from` to `to` (epoch ms), the calendars' own feeds without another fetch. Empty with no
+ * widget configured (a widget showing sample data shares nothing).
+ */
+export const sharedCalendar = store({ events: [] as CalendarEvent[], from: 0, to: 0, sources: 0 });
+
+const shares = new Map<string, { events: CalendarEvent[]; from: number; to: number }>();
+
+/** A widget's events read (or null: it shows none any more); merged across widgets, each event once. */
+export function shareCalendar(widget: string, read: { events: CalendarEvent[]; from: number; to: number } | null) {
+  if (read) shares.set(widget, read);
+  else if (!shares.delete(widget)) return;
+  const seen = new Set<string>();
+  const events: CalendarEvent[] = [];
+  for (const share of shares.values())
+    for (const event of share.events) {
+      const key = `${event.uid}|${event.start}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      events.push(event);
+    }
+  events.sort((a, b) => a.start - b.start || Number(b.allDay) - Number(a.allDay));
+  const all = [...shares.values()];
+  Object.assign(sharedCalendar, {
+    events,
+    from: all.length ? Math.min(...all.map((s) => s.from)) : 0,
+    to: all.length ? Math.max(...all.map((s) => s.to)) : 0,
+    sources: all.length,
+  });
 }

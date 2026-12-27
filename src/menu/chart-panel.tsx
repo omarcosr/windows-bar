@@ -1,14 +1,17 @@
-import { Circle, Input, Line, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, Window, store, type AppHandle } from "@tarve/core";
+import { Circle, Input, Line, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, store, type AppHandle } from "@tarve/core";
+import { Window } from "../window";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
-import { numeric, onWhite, ui, veil } from "../theme";
+import { legible, MARK_CONTRAST, numeric, onWhite, ui, veil } from "../theme";
 import type { History } from "../services/finance-providers";
 import { launch } from "../services/windows";
 import { FluentGlyph } from "./dock-menu";
 import { createDockPopup } from "./dock-popup";
 import { hideTip } from "./hover-tip";
-import { barTheme, popupFrame, popupSurface } from "./popup";
-import { formatDate, formatDayMonth, formatTime } from "../native/locale-format";
+import { registerSurface, surfaceOpened } from "./on-screen";
+import { popupTheme, popupFrame, popupSurface } from "./popup";
+import { accent, corner, space, textSize, textWidth, withAlpha } from "./look";
+import { formatDate, formatDayMonth, formatNumber, formatTime, formatWeekday } from "../native/locale-format";
 
 import { t as tr, language, formatDecimal } from "../i18n";
 /**
@@ -62,11 +65,12 @@ export interface ChartSource {
 }
 
 const TITLE = "WindowsBar Chart";
-const WIDTH = 380;
 const PAD = 16;
 const PLOT_W = 296;
 const PLOT_H = 150;
-const AXIS_W = WIDTH - PAD * 2 - PLOT_W - 8;
+/** The axis beside the plot, wide enough for its labels at the look's text size; the panel is the plot, the axis and its padding. */
+const axisWidth = () => textWidth(44);
+const panelWidth = () => PLOT_W + 8 + axisWidth() + 2 * space(PAD);
 const SURFACE = "cp-panel";
 /** The ring around the hovered point, in the colour of the surface under it. */
 const surface = () => (onWhite() ? "#ffffff" : "#202020");
@@ -101,23 +105,19 @@ let dragged = false;
 
 // ---------- formatting ----------
 
-const longFormat = new Intl.DateTimeFormat(language, { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
-
 function when(ms: number, intraday: boolean, long = false) {
   const d = new Date(ms);
   if (intraday) return `${formatDayMonth(d)} ${formatTime(d)}`;
-  return long ? longFormat.format(d).replace(/\.,/g, ",") : formatDate(d);
+  return long ? `${formatWeekday(d, language)}, ${formatDate(d)}` : formatDate(d);
 }
-
-const compactFormat = new Intl.NumberFormat(language, { notation: "compact", maximumFractionDigits: 1 });
 
 /** An axis label: short, without the currency (the header and the readout carry it). */
 function axisText(value: number) {
   const v = Math.abs(value);
   if (v === 0) return "0";
-  if (v >= 10_000) return compactFormat.format(value);
+  if (v >= 10_000) return formatNumber(value, { notation: "compact", maximumFractionDigits: 1 });
   const digits = v >= 100 ? 0 : v >= 1 ? 2 : 4;
-  return value.toLocaleString(language, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 const pct = (value: number) => `${value >= 0 ? "+" : "−"}${formatDecimal(Math.abs(value), 2)}%`;
@@ -259,9 +259,9 @@ function Chip(props: { label: string; on: boolean; onClick: () => void; id?: str
       focusable={false}
       onClick={props.onClick}
       style={{
-        height: 26,
+        minHeight: space(26),
         padding: { left: 9, right: 9 },
-        radius: 4,
+        radius: corner(4),
         align: "center",
         justify: "center",
         cursor: "pointer",
@@ -269,7 +269,7 @@ function Chip(props: { label: string; on: boolean; onClick: () => void; id?: str
         hover: { background: props.on ? veil(0.12) : veil(0.06) },
       }}
     >
-      <Text size={12} weight={props.on ? 600 : 400} color={props.on ? ui.text : ui.muted} style={{ whiteSpace: "nowrap" }}>
+      <Text size={textSize(12)} weight={props.on ? 600 : 400} color={props.on ? ui.text : ui.muted} style={{ whiteSpace: "nowrap" }}>
         {props.label}
       </Text>
     </Pressable>
@@ -277,6 +277,9 @@ function Chip(props: { label: string; on: boolean; onClick: () => void; id?: str
 }
 
 function Button(props: { label: string; accent?: boolean; disabled?: boolean; glyph?: number; onClick: () => void; id?: string }) {
+  const a = accent();
+  const marked = props.accent && !props.disabled;
+  const ink = marked ? a.ink : ui.text;
   return (
     <Pressable
       id={props.id}
@@ -285,21 +288,21 @@ function Button(props: { label: string; accent?: boolean; disabled?: boolean; gl
       style={{
         direction: "row",
         gap: 6,
-        height: 30,
+        minHeight: space(30),
         padding: { left: 12, right: 12 },
-        radius: 4,
+        radius: corner(4),
         align: "center",
         justify: "center",
         cursor: props.disabled ? "default" : "pointer",
         opacity: props.disabled ? 0.55 : 1,
-        background: props.accent && !props.disabled ? ui.blue : veil(0.06),
+        background: marked ? a.fill : veil(0.06),
         borderWidth: 1,
-        borderColor: props.accent && !props.disabled ? veil(0.12) : veil(0.07),
-        hover: props.disabled ? undefined : { background: props.accent ? "#3b9cff" : veil(0.1) },
+        borderColor: marked ? veil(0.12) : veil(0.07),
+        hover: props.disabled ? undefined : { background: props.accent ? withAlpha(a.fill, 0.88) : veil(0.1) },
       }}
     >
-      {props.glyph ? <FluentGlyph code={props.glyph} size={12} color={props.accent && !props.disabled ? "#fff" : ui.text} /> : null}
-      <Text size={12} weight={props.accent ? 600 : 400} color={props.accent && !props.disabled ? "#fff" : ui.text} style={{ whiteSpace: "nowrap" }}>
+      {props.glyph ? <FluentGlyph code={props.glyph} size={12} color={ink} /> : null}
+      <Text size={textSize(12)} weight={props.accent ? 600 : 400} color={ink} style={{ whiteSpace: "nowrap" }}>
         {props.label}
       </Text>
     </Pressable>
@@ -320,49 +323,49 @@ function Header(props: { data: NonNullable<ReturnType<typeof series>> | null }) 
       change = { abs: last - first, rel: first ? ((last - first) / first) * 100 : null, text: tr("menu.chartPanel.in", { rangeLabel }) };
     } else if (d.compare) {
       const before = d.compare[d.compare.length - 1]!;
-      change = { abs: last - before, rel: before ? ((last - before) / Math.abs(before)) * 100 : null, text: `vs ${compareLabel()}` };
+      change = { abs: last - before, rel: before ? ((last - before) / Math.abs(before)) * 100 : null, text: tr("menu.chartPanel.vs", { label: compareLabel() }) };
     }
   }
   const up = (change?.abs ?? 0) >= 0;
   return (
     <View style={{ gap: 2 }}>
-      <Row style={{ align: "center", gap: 8, height: 20 }}>
-        <View style={{ width: 18, height: 18, radius: 9, background: s.brand.color, align: "center", justify: "center", shrink: 0 }}>
-          <Text size={11} weight={800} color="#fff" style={{ lineHeight: 1 }}>
+      <Row style={{ align: "center", gap: 8, minHeight: 20 }}>
+        <View style={{ width: textSize(18), height: textSize(18), radius: textSize(18) / 2, background: s.brand.color, align: "center", justify: "center", shrink: 0 }}>
+          <Text size={textSize(11)} weight={800} color="#fff" style={{ lineHeight: 1 }}>
             {s.brand.letter}
           </Text>
         </View>
-        <Text size={13} weight={600} color={ui.text} style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        <Text size={textSize(13)} weight={600} color={ui.text} style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
           {s.title}
         </Text>
         {main?.demo ? (
-          <Text size={11} color={ui.faint}>
+          <Text size={textSize(11)} color={ui.faint}>
             {tr("menu.chartPanel.sampleData")}
           </Text>
         ) : (
           unique(marks().map((m) => m.tag)).map((tag) => (
-            <Text size={11} color={marks().some((m) => m.tag === tag && m.danger) ? ui.danger : ui.faint}>
+            <Text size={textSize(11)} color={marks().some((m) => m.tag === tag && m.danger) ? legible(ui.danger) : ui.faint}>
               {tag}
             </Text>
           ))
         )}
         {panel.loading ? (
-          <Text size={11} color={ui.muted}>
+          <Text size={textSize(11)} color={ui.muted}>
             {tr("menu.chartPanel.loading")}
           </Text>
         ) : null}
       </Row>
-      <Row style={{ align: "end", gap: 10, height: 30 }}>
-        <Text size={22} weight={600} color={ui.text} style={{ ...numeric, lineHeight: 1.2 }}>
+      <Row style={{ align: "end", gap: 10, minHeight: 30 }}>
+        <Text size={textSize(22)} weight={600} color={ui.text} style={{ ...numeric, lineHeight: 1.2 }}>
           {value || "—"}
         </Text>
         {change ? (
-          <Text size={12} weight={600} color={up ? ui.green : ui.danger} style={{ ...numeric, margin: { bottom: 4 } }}>
+          <Text size={textSize(12)} weight={600} color={legible(up ? ui.green : ui.danger)} style={{ ...numeric, margin: { bottom: 4 } }}>
             {`${up ? "▲" : "▼"} ${s.format(Math.abs(change.abs), d!.currency)}${change.rel !== null ? ` (${pct(change.rel)})` : ""}`}
           </Text>
         ) : null}
         {change ? (
-          <Text size={12} color={ui.muted} style={{ margin: { bottom: 4 }, whiteSpace: "nowrap" }}>
+          <Text size={textSize(12)} color={ui.muted} style={{ margin: { bottom: 4 }, whiteSpace: "nowrap" }}>
             {change.text}
           </Text>
         ) : null}
@@ -403,7 +406,7 @@ function Readout(props: { data: NonNullable<ReturnType<typeof series>> }) {
         first: [{ text: tr("menu.chartPanel.fromTo", { p0: when(d.at[a]!, d.intraday), p1: when(d.at[b]!, d.intraday), p2: sum ? tr("menu.chartPanel.cumulative") : "" }) }],
         second: [
           { text: `${f(from)} → ${f(to)}`, bold: true },
-          { text: `Δ ${delta >= 0 ? "+" : "−"}${f(Math.abs(delta))}${rel}`, color: delta >= 0 ? ui.green : ui.danger, bold: true },
+          { text: `Δ ${delta >= 0 ? "+" : "−"}${f(Math.abs(delta))}${rel}`, color: legible(delta >= 0 ? ui.green : ui.danger), bold: true },
         ],
         clear: true,
       };
@@ -430,16 +433,16 @@ function Readout(props: { data: NonNullable<ReturnType<typeof series>> }) {
     };
   })();
   const line = (parts: Line[]) => (
-    <Row style={{ height: 15, align: "center", gap: 8, minWidth: 0, overflow: "hidden" }}>
+    <Row style={{ height: textSize(15), align: "center", gap: 8, minWidth: 0, overflow: "hidden" }}>
       {parts.map((p) => (
-        <Text size={11} weight={p.bold ? 600 : 400} color={p.color ?? ui.text} style={{ ...numeric, whiteSpace: "nowrap", shrink: p.bold ? 0 : 1, overflow: "hidden", textOverflow: "ellipsis" }}>
+        <Text size={textSize(11)} weight={p.bold ? 600 : 400} color={p.color ?? ui.text} style={{ ...numeric, whiteSpace: "nowrap", shrink: p.bold ? 0 : 1, overflow: "hidden", textOverflow: "ellipsis" }}>
           {p.text}
         </Text>
       ))}
     </Row>
   );
   return (
-    <Row style={{ align: "center", gap: 6, height: 32 }}>
+    <Row style={{ align: "center", gap: 6, minHeight: 2 * textSize(15) + 2 }}>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         {line(text.first)}
         {line(text.second)}
@@ -450,7 +453,7 @@ function Readout(props: { data: NonNullable<ReturnType<typeof series>> }) {
           onClick={() => {
             panel.a = panel.b = -1;
           }}
-          style={{ width: 22, height: 22, radius: 4, align: "center", justify: "center", cursor: "pointer", hover: { background: veil(0.08) } }}
+          style={{ width: 22, height: 22, radius: corner(4, 11), align: "center", justify: "center", cursor: "pointer", hover: { background: veil(0.08) } }}
         >
           <FluentGlyph code={0xe711 /* Cancel */} size={10} color={ui.muted} />
         </Pressable>
@@ -474,7 +477,7 @@ function Plot(props: { data: NonNullable<ReturnType<typeof series>> }) {
   const y = (v: number) => top + (1 - (v - lo) / (hi - lo || 1)) * (bottom - top);
   const x = (i: number, len = n) => (len < 2 ? PLOT_W / 2 : (i / (len - 1)) * PLOT_W);
   const up = d.values[n - 1]! >= (src!.mode === "sum" ? (d.compare?.[d.compare.length - 1] ?? 0) : d.values[0]!);
-  const color = up ? ui.green : ui.danger;
+  const color = legible(up ? ui.green : ui.danger, MARK_CONTRAST);
   const line = d.values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
   const area = `M 0 ${bottom} L ${d.values.map((v, i) => `${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(" L ")} L ${PLOT_W} ${bottom} Z`;
   const cmp = d.compare ? d.compare.map((v, i) => `${x(i, d.compare!.length).toFixed(1)},${y(v).toFixed(1)}`).join(" ") : "";
@@ -483,20 +486,21 @@ function Plot(props: { data: NonNullable<ReturnType<typeof series>> }) {
   const h = panel.hover;
   const hj = d.compare && h >= 0 ? Math.round((h / Math.max(1, n - 1)) * (d.compare.length - 1)) : -1;
   const grid = [0.25, 0.5, 0.75].map((t) => top + t * (bottom - top));
+  const mark = accent().fill;
   return (
     <Svg width={PLOT_W} height={PLOT_H} viewBox={[0, 0, PLOT_W, PLOT_H]}>
       {grid.map((gy) => (
         <Line x1={0} y1={gy} x2={PLOT_W} y2={gy} stroke={veil(0.06)} stroke-width={1} />
       ))}
       <Line x1={0} y1={bottom + 0.5} x2={PLOT_W} y2={bottom + 0.5} stroke={veil(0.14)} stroke-width={1} />
-      {a >= 0 ? <SvgRect x={x(a)} y={0} width={Math.max(1, x(b) - x(a))} height={PLOT_H} fill={ui.blue} fill-opacity={0.16} stroke="none" /> : null}
+      {a >= 0 ? <SvgRect x={x(a)} y={0} width={Math.max(1, x(b) - x(a))} height={PLOT_H} fill={mark} fill-opacity={0.16} stroke="none" /> : null}
       <Path d={area} fill={color} fill-opacity={0.1} stroke="none" />
       {cmp ? <Polyline points={cmp} fill="none" stroke={veil(0.45)} stroke-width={1.4} stroke-dasharray="4 3" stroke-linejoin="round" /> : null}
       <Polyline points={line} fill="none" stroke={color} stroke-width={1.8} stroke-linejoin="round" stroke-linecap="round" />
-      {a >= 0 ? <Line x1={x(a)} y1={0} x2={x(a)} y2={PLOT_H} stroke={ui.blue} stroke-width={1} /> : null}
-      {b >= 0 && b !== a ? <Line x1={x(b)} y1={0} x2={x(b)} y2={PLOT_H} stroke={ui.blue} stroke-width={1} /> : null}
-      {a >= 0 ? <Circle cx={x(a)} cy={y(src!.mode === "sum" ? d.values[a]! - d.raw[a]! : d.values[a]!)} r={3} fill={ui.blue} stroke="none" /> : null}
-      {b >= 0 && b !== a ? <Circle cx={x(b)} cy={y(d.values[b]!)} r={3} fill={ui.blue} stroke="none" /> : null}
+      {a >= 0 ? <Line x1={x(a)} y1={0} x2={x(a)} y2={PLOT_H} stroke={mark} stroke-width={1} /> : null}
+      {b >= 0 && b !== a ? <Line x1={x(b)} y1={0} x2={x(b)} y2={PLOT_H} stroke={mark} stroke-width={1} /> : null}
+      {a >= 0 ? <Circle cx={x(a)} cy={y(src!.mode === "sum" ? d.values[a]! - d.raw[a]! : d.values[a]!)} r={3} fill={mark} stroke="none" /> : null}
+      {b >= 0 && b !== a ? <Circle cx={x(b)} cy={y(d.values[b]!)} r={3} fill={mark} stroke="none" /> : null}
       {h >= 0 ? <Line x1={x(h)} y1={0} x2={x(h)} y2={PLOT_H} stroke={veil(0.35)} stroke-width={1} /> : null}
       {hj >= 0 ? <Circle cx={x(h)} cy={y(d.compare![hj]!)} r={2.5} fill={veil(0.7)} stroke="none" /> : null}
       {h >= 0 ? <Circle cx={x(h)} cy={y(d.values[h]!)} r={3.5} fill={color} stroke={surface()} stroke-width={1.5} /> : null}
@@ -511,7 +515,7 @@ function Chart() {
   if (!d) {
     return (
       <View style={{ height: PLOT_H + 18 + 20, align: "center", justify: "center", gap: 6 }}>
-        <Text size={12} color={panel.error ? ui.danger : ui.muted}>
+        <Text size={textSize(12)} color={panel.error ? legible(ui.danger) : ui.muted}>
           {panel.error || (panel.loading ? tr("menu.chartPanel.loading2") : tr("menu.chartPanel.noDataForThis"))}
         </Text>
       </View>
@@ -521,7 +525,7 @@ function Chart() {
   const max = Math.max(...all);
   const min = src!.mode === "sum" ? Math.min(0, ...all) : Math.min(...all);
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: space(4) }}>
       <Readout data={d} />
       <Row style={{ gap: 8, align: "start" }}>
         <Pressable
@@ -553,20 +557,20 @@ function Chart() {
         >
           <Plot data={d} />
         </Pressable>
-        <View style={{ width: AXIS_W, height: PLOT_H, justify: "between", shrink: 0 }}>
-          <Text size={10} color={ui.muted} style={{ ...numeric, whiteSpace: "nowrap" }}>
+        <View style={{ width: axisWidth(), height: PLOT_H, justify: "between", shrink: 0 }}>
+          <Text size={textSize(10)} color={ui.muted} style={{ ...numeric, whiteSpace: "nowrap" }}>
             {axisText(max)}
           </Text>
-          <Text size={10} color={ui.muted} style={{ ...numeric, whiteSpace: "nowrap" }}>
+          <Text size={textSize(10)} color={ui.muted} style={{ ...numeric, whiteSpace: "nowrap" }}>
             {axisText(min)}
           </Text>
         </View>
       </Row>
       <Row style={{ width: PLOT_W, justify: "between" }}>
-        <Text size={10} color={ui.muted} style={numeric}>
+        <Text size={textSize(10)} color={ui.muted} style={numeric}>
           {when(d.at[0]!, d.intraday)}
         </Text>
-        <Text size={10} color={ui.muted} style={numeric}>
+        <Text size={textSize(10)} color={ui.muted} style={numeric}>
           {when(d.at[d.at.length - 1]!, d.intraday)}
         </Text>
       </Row>
@@ -579,11 +583,11 @@ function Compare() {
   if (s.compares.length < 2 && !s.symbolInput) return null;
   const typedOn = panel.compare.startsWith("sym:") && !s.compares.some((o) => o.value === panel.compare);
   return (
-    <View style={{ gap: 4 }}>
-      <Text size={11} color={ui.muted}>
+    <View style={{ gap: space(4) }}>
+      <Text size={textSize(11)} color={ui.muted}>
         {tr("menu.chartPanel.compareWith")}
       </Text>
-      <Row style={{ align: "center", gap: 2, wrap: true, rowGap: 4 }}>
+      <Row style={{ align: "center", gap: 2, wrap: true, rowGap: space(4) }}>
       {s.compares.map((o) => (
         <Chip id={`cp-cmp-${o.value}`} label={o.label} on={panel.compare === o.value} onClick={() => pickCompare(o.value)} />
       ))}
@@ -601,20 +605,20 @@ function Compare() {
             if (t) pickCompare(`sym:${t}`);
           }}
           style={{
-            width: 96,
+            width: textWidth(96),
             margin: { left: 4 },
-            height: 26,
-            fontSize: 12,
-            radius: 4,
+            height: textSize(26),
+            fontSize: textSize(12),
+            radius: corner(4),
             padding: { left: 8, right: 8 },
             background: typedOn ? chipOn() : veil(0.05),
             borderWidth: 1,
-            borderColor: typedOn ? ui.blue : veil(0.08),
+            borderColor: typedOn ? accent().fill : veil(0.08),
           }}
         />
       ) : null}
       {panel.compareError ? (
-        <Text size={11} color={ui.danger} style={{ margin: { left: 6 } }}>
+        <Text size={textSize(11)} color={legible(ui.danger)} style={{ margin: { left: 6 } }}>
           {panel.compareError}
         </Text>
       ) : null}
@@ -629,15 +633,15 @@ function Footer() {
   const inUse = !!applied && applied.range === panel.range && (applied.compare === undefined || applied.compare === panel.compare);
   const stamp = main?.demo ? tr("menu.chartPanel.sampleData") : main ? tr("menu.chartPanel.dataFrom", { p0: when(main.asOf, true) }) : "";
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: space(8) }}>
       <View style={{ height: 1, background: veil(0.07) }} />
       <Row style={{ align: "center", gap: 8 }}>
-        <Text size={11} color={ui.muted} style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        <Text size={textSize(11)} color={ui.muted} style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
           {`${s.source}${stamp ? ` · ${stamp}` : ""}`}
         </Text>
       </Row>
       {unique(marks().map((m) => m.note)).map((note) => (
-        <Text size={11} color={ui.muted}>
+        <Text size={textSize(11)} color={ui.muted}>
           {note}
         </Text>
       ))}
@@ -665,7 +669,7 @@ function Footer() {
 export function ChartPanel() {
   void panel.key;
   void panel.rev;
-  if (!src) return <View style={{ width: WIDTH }} />;
+  if (!src) return <View style={{ width: panelWidth() }} />;
   const s = src;
   return (
     <View
@@ -674,9 +678,9 @@ export function ChartPanel() {
       style={popupSurface({
         alignSelf: "start",
         shrink: 0,
-        width: WIDTH,
-        gap: 12,
-        padding: PAD,
+        width: panelWidth(),
+        gap: space(12),
+        padding: space(PAD),
       })}
     >
       <Header data={series()} />
@@ -698,7 +702,7 @@ function FlyoutView() {
   return (
     <Window
       title={TITLE}
-      width={WIDTH + 40}
+      width={panelWidth() + 40}
       height={520}
       frameless
       resizable={false}
@@ -707,7 +711,7 @@ function FlyoutView() {
       backdrop="transparent"
       visible={false}
       chrome="none"
-      theme={barTheme()}
+      theme={popupTheme()}
       style={popupFrame}
     >
       <ChartPanel />
@@ -727,6 +731,7 @@ export async function openChartPanel(source: ChartSource) {
   if (!(await popup.locate(still)) || !(await popup.measure(still))) return;
   popup.show();
   surfaceChanged();
+  surfaceOpened("chart");
   h.activate();
 }
 
@@ -741,6 +746,7 @@ export function closeChartPanel() {
 export function chartPanelOpen() {
   return popup.shown;
 }
+registerSurface("chart", { shown: chartPanelOpen, clicked: () => true, close: closeChartPanel });
 
 /** Opens the panel for `source`, or closes it when it already shows that tile (a second click on the tile). */
 export function toggleChartPanel(source: ChartSource) {
@@ -754,7 +760,7 @@ export function setChartPanelHost(app: AppHandle) {
 }
 
 export async function initChartPanel(app: AppHandle) {
-  handle = app.openWindow(FlyoutView, { id: "chart-panel", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true });
+  handle = app.openWindow(FlyoutView, { id: "chart-panel", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true, pointerEvents: true });
   host = handle;
   await handle.ready;
   popup.attach(handle);

@@ -25,12 +25,12 @@ import {
   type StockRange,
 } from "../../../services/finance-providers";
 import { numeric, ui, veil } from "../../../theme";
-import { Tile } from "../../ui";
+import { DemoTag, Tile, columnValue } from "../../ui";
 import { FluentGlyph } from "../../../menu/dock-menu";
 import { defineWidget } from "../../types";
 import {
   QuoteTile,
-  Status,
+  Delta,
   asChart,
   changeText,
   chartClick,
@@ -53,6 +53,7 @@ import {
 } from "./shared";
 
 import { t as tr, formatDecimal, language } from "../../../i18n";
+import { currencyDigits } from "../../../native/locale-format";
 /** The symbols other tiles of these types show, for "Comparar com" (up to 3, without `self`). */
 function otherSymbols(types: readonly string[], self: string, of: (config: Record<string, unknown>) => string[]) {
   const out: string[] = [];
@@ -352,7 +353,7 @@ export const stockChart = defineWidget<{ ticker: string; range: string; display:
   category: "finance",
   defaultConfig: { ticker: "AAPL", range: "1d", display: "original", change: "day", chart: "line", click: "panel", refresh: "5" },
   settings: [
-    { kind: "text", key: "ticker", label: "Ticker", description: tr("widgets.finance.markets.yahooFormatAaplPetr4"), placeholder: "AAPL" },
+    { kind: "text", key: "ticker", label: tr("widgets.finance.markets.ticker"), description: tr("widgets.finance.markets.yahooFormatAaplPetr4"), placeholder: "AAPL" },
     displaySetting,
     changeSetting,
     chartSetting,
@@ -463,7 +464,7 @@ export const watchlist = defineWidget<WatchConfig, Remote<Watch>>({
   category: "finance",
   defaultConfig: { tickers: "AAPL, MSFT, NVDA", display: "original", change: "day", range: "5d", click: "panel", refresh: "5" },
   settings: [
-    { kind: "text", key: "tickers", label: "Tickers", description: tr("widgets.finance.markets.commaSeparatedUpTo"), placeholder: "AAPL, MSFT, NVDA" },
+    { kind: "text", key: "tickers", label: tr("widgets.finance.markets.tickers"), description: tr("widgets.finance.markets.commaSeparatedUpTo"), placeholder: "AAPL, MSFT, NVDA" },
     displaySetting,
     changeSetting,
     { ...rangeSetting, label: tr("widgets.finance.markets.changeWindow"), when: (c) => c.change === "window" },
@@ -534,7 +535,7 @@ export const watchlist = defineWidget<WatchConfig, Remote<Watch>>({
     return (
       <Tile
         icon={<FluentGlyph code={0xe9d2} size={ui.app.icon - 4} color={ui.blue} />}
-        value={lead ? `${lead.change >= 0 ? "+" : "−"}${formatDecimal(Math.abs(lead.change), 1)}%` : undefined}
+        value={lead ? columnValue(changeText(lead.change), changeText(lead.change, 1), changeText(lead.change, 0)) : "—"}
         valueColor={lead ? (lead.change >= 0 ? ui.green : ui.danger) : undefined} gap={4} tip={{ id: tileAnchor(ctx), lines: tip }} preview={preview}>
         {tickers.map((t) => {
           const q = quotes[t]!;
@@ -559,11 +560,7 @@ export const watchlist = defineWidget<WatchConfig, Remote<Watch>>({
                 <Text size={10} weight={700} color={ui.muted} style={{ flex: 1, lineHeight: 1.15 }}>
                   {t.replace(/\.SA$/, "")}
                 </Text>
-                {showChange ? (
-                  <Text size={10} weight={700} color={up ? ui.green : ui.danger} style={{ ...numeric, lineHeight: 1.15 }}>
-                    {`${up ? "+" : "−"}${formatDecimal(Math.abs(q.change), 1)}%`}
-                  </Text>
-                ) : null}
+                {showChange ? <Delta value={q.change} digits={2} inline /> : null}
               </Row>
               <Text size={12} weight={700} color={failed.includes(t) ? ui.faint : ui.text} style={{ ...numeric, lineHeight: 1.15 }}>
                 {currency ? priceIn(q.price, currency) : price(q.price)}
@@ -576,7 +573,7 @@ export const watchlist = defineWidget<WatchConfig, Remote<Watch>>({
             {"—"}
           </Text>
         )}
-        {tickers.length === 0 || state.demo || error ? <Status demo={state.demo} error={error} /> : null}
+        {tickers.length === 0 || state.demo || error ? <DemoTag demo={state.demo} error={error} /> : null}
       </Tile>
     );
   },
@@ -768,7 +765,7 @@ export const currency = defineWidget<CurrencyConfig, Remote<Quote>>({
     const tip = () => {
       const q = state.data;
       const lines = [`1 ${from} = ${q ? priceIn(q.price, to, 4) : "—"}`];
-      if (q && amount !== 1) lines.push(`${amountLabel} ${from} = ${priceIn(q.price * amount, to, 2)}`);
+      if (q && amount !== 1) lines.push(`${amountLabel} ${from} = ${priceIn(q.price * amount, to, currencyDigits(to))}`);
       if (q && change !== "none" && q.reference)
         lines.push(`${changeText(q.change)} ${FX_CHANGE_TEXT[change]}${tr("widgets.finance.markets.was", { p0: priceIn(q.reference, to, 4) })}${q.referenceAt ? ` (${dayLabel(q.referenceAt)})` : ""}`);
       if (c.chart !== "none") lines.push(tr("widgets.finance.markets.chartOnePointPer", { p0: FX_WINDOW_TEXT[asFxWindow(c.window)] }));

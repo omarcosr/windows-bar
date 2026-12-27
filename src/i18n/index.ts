@@ -1,6 +1,6 @@
 import i18next from "i18next";
 import { config } from "../config";
-import { windowsDisplayIsPortuguese } from "../native/locale-format";
+import { formatNumber, windowsDisplayIsPortuguese } from "../native/locale-format";
 import enUS from "../locales/en-US/translation.json" with { type: "json" };
 import ptBR from "../locales/pt-BR/translation.json" with { type: "json" };
 
@@ -40,12 +40,12 @@ void i18next.init({
 
 export const t = i18next.t;
 
-const decimalFormats = new Map<number, Intl.NumberFormat>();
-/** A number with exactly `digits` decimals in the UI language ("12,5" / "12.5"); one formatter per digit count. */
+// `{{count, number}}` in the regional format, as every other number.
+i18next.services.formatter?.add("number", (value, _lng, options) => formatNumber(Number(value), options as Intl.NumberFormatOptions));
+
+/** A number with exactly `digits` decimals in the regional format ("12,5" / "12.5"). */
 export function formatDecimal(value: number, digits: number): string {
-  let format = decimalFormats.get(digits);
-  if (!format) decimalFormats.set(digits, (format = new Intl.NumberFormat(language, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false })));
-  return format.format(value);
+  return formatNumber(value, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
 }
 
 /** The language the saved setting asks for differs from the running one: a restart applies it. */

@@ -338,10 +338,30 @@ export function refreshWindows() {
     signature = next;
     saveOrder(windows);
     if (activeHwnd !== desktop.activeHwnd) clearFlashing(activeHwnd);
-    desktop.apps = apps;
+    if (!patchApps(apps)) desktop.apps = apps;
     desktop.activeKey = activeKey;
     desktop.activeHwnd = activeHwnd;
   }
+}
+
+/**
+ * Writes `apps` over the list shown when only what its buttons hold changed (titles, minimized, the
+ * windows' z-order, a name that landed): the same apps with the same windows in the same order.
+ * Changed in place, a render hears only the values it read (a label its title, a preview the order),
+ * and an icon-only dock is not rendered again for a console's progress in its title. False when an
+ * app or a window came, went or moved: the list is replaced.
+ */
+function patchApps(apps: RunningApp[]): boolean {
+  const shown = desktop.apps;
+  const same = (a: RunningApp, s: RunningApp) => a.key === s.key && a.windows.length === s.windows.length && a.windows.every((w, i) => w.hwnd === s.windows[i]!.hwnd);
+  if (shown.length !== apps.length || !apps.every((a, i) => same(a, shown[i]!))) return false;
+  apps.forEach((a, i) => {
+    const s = shown[i]!;
+    Object.assign(s, { exe: a.exe, program: a.program, explicitId: a.explicitId, name: a.name });
+    a.windows.forEach((w, j) => Object.assign(s.windows[j]!, { title: w.title, minimized: w.minimized }));
+    if (a.recent.join() !== s.recent.join()) s.recent = a.recent;
+  });
+  return true;
 }
 
 /**
@@ -441,7 +461,9 @@ function countsAsApp(hwnd: HWND) {
  */
 export function launch(path: string) {
   const directory = /^[a-z]:\\.*\.exe$/i.test(path) ? dirname(path) : undefined;
-  if (!openUri(path, directory)) console.error("[windows] Não foi possível abrir", path);
+  void openUri(path, directory).then((opened) => {
+    if (!opened) console.error("[windows] Não foi possível abrir", path);
+  });
 }
 
 /** Taskbar click: open, bring forward, cycle windows or minimize, as Windows does. */
@@ -557,7 +579,9 @@ export function activateWindowButton(hwnd: HWND) {
 /** Ctrl+Shift+click: the pinned shortcut or program started with the shell's "runas" verb (UAC prompt), as the taskbar does. */
 export function launchAsAdmin(path: string) {
   const directory = /^[a-z]:\\.*\.exe$/i.test(path) ? dirname(path) : undefined;
-  if (!openUri(path, directory, "runas")) console.error("[windows] Não foi possível abrir como administrador", path);
+  void openUri(path, directory, "runas").then((opened) => {
+    if (!opened) console.error("[windows] Não foi possível abrir como administrador", path);
+  });
 }
 /**
  * Ctrl+click, as on the taskbar: the app's windows take turns in front, in the button's order; the

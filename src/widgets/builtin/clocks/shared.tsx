@@ -1,7 +1,9 @@
 import { Circle, Line, Polygon, Svg, Text, View, store } from "@tarve/core";
-import { formatDatePicture, formatTime } from "../../../native/locale-format";
+import { formatDatePicture, formatWeekday } from "../../../native/locale-format";
 import { openNotificationCenter } from "../../../native/desktop";
 import { zoneOptions } from "../../../native/clocks-zones";
+import { homeClick, homeClickSetting, homeClickTip, homeHover } from "../../../panels/home";
+import { clockTip } from "../../../services/clock-tooltip";
 import { launch } from "../../../services/windows";
 import { numeric, ui, veil, LIGHT_TEXT } from "../../../theme";
 import type { DockMenuItem } from "../../../menu/dock-menu";
@@ -10,6 +12,19 @@ import { every, onClock, type ClockUnit } from "../../../services/clock";
 import { onConfigSaved } from "../../../config";
 
 import { t as tr, language } from "../../../i18n";
+
+/** Every clock's "On click": the Home panel (default) or Windows' notification center. */
+export const clickSetting = homeClickSetting;
+
+/**
+ * A clock's click, hover tip and the panel's hover, by its "On click": the Home panel above the
+ * clock (on the calendar for the date faces), or the notification center; the tip ends with what
+ * the click opens.
+ */
+export function clockClick<C extends { click: string }>(ctx: WidgetContext<C>, start: "home" | "calendar" = "home", lines: () => string[] = clockTip) {
+  const id = `tip:${ctx.instanceId}`;
+  return { id, onClick: homeClick(ctx.config, id, start), tip: () => [...lines(), homeClickTip(ctx.config)], panelHover: homeHover(ctx.config, id, start) };
+}
 /**
  * A store with `now`, moved on the shared clock at each `unit` boundary (the coarsest the face
  * shows: seconds, minutes, or the day for date-only faces) while the dock is visible.
@@ -30,7 +45,7 @@ export const demoNow = () => {
   return d;
 };
 
-export type HourFormat = "system" | "24" | "12";
+export { clockParts, timeText, type HourFormat } from "./time-text";
 
 export const hourFormatSetting = {
   kind: "choice" as const,
@@ -43,38 +58,10 @@ export const hourFormatSetting = {
   ],
 };
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** The 24-hour Windows format? Read from the user's short time picture via a probe at 13:00. */
-function systemIs24h() {
-  const probe = new Date(2000, 0, 1, 13, 0, 0);
-  return /13/.test(formatTime(probe));
-}
-
-/**
- * Hours, minutes, seconds and an AM/PM suffix for the clock faces that draw digits themselves.
- * "system" follows Windows' regional format (24 h or 12 h); `utc` reads the UTC fields (zones).
- */
-export function clockParts(d: Date, format: HourFormat, utc = false) {
-  const h24 = utc ? d.getUTCHours() : d.getHours();
-  const m = utc ? d.getUTCMinutes() : d.getMinutes();
-  const s = utc ? d.getUTCSeconds() : d.getSeconds();
-  const twelve = format === "12" || (format === "system" && !systemIs24h());
-  const h = twelve ? h24 % 12 || 12 : h24;
-  return { hh: twelve ? String(h) : pad(h), mm: pad(m), ss: pad(s), suffix: twelve ? (h24 < 12 ? "AM" : "PM") : "" };
-}
-
-/** Text time: Windows' own formatting for "system", else HH:MM(:SS) [AM/PM]. */
-export function timeText(d: Date, format: HourFormat, options: { seconds?: boolean; utc?: boolean } = {}) {
-  if (format === "system") return formatTime(d, options);
-  const p = clockParts(d, format, options.utc);
-  return `${p.hh}:${p.mm}${options.seconds ? `:${p.ss}` : ""}${p.suffix ? ` ${p.suffix}` : ""}`;
-}
-
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Windows' weekday name in the UI language: "ddd" → "Seg", "dddd" → "Segunda-feira". */
-export const weekdayName = (d: Date, long = false) => capital(formatDatePicture(d, long ? "dddd" : "ddd", language).replace(/\.$/, ""));
+export const weekdayName = (d: Date, long = false) => formatWeekday(d, language, long);
 /** Windows' month name in the UI language: "MMM" → "Nov", "MMMM" → "Novembro". */
 export const monthName = (d: Date, long = false) => capital(formatDatePicture(d, long ? "MMMM" : "MMM", language).replace(/\.$/, ""));
 

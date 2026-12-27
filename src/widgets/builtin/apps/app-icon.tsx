@@ -1,12 +1,13 @@
 import { Image, Pressable, Text, View } from "@tarve/core";
 import { iconFor } from "../../../services/icons";
 import { clickApp, hidePreview, hoverApp } from "../../../menu/window-preview";
+import { hoverTip } from "../../../menu/hover-tip";
 import { config, glassBar } from "../../../config";
 import { accentMark, devicePx, ui, veil } from "../../../theme";
 import { dockVertical } from "../../../services/taskbar-prefs";
 import { elastic, move } from "../../../motion";
 import { appLight, markLook, pointerOnApp } from "../../lights";
-import { HitReach, axisBox, iconLook, windowsHighlight, windowsHoverPlate } from "../../ui";
+import { HitReach, axisBox, dockButton, iconLook, windowsHighlight, windowsHoverPlate } from "../../ui";
 import { MAGNIFIED, dockMetrics, magnifyBitmap, magnifying, magnifyStyles, spreading } from "../../magnify";
 import { attentionLook, attentionMotion } from "./attention";
 import { dragHoverApp, dropOnApp } from "./file-drop";
@@ -48,10 +49,12 @@ export function AppIcon(props: {
     props.onContextMenu();
   };
   const id = "app:" + item.key;
-  // No preview while a button is being dragged to a new place.
+  // No preview while a button is being dragged to a new place. Where no preview shows (not running,
+  // or previews off) the taskbar shows the app's name instead.
   const onHover = (hovered: boolean) => {
     pointerOnApp(item.key, hovered);
     hoverApp(item.key, hovered && !appDrag.source);
+    hoverTip(id, () => (item.windows && config.hoverPreview ? [] : [item.name]), hovered && !appDrag.source);
   };
   const attentionPlate = item.attention ? attentionLook().plate : null;
   const inFront = item.active && item.running;
@@ -97,8 +100,8 @@ export function AppIcon(props: {
     <Pressable
       // The window preview anchors above the icon by this id.
       id={id}
-      // A taskbar button never keeps the keyboard: Enter or Space after a click must not press it again.
-      focusable={false}
+      aria-label={item.name}
+      {...dockButton}
       onClick={onClick}
       onContextMenu={onContextMenu}
       onHover={onHover}

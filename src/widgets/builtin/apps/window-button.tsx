@@ -5,7 +5,7 @@ import { activateWindowButton, desktop, flashing, type AppWindow } from "../../.
 import { config, glassBar } from "../../../config";
 import { accentMark, devicePx, ui, veil } from "../../../theme";
 import { appLight, markLook } from "../../lights";
-import { HitReach, iconLook, windowsHighlight, windowsHoverPlate } from "../../ui";
+import { HitReach, dockButton, iconLook, windowsHighlight, windowsHoverPlate } from "../../ui";
 import { cursorPos } from "../../../native/win32";
 import { popupSystemMenu } from "../../../native/system-menu";
 import { attentionLook, attentionMotion } from "./attention";
@@ -65,7 +65,8 @@ export function WindowButton(props: {
   return (
     <Pressable
       id={id}
-      focusable={false}
+      aria-label={win.title || item.name}
+      {...dockButton}
       onClick={onClick}
       onContextMenu={onContextMenu}
       onHover={onHover}

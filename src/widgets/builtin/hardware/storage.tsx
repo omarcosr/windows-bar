@@ -1,10 +1,12 @@
 import { Row, Text } from "@tarve/core";
+import { panelHover } from "../../../menu/panel";
+import { toggleDisks } from "../../../panels/disks";
 import { formatBytes, storage, storagePoller } from "../../../services/hardware-perf";
 import { launch } from "../../../services/windows";
 import { numeric, ui } from "../../../theme";
 import { Meter, Tile } from "../../ui";
 import { defineWidget } from "../../types";
-import { amber } from "./shared";
+import { Ring, amber } from "./shared";
 
 import { t } from "../../../i18n";
 export const storageSpace = defineWidget({
@@ -12,7 +14,18 @@ export const storageSpace = defineWidget({
   name: t("widgets.hardware.storage.storage"),
   description: t("widgets.hardware.storage.freeSpaceOnSystem"),
   category: "system",
-  defaultConfig: {},
+  defaultConfig: { click: "panel" },
+  settings: [
+    {
+      kind: "choice",
+      key: "click",
+      label: t("widgets.hardware.storage.onClick"),
+      options: [
+        { value: "panel", label: t("widgets.hardware.storage.openPanel") },
+        { value: "storageSense", label: t("widgets.hardware.storage.openStorageSettings") },
+      ],
+    },
+  ],
   setup(ctx) {
     ctx.onDispose(storagePoller.acquire());
     return {};
@@ -34,14 +47,23 @@ export const storageSpace = defineWidget({
     const tone = used >= 0.9 ? ui.danger : used >= 0.8 ? amber() : ui.blue;
     const drive = storage.root.replace(/\\$/, "");
     const l = ui.tile.lines;
+    const anchor = `tip:${ctx.instanceId}`;
+    const panel = ctx.config.click !== "storageSense";
     return (
       <Tile
+        icon={<Ring value={used} color={tone} size={ui.app.icon - 4} />}
+        value={formatBytes(free, 0)}
         width={132}
-        onClick={() => launch("ms-settings:storagesense")}
+        onClick={() => (panel ? toggleDisks(anchor) : launch("ms-settings:storagesense"))}
+        panelHover={panel ? panelHover("disks", anchor, () => toggleDisks(anchor)) : undefined}
         preview={preview}
         tip={{
-          id: `tip:${ctx.instanceId}`,
-          lines: () => [t("widgets.hardware.storage.driveFreeOf", { drive, p1: formatBytes(free, 0), p2: formatBytes(total, 0) }), t("widgets.hardware.storage.used", { p0: Math.round(used * 100) }), t("widgets.hardware.storage.clickStorageSettings")],
+          id: anchor,
+          lines: () => [
+            t("widgets.hardware.storage.driveFreeOf", { drive, p1: formatBytes(free, 0), p2: formatBytes(total, 0) }),
+            t("widgets.hardware.storage.used", { p0: Math.round(used * 100) }),
+            panel ? t("widgets.hardware.storage.clickPanel") : t("widgets.hardware.storage.clickStorageSettings"),
+          ],
         }}
       >
         <Row style={{ direction: "column", justify: "center", gap: l.gap + 3, flex: 1 }}>

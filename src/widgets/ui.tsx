@@ -1,11 +1,12 @@
 import { Circle, Image, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, type Child, type DraggableProps, type DropTargetProps, type Style } from "@tarve/core";
 import { Fragment } from "@tarve/core/jsx-runtime";
-import { COMPACT_PAD, devicePx, litPlate, numeric, ui, veil, onWhite } from "../theme";
-import { elastic, move } from "../motion";
+import { COMPACT_PAD, devicePx, lightMode, litPlate, numeric, ui, veil, onWhite } from "../theme";
+import { elastic, motionMs, move } from "../motion";
 import { config, glassBar, type GlowColor, type HoverEffect } from "../config";
 import { dockEdge, dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
-import { hideTip, hoverTip } from "../menu/hover-tip";
+import { HoverTip, hideTip, hoverTip, tipName } from "../menu/hover-tip";
 import { hidePeek } from "../menu/widget-peek";
+import { toggleDockMenu, type DockMenuSpec } from "../menu/dock-menu";
 import { fullForm } from "./form";
 import { formatDatePicture } from "../native/locale-format";
 import { tileDragProps } from "../dock/state";
@@ -31,6 +32,8 @@ export function Tile(props: {
   onContextMenu?: () => void;
   /** The hover tip: `id` unique in the dock (use the instance id), `lines` read while it shows. */
   tip?: { id: string; lines: () => string[] };
+  /** The panel the click opens, also on hover when its look says so (menu/panel.tsx panelHover); undefined: none. */
+  panelHover?: (on: boolean) => void;
   /** The gallery preview: no tip. */
   preview?: boolean;
   /**
@@ -94,13 +97,18 @@ export function Tile(props: {
     : compact
       ? compactTree(props.children)
       : props.children;
-  const tipProps = tip
-    ? {
-        id: tip.id,
-        onPointerMove: () => hoverTip(tip.id, tip.lines, true),
-        onPointerLeave: () => hoverTip(tip.id, tip.lines, false),
+  // Without its tip (a minimal tile) the dock's tile keeps the id: a panel opened from it is anchored to it.
+  const panelHover = inDock ? props.panelHover : undefined;
+  const hovering = tip || panelHover
+    ? (hovered: boolean) => {
+        if (tip) hoverTip(tip.id, tip.lines, hovered);
+        panelHover?.(hovered);
       }
-    : {};
+    : undefined;
+  const hoverProps = hovering ? { onPointerMove: () => hovering(true), onPointerLeave: () => hovering(false) } : {};
+  // Its name is its tip's first line, as the taskbar's buttons are named by their tooltips.
+  const named = inDock && props.tip ? { "aria-label": tipName(props.tip.lines) } : {};
+  const tipProps = tip ? { id: tip.id, ...named, ...hoverProps } : inDock && props.tip ? { id: props.tip.id, ...named, ...hoverProps } : hoverProps;
   if (!props.onClick && !props.onContextMenu)
     return (
       <View {...tipProps} style={{ ...style, ...own }}>
@@ -125,7 +133,7 @@ export function Tile(props: {
       <Pressable
         {...tipProps}
         {...drag}
-        focusable={false}
+        {...dockButton}
         onClick={onClick}
         onContextMenu={props.onContextMenu}
         style={{
@@ -142,7 +150,7 @@ export function Tile(props: {
           height={compact ? compactTileWidth() : ui.tile.height}
           onClick={onClick}
           onContextMenu={props.onContextMenu}
-          onHover={tip ? (hovered) => hoverTip(tip.id, tip.lines, hovered) : undefined}
+          onHover={hovering}
           drag={drag}
         />
         <HoverGlow radius={ui.tile.radius} />
@@ -157,8 +165,7 @@ export function Tile(props: {
     <Pressable
       {...tipProps}
       {...drag}
-      // Dock tiles never keep the keyboard, like taskbar buttons (Enter after a click must not re-press).
-      focusable={false}
+      {...dockButton}
       onClick={onClick}
       onContextMenu={props.onContextMenu}
       style={{
@@ -177,6 +184,15 @@ export function Tile(props: {
       {children}
     </Pressable>
   );
+}
+
+/**
+ * The click of a dock button that opens a menu (`spec`) from node `anchor`, its id: a second click
+ * on that button puts the menu away, as the taskbar's flyouts. Every menu a left click opens goes
+ * through here.
+ */
+export function menuClick(anchor: string, spec: () => DockMenuSpec & { id: string }) {
+  return () => toggleDockMenu(spec(), anchor);
 }
 
 /**
@@ -346,6 +362,8 @@ export function Lines(props: {
   align?: "start" | "end" | "center";
   width?: number;
   flex?: number;
+  /** After the label, on its line: the DemoTag. */
+  tag?: Child;
   /** In a compact tile (set by Tile, see compactTree). */
   compact?: boolean;
 }) {
@@ -358,10 +376,18 @@ export function Lines(props: {
       </Text>
     );
   }
-  const label = (
+  const labelText = (
     <Text size={l.secondary} weight={500} color={props.labelColor ?? ui.muted} style={{ ...numeric, lineHeight: l.lineHeight }}>
       {props.label}
     </Text>
+  );
+  const label = props.tag ? (
+    <Row style={{ align: "center", gap: 4, minWidth: 0 }}>
+      {labelText}
+      {props.tag}
+    </Row>
+  ) : (
+    labelText
   );
   const value = (
     <Text size={l.primary} weight={650} color={props.valueColor ?? ui.text} style={{ ...numeric, lineHeight: l.lineHeight }}>
@@ -433,13 +459,18 @@ export function Meter(props: { value: number; width: number; color?: string; hei
   );
 }
 
-/** Round icon button used by media controls; `quiet` has no disc until the pointer is on it. */
-export function RoundButton(props: { size?: number; background?: string; quiet?: boolean; onClick: () => void; children: Child }) {
+/**
+ * Round icon button inside a widget: it grows a little under the pointer, the block's own hover (config.blockHover) stays the widget's. `quiet` has no disc.
+ * `tip`: its own hover tip and name, where the widget's tip does not already cover it.
+ */
+export function RoundButton(props: { size?: number; background?: string; quiet?: boolean; tip?: { id: string; lines: () => string[] }; onClick: () => void; children: Child }) {
   const size = props.size ?? ui.tile.control;
   // On glass a lighter spot of it, not a disc laid over it.
   const bg = props.quiet ? veil(0) : props.background ?? (glassBar() || onWhite() ? veil(0.13) : "#2a2a2e");
-  return (
+  const button = (
     <Pressable
+      {...dockButton}
+      aria-label={props.tip ? tipName(props.tip.lines) : undefined}
       onClick={props.onClick}
       style={{
         width: size,
@@ -451,16 +482,20 @@ export function RoundButton(props: { size?: number; background?: string; quiet?:
         cursor: "pointer",
         shrink: 0,
         position: "relative",
-        group: true,
         ...(elastic() ? { transition: { transform: move(0, 300) } } : {}),
-        hover: props.quiet ? (elastic() ? { transform: "scale(1.08)" } : {}) : { transform: "scale(1.06)" },
+        hover: { transform: props.quiet ? "scale(1.12)" : "scale(1.06)" },
         active: elastic() ? { transform: "scale(0.82)" } : { opacity: 0.8 },
       }}
     >
-      {props.quiet ? <HoverGlow radius={size / 2} /> : null}
-      {props.quiet ? <HoverLight radius={size / 2} /> : null}
       {props.children}
     </Pressable>
+  );
+  return props.tip ? (
+    <HoverTip id={props.tip.id} tip={props.tip.lines} disabled={fullForm()}>
+      {button}
+    </HoverTip>
+  ) : (
+    button
   );
 }
 
@@ -565,6 +600,45 @@ export function Spacer() {
   return <Row style={{ flex: 1 }} />;
 }
 
+/** A service's mark: a disc of its colour with its letter; `BADGE.lead` beside a two-row tile's rows, `BADGE.inline` on a title row. */
+export const BADGE = { inline: 14, lead: 22 } as const;
+export function Badge(props: { color: string; letter: string; size?: number; fg?: string }) {
+  const size = props.size ?? BADGE.inline;
+  return (
+    <View style={{ width: size, height: size, radius: size / 2, background: props.color, align: "center", justify: "center", shrink: 0 }}>
+      <Text size={Math.round(size * 0.62)} weight={800} color={props.fg ?? "#fff"} style={{ lineHeight: 1 }}>
+        {props.letter}
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * "demo" (sample data), the short error or "partial" after a title, on its line. It narrows and
+ * goes before the title gives way: the name stays readable on a short tile.
+ */
+export function DemoTag(props: { demo: boolean; error?: string; partial?: string }) {
+  const text = props.error || (props.demo ? "demo" : props.partial);
+  if (!text) return null;
+  return (
+    <Text size={10} color={props.error ? ui.danger : ui.faint} style={{ shrink: 1000, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+      {text}
+    </Text>
+  );
+}
+
+/** Every ring's diameter (progress, battery, loads, timers, heat): the tile less 5 px above and below, on even device pixels, so it grows with the bar. */
+export function ringSize() {
+  return devicePx(ui.tile.height - 10, true);
+}
+
+/** Whether `text` fits a side-edge column's tile at its smallest type, by compactTree's own measure (0.58 em a character, 8 px). */
+const fitsColumn = (text: string) => text.length * 0.58 * 8 <= compactWidth();
+/** The minimal tile's value: the first of `forms` (fullest first) that fits the column, else the last. */
+export function columnValue(...forms: string[]) {
+  return forms.find(fitsColumn) ?? forms[forms.length - 1]!;
+}
+
 export const hoverEffects: { value: HoverEffect; label: string }[] = [
   { value: "zoom", label: t("widgets.ui.zoom") },
   { value: "macos", label: "macOS" },
@@ -595,21 +669,23 @@ export function glowColor(): string {
 
 const channels = (hex: string) => hex.slice(1).match(/../g)!.map((h) => parseInt(h, 16));
 
-/** The hover of a widget, a tray icon or a media button (config.blockHover): its colour as "r,g,b", and how strong it is there. */
+/** The hover of a widget or a tray icon (config.blockHover): its colour as "r,g,b", and how strong it is there. */
 function blockHover(over?: string) {
   const strength = Math.max(0.25, Math.min(2, Number(config.blockHoverIntensity ?? 100) / 100));
   const chosen = config.blockHoverColor === "auto" ? undefined : (glowColors.find((g) => g.value === config.blockHoverColor)?.color ?? taskbarPrefs.accent);
   // On a light colour of its own a lighter wash would not show.
   const [r, g, b] = over && /^#[0-9a-f]{6}$/i.test(over) ? channels(over) : [0, 0, 0];
   const dark = !chosen && r! * 0.2126 + g! * 0.7152 + b! * 0.0722 > 150;
-  const colour = chosen ? channels(chosen).join(",") : dark ? "22,26,43" : "255,255,255";
-  const base = chosen ? 0.18 : dark ? 0.08 : onWhite() ? 0.55 : 0.08;
-  return { a: (k: number) => `rgba(${colour},${Math.min(1, k * strength).toFixed(3)})`, base, plain: !chosen && !dark };
+  // Nor on the light bar's near-white tiles: there it greys them a little, as Windows 11's light controls do.
+  const wash = !chosen && !dark && lightMode();
+  const colour = chosen ? channels(chosen).join(",") : dark || wash ? "22,26,43" : "255,255,255";
+  const base = chosen ? 0.18 : dark ? 0.08 : wash ? 0.06 : onWhite() ? 0.55 : 0.08;
+  return { a: (k: number) => `rgba(${colour},${Math.min(1, k * strength).toFixed(3)})`, base, plain: !chosen && !dark && !wash, wash };
 }
 
 /** Fades in whole over the button (a `group`) it lies in: a colour fading in from none would pass through grey. */
 const fadesIn = (): Style => {
-  const duration = Math.max(0, Math.min(600, Number(config.blockHoverSpeed ?? 140)));
+  const duration = motionMs(Math.max(0, Math.min(600, Number(config.blockHoverSpeed ?? 140))));
   return {
     position: "absolute",
     top: 0,
@@ -628,8 +704,8 @@ const fadesIn = (): Style => {
 export function HoverLight(props: { radius: number; over?: string }) {
   const style = config.blockHover;
   if (style === "none" || style === "glow") return null;
-  const { a, base, plain } = blockHover(props.over);
-  const line = plain && onWhite() ? "rgba(96,110,160,0.35)" : a(plain ? 0.22 : 0.6);
+  const { a, base, plain, wash } = blockHover(props.over);
+  const line = wash ? a(0.16) : plain && onWhite() ? "rgba(96,110,160,0.35)" : a(plain ? 0.22 : 0.6);
   return (
     <View
       style={{
@@ -645,9 +721,9 @@ export function HoverLight(props: { radius: number; over?: string }) {
 /** "glow": light around the button, behind it. */
 export function HoverGlow(props: { radius: number }) {
   if (config.blockHover !== "glow") return null;
-  const { a, plain } = blockHover();
-  // White light would not show on white pearl: there it is a bright plate in a soft halo.
-  const [plate, halo] = plain && onWhite() ? [a(0.8), veil(0.3)] : plain ? [a(0.1), a(0.3)] : [a(0.2), a(0.6)];
+  const { a, plain, wash } = blockHover();
+  // White light would not show on a white bar: there it is a bright plate in a soft halo.
+  const [plate, halo] = wash ? ["rgba(255,255,255,0.9)", veil(0.3)] : plain && onWhite() ? [a(0.8), veil(0.3)] : plain ? [a(0.1), a(0.3)] : [a(0.2), a(0.6)];
   return <View style={{ ...fadesIn(), radius: props.radius, background: plate, boxShadow: { blur: 12, color: halo } }} />;
 }
 
@@ -656,6 +732,13 @@ const alpha = (a: number) =>
   Math.round(Math.max(0, Math.min(1, a)) * 255)
     .toString(16)
     .padStart(2, "0");
+
+/**
+ * A dock button's own props: it never keeps the keyboard, like the taskbar's buttons (Enter after a
+ * click must not press it again), and it is still a button to UI Automation, which leaves a
+ * Pressable that takes no focus out of its tree (with its name) unless its role says it is one.
+ */
+export const dockButton = { focusable: false, role: "button" } as const;
 
 /**
  * The taskbar's buttons answer over the bar's whole height (Fitts's law: the pointer pushed against
@@ -709,7 +792,7 @@ export function HitReach(props: {
  */
 export function windowsHoverPlate(): Style {
   const k = Math.max(0.25, Math.min(2, Number(config.hoverIntensity ?? 100) / 100));
-  const ms = Math.max(0, Math.min(600, Number(config.hoverSpeed ?? 120)));
+  const ms = motionMs(Math.max(0, Math.min(600, Number(config.hoverSpeed ?? 120))));
   const small = elastic() ? { transform: "scale(0.7)" } : {};
   const full = elastic() ? { transform: "scale(1)" } : {};
   const grows = elastic() ? { transform: move(ms, Math.max(260, ms * 2)) } : {};
@@ -735,7 +818,7 @@ export function iconHover(options?: { magnified?: boolean; plate?: boolean }): S
   const effect = config.hoverEffect ?? "zoom";
   // 1 is the default look; the slider goes from a quarter to twice as strong.
   const k = Math.max(0.25, Math.min(2, Number(config.hoverIntensity ?? 100) / 100));
-  const ms = Math.max(0, Math.min(600, Number(config.hoverSpeed ?? 170)));
+  const ms = motionMs(Math.max(0, Math.min(600, Number(config.hoverSpeed ?? 170))));
   const transition: Style["transition"] = {
     transform: move(ms, Math.max(260, ms * 2)),
     background: { duration: ms, easing: "easeOut" },
@@ -743,7 +826,7 @@ export function iconHover(options?: { magnified?: boolean; plate?: boolean }): S
   };
   const active = config.pressEffect === false ? undefined : { transform: "scale(0.9)" };
   const px = (n: number) => Math.round(n * k * 10) / 10;
-  // On glass the icon stays in the middle of its plate, whatever the effect.
+  // On glass a zoomed icon stays in the middle of its plate.
   const centred = glassBar() && !!options?.plate;
   if ((effect === "macos" || effect === "wave") && options?.magnified) return { active };
   if (effect === "highlight" && options?.plate) return { active };
@@ -759,7 +842,7 @@ export function iconHover(options?: { magnified?: boolean; plate?: boolean }): S
         background: veil(0),
         boxShadow: { y: px(6), blur: px(12), color: "#00000000" },
         hover: {
-          transform: centred ? `scale(${(1 + 0.08 * k).toFixed(3)})` : inward(px(4)),
+          transform: inward(px(4)),
           background: veil(Number((0.05 * k).toFixed(3))),
           boxShadow: { y: px(6), blur: px(12), color: `#000000${alpha(0.5 * k)}` },
         },

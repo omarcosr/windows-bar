@@ -1,8 +1,8 @@
-import { Column, Text, store } from "@tarve/core";
+import { Column, Row, Text, store } from "@tarve/core";
 import { launch } from "../../../services/windows";
-import { parseIcs, type CalendarEvent } from "../../../services/online-ical";
+import { parseIcs, shareCalendar, type CalendarEvent } from "../../../services/online-ical";
 import { ui } from "../../../theme";
-import { Dot, Tile , DayMark } from "../../ui";
+import { DemoTag, Dot, Tile , DayMark } from "../../ui";
 import { defineWidget } from "../../types";
 import { errorText, refreshNow } from "./common";
 import { nextBoundary, onClock, type ClockSubscription } from "../../../services/clock";
@@ -10,14 +10,13 @@ import { remoteGet } from "../../../services/remote";
 import { remote } from "../finance/shared";
 
 import { t as tr, language } from "../../../i18n";
+import { formatDuration, formatNumber, formatTime, formatWeekday } from "../../../native/locale-format";
 const DAY = 86_400_000;
 const line = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const;
 
-const timeFormat = new Intl.DateTimeFormat(language, { hour: "numeric", minute: "2-digit" });
-
-/** "14:30" / "2:30 PM". */
+/** "14:30" / "2:30 PM", in the regional format. */
 function hhmm(t: number) {
-  return timeFormat.format(t);
+  return formatTime(new Date(t));
 }
 
 function startOfDay(t: number) {
@@ -25,17 +24,16 @@ function startOfDay(t: number) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }
 
-/** "agora", "em 25 min", "em 2 h 10", "amanhã 09:00", "qua 14:30". */
+/** "agora", "em 25 min", "em 2 h 10 min", "amanhã 09:00", "Qua 14:30". */
 export function howSoon(event: CalendarEvent, now: number) {
   if (event.start <= now) return event.allDay ? tr("widgets.online.calendar.today") : tr("widgets.online.calendar.nowUntil", { p0: hhmm(event.end) });
   const mins = Math.round((event.start - now) / 60_000);
   const days = Math.round((startOfDay(event.start) - startOfDay(now)) / DAY);
-  if (event.allDay) return days === 1 ? tr("widgets.online.calendar.tomorrow") : new Date(event.start).toLocaleDateString(language, { weekday: "short", day: "numeric" });
+  if (event.allDay) return days === 1 ? tr("widgets.online.calendar.tomorrow") : `${formatWeekday(new Date(event.start), language)} ${formatNumber(new Date(event.start).getDate())}`;
   if (mins < 60) return tr("widgets.online.calendar.inMin", { p0: Math.max(1, mins) });
-  if (days === 0) return mins < 180 ? tr("widgets.online.calendar.inH", { p0: Math.floor(mins / 60), p1: String(mins % 60).padStart(2, "0") }) : tr("widgets.online.calendar.today2", { p0: hhmm(event.start) });
+  if (days === 0) return mins < 180 ? tr("widgets.online.calendar.inH", { p0: formatDuration(mins) }) : tr("widgets.online.calendar.today2", { p0: hhmm(event.start) });
   if (days === 1) return tr("widgets.online.calendar.tomorrow2", { p0: hhmm(event.start) });
-  const wd = new Date(event.start).toLocaleDateString(language, { weekday: "short" }).replace(".", "");
-  return `${wd} ${hhmm(event.start)}`;
+  return `${formatWeekday(new Date(event.start), language)} ${hhmm(event.start)}`;
 }
 
 function demoEvents(): CalendarEvent[] {
@@ -53,20 +51,38 @@ interface Agenda {
   failed: string;
 }
 
-async function agenda(urls: string[]): Promise<Agenda> {
+/** Each widget's last read (or removal): a read that finishes after another began, or after the widget let go, shares nothing. */
+const asks = new Map<string, number>();
+function nextAsk(widget: string) {
+  const ask = (asks.get(widget) ?? 0) + 1;
+  asks.set(widget, ask);
+  return ask;
+}
+
+/**
+ * Reads the calendars once for the widget's next 8 days and, from the same feeds, the previous,
+ * current and next month for the Home panel's calendar (shareCalendar).
+ */
+async function agenda(widget: string, urls: string[]): Promise<Agenda> {
+  const ask = nextAsk(widget);
   const from = startOfDay(Date.now());
   const to = from + 8 * DAY;
+  const today = new Date(from);
+  const wideFrom = new Date(today.getFullYear(), today.getMonth() - 1, 1).getTime();
+  const wideTo = new Date(today.getFullYear(), today.getMonth() + 2, 1).getTime();
   const results = await Promise.allSettled(
     urls.map(async (url) => {
       const res = await remoteGet(url, { Accept: "text/calendar" }, "iCal");
       if (!res.ok) throw new Error(`iCal ${res.status}`);
-      return parseIcs(res.text, from, to);
+      return parseIcs(res.text, Math.min(from, wideFrom), Math.max(to, wideTo));
     }),
   );
-  const events = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+  const wide = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
   const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
-  if (failed && events.length === 0) throw failed.reason;
-  events.sort((a, b) => a.start - b.start);
+  if (failed && wide.length === 0) throw failed.reason;
+  wide.sort((a, b) => a.start - b.start);
+  if (asks.get(widget) === ask) shareCalendar(widget, { events: wide, from: wideFrom, to: wideTo });
+  const events = wide.filter((e) => e.end >= from && e.start <= to);
   return { events, failed: failed ? errorText(failed.reason) : "" };
 }
 
@@ -107,16 +123,27 @@ export default defineWidget({
         return this.time;
       },
     });
+    const widget = ctx.instanceId;
     remote(
       ctx,
       {
         sample: () => ({ events: demoEvents(), failed: "" }),
-        load: (c) => (urlsOf(String(c.urls || "")).length ? agenda(urlsOf(String(c.urls || ""))) : null),
+        load: (c) => {
+          const urls = urlsOf(String(c.urls || ""));
+          if (urls.length) return agenda(widget, urls);
+          nextAsk(widget);
+          shareCalendar(widget, null);
+          return null;
+        },
         account: (c) => urlsOf(String(c.urls || "")),
         minutes: 15,
       },
       state,
     );
+    ctx.onDispose(() => {
+      nextAsk(widget);
+      shareCalendar(widget, null);
+    });
     // The line under the title (howSoon) moves on the shared clock only when its text changes: the
     // rounded minutes ("em 25 min", "em 2 h 10"), the 15 min "soon" colour, the start ("agora"),
     // the end (next event) and midnight ("amanhã" -> today), not on a 30 s check.
@@ -179,12 +206,14 @@ export default defineWidget({
       <Tile icon={<DayMark />} width={184} onClick={() => launch("outlookcal:")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         <Dot color={error ? ui.danger : soon ? ui.orange : ui.blue} size={8} />
         <Column style={{ flex: 1, gap: l.gap }}>
-          <Text size={l.primary} weight={600} color={ui.text} style={{ ...line, lineHeight: l.lineHeight }}>
-            {next ? next.title : read ? tr("widgets.online.calendar.noEvents") : "—"}
-          </Text>
+          <Row style={{ align: "center", gap: 4, minWidth: 0 }}>
+            <Text size={l.primary} weight={600} color={ui.text} style={{ ...line, shrink: 1, minWidth: 0, lineHeight: l.lineHeight }}>
+              {next ? next.title : read ? tr("widgets.online.calendar.noEvents") : "—"}
+            </Text>
+            <DemoTag demo={state.demo} error={error ? tr("widgets.online.common.error") : undefined} />
+          </Row>
           <Text size={l.secondary - 1} color={soon ? ui.orange : ui.muted} style={{ ...line, lineHeight: l.lineHeight }}>
             {next ? howSoon(next, now) : read ? tr("widgets.online.calendar.inNext7Days") : ""}
-            {state.demo ? " · demo" : error ? tr("widgets.online.calendar.error") : ""}
           </Text>
         </Column>
       </Tile>

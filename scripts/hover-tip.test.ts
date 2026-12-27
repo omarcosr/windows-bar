@@ -25,8 +25,8 @@ function run<T>(code: string): T {
 
 type Bounds = { x: number; y: number; width: number; height: number } | null;
 
-test("a tip appears where and at the size it keeps once its text is laid out, also after a tip of another size", () => {
-  const tips = run<{ atShow: Bounds; settled: Bounds }[]>(`
+/** The tip on a fake window drawn as Tarve draws it; `shown(n)` waits for the n-th show. */
+const setup = `
     import { mock } from "bun:test";
     import * as win32 from "./src/native/win32.ts";
     import * as tarve from "@tarve/core";
@@ -47,7 +47,7 @@ test("a tip appears where and at the size it keeps once its text is laid out, al
           },
         }),
     }));
-    const { hideTip, hoverTip, initHoverTip } = await import("./src/menu/hover-tip.tsx");
+    const { hideTip, holdTip, hoverTip, hoverTipAt, initHoverTip } = await import("./src/menu/hover-tip.tsx");
 
     let view;
     let visible = false;
@@ -82,6 +82,7 @@ test("a tip appears where and at the size it keeps once its text is laid out, al
     const window = {
       ready: Promise.resolve(),
       nativeHandle: () => null,
+      onEvent: () => () => {},
       screens: async () => ({
         screens: [{ x: 0, y: 0, width: 1920, height: 1080, scale: 1.5, primary: true, workArea: { x: 0, y: 0, width: 1920, height: 1020 } }],
         cursor: { x: 900, y: 1060 },
@@ -119,7 +120,10 @@ test("a tip appears where and at the size it keeps once its text is laid out, al
       }
       await new Promise((r) => setTimeout(r, 60));
       return { atShow, settled: bounds && { ...bounds } };
-    };
+    };`;
+
+test("a tip appears where and at the size it keeps once its text is laid out, also after a tip of another size", () => {
+  const tips = run<{ atShow: Bounds; settled: Bounds }[]>(`${setup}
     const tips = [];
     hoverTip("clock", () => ["12:00"], true);
     tips.push(await shown(1));
@@ -130,4 +134,94 @@ test("a tip appears where and at the size it keeps once its text is laid out, al
     process.exit(0);`);
   expect(tips[1]!.settled!.width).toBeGreaterThan(tips[0]!.settled!.width);
   for (const tip of tips) expect(tip.atShow).toEqual(tip.settled);
+}, 30_000);
+
+test("no tip over the tile's open panel, also when the pointer comes back from the panel; again once it closed and the pointer came back", () => {
+  const got = run<{ whileOpen: number; afterClose: number; later: number }>(`${setup}
+    const lines = () => ["12:00"];
+    const rest = () => new Promise((r) => setTimeout(r, 800));
+    hoverTip("clock", lines, true);
+    await shown(1);
+    // Its panel opens (menu/panel.tsx: the tip goes, and the tile is held).
+    hideTip();
+    holdTip("clock");
+    // Onto the panel, and back onto the tile.
+    hoverTip("clock", lines, false);
+    hoverTip("clock", lines, true);
+    await rest();
+    const whileOpen = shows;
+    // The panel closes with the pointer on the tile: as after a click, no tip until it leaves.
+    holdTip("");
+    hoverTip("clock", lines, true);
+    await rest();
+    const afterClose = shows;
+    hoverTip("clock", lines, false);
+    hoverTip("clock", lines, true);
+    await shown(2);
+    console.log(JSON.stringify({ whileOpen, afterClose, later: shows }));
+    process.exit(0);`);
+  expect(got).toEqual({ whileOpen: 1, afterClose: 1, later: 2 });
+}, 30_000);
+
+test("no tip over an open panel for an icon in its tile; other widgets' tips still show", () => {
+  const got = run<{ onOpen: boolean; whileOpen: number; other: number }>(`${setup}
+    const lines = () => ["40%"];
+    const rest = () => new Promise((r) => setTimeout(r, 800));
+    hoverTip("tip:status-1:net", lines, true);
+    await shown(1);
+    holdTip("panel:status-1");
+    const onOpen = visible;
+    hoverTip("tip:status-1:net", lines, false);
+    hoverTip("tip:status-1:volume", lines, true);
+    await rest();
+    const whileOpen = shows;
+    hoverTip("tip:status-1:volume", lines, false);
+    hoverTip("tip:status-10:net", lines, true);
+    await shown(2);
+    console.log(JSON.stringify({ onOpen, whileOpen, other: shows }));
+    process.exit(0);`);
+  expect(got).toEqual({ onOpen: false, whileOpen: 1, other: 2 });
+}, 30_000);
+
+test("as the taskbar's tooltips: a press puts the tip away at once, and after its menu closes none shows until the pointer leaves the node", () => {
+  const got = run<{ afterPress: boolean; afterMenu: number; back: number }>(`${setup}
+    const { watchHoverBlocks } = await import("./src/menu/hover-blocks.ts");
+    const { surfaceChanged } = await import("./src/dock/surfaces.ts");
+    let dockEvent;
+    watchHoverBlocks({ onEvent: (fn) => ((dockEvent = fn), () => {}), onFocusChange: () => () => {} });
+    const press = (phase) => dockEvent({ type: "pointer", phase, button: 2, id: null, x: 0, y: 0 });
+    const lines = () => ["12:00"];
+    const rest = () => new Promise((r) => setTimeout(r, 800));
+    hoverTip("clock", lines, true);
+    await shown(1);
+    // A right click opens a menu over the clock; it closes with the pointer still there, and the pointer moves on the clock.
+    press("down");
+    await new Promise((r) => setTimeout(r, 50));
+    const afterPress = visible;
+    press("up");
+    surfaceChanged();
+    hoverTip("clock", lines, true);
+    await rest();
+    const afterMenu = shows;
+    hoverTip("clock", lines, false);
+    hoverTip("clock", lines, true);
+    await shown(2);
+    console.log(JSON.stringify({ afterPress, afterMenu, back: shows }));
+    process.exit(0);`);
+  expect(got).toEqual({ afterPress: false, afterMenu: 1, back: 2 });
+}, 30_000);
+
+test("a press in a popup of the dock (a panel, the hidden-icons flyout) puts the tip drawn in it away at once", () => {
+  const got = run<{ shown: boolean; afterPress: boolean }>(`${setup}
+    const { createPopup } = await import("./src/menu/popup.ts");
+    let popupEvent;
+    createPopup().attach({ nativeHandle: () => null, onEvent: (fn) => ((popupEvent = fn), () => {}) });
+    hoverTipAt("kit-icon:back", () => ["Back"], true, () => ({ x: 100, y: 500, width: 32, height: 32 }));
+    await shown(1);
+    const wasShown = visible;
+    popupEvent({ type: "pointer", phase: "down", button: 0, id: null, x: 0, y: 0 });
+    await new Promise((r) => setTimeout(r, 50));
+    console.log(JSON.stringify({ shown: wasShown, afterPress: visible }));
+    process.exit(0);`);
+  expect(got).toEqual({ shown: true, afterPress: false });
 }, 30_000);

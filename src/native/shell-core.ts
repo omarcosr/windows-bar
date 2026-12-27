@@ -126,6 +126,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
   const IID_IImageList = com.guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
   const IID_IShellItemImageFactory = com.guid("BCC18B79-BA16-442F-80C4-8A59C30C463B");
   const SIIGBF_ICONONLY = 0x4;
+  const SIIGBF_THUMBNAILONLY = 0x8;
 
   /** A bitmap's pixels as 32 bpp top-down BGRA through GetDIBits, or null. */
   function dibPixels(dc: Pointer, hbm: Pointer, width: number, height: number) {
@@ -317,7 +318,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
     }
   }
 
-  function factoryImage(path: string, size: number): Pixels | null {
+  function factoryImage(path: string, size: number, flags = SIIGBF_ICONONLY): Pixels | null {
     com.ensureCom();
     const factory = shellItem(path, IID_IShellItemImageFactory);
     if (!factory) return null;
@@ -325,7 +326,7 @@ export function shellIcons(f: ShellFfi, com: Com) {
     try {
       const dims = BigInt(size) | (BigInt(size) << 32n);
       // IShellItemImageFactory::GetImage(SIZE by value, flags, HBITMAP*): slot 3.
-      if (com.vcall(factory, 3, ["u64", "u32", "ptr"], dims, SIIGBF_ICONONLY, new Uint8Array(out.buffer)) !== 0 || !out[0]) return null;
+      if (com.vcall(factory, 3, ["u64", "u32", "ptr"], dims, flags, new Uint8Array(out.buffer)) !== 0 || !out[0]) return null;
       // GDI handles are sign-extended; the low 32 bits are the handle.
       const hbm = Number(out[0] & 0xffffffffn);
       try {
@@ -530,7 +531,10 @@ export function shellIcons(f: ShellFfi, com: Com) {
     }
   }
 
-  return { shellIconPixels, iconSources, extractedIcon };
+  /** A picture file (.png, .ico…) as the shell renders it to fit `size` px; null when it is not there. */
+  const imagePixels = (path: string, size: number) => factoryImage(path, size, SIIGBF_THUMBNAILONLY);
+
+  return { shellIconPixels, iconSources, extractedIcon, imagePixels };
 }
 
 /**
@@ -783,11 +787,11 @@ export type JumpTarget = { hwnd: number; path: string } | { appId: string };
 /** One entry of a jump list, as plain data: what crosses from the thread that read it. */
 export interface JumpRow {
   label: string;
-  /** What the shell draws its icon from: a file path, the link's icon file or its target. */
+  /** What the shell draws its icon from: a file path, the link's icon file, the picture a packaged app gave it, or its target. */
   iconPath: string;
   /** The link's own icon resource (IShellLink::GetIconLocation), drawn instead when set. */
   iconIndex: number | null;
-  /** That resource at the size the list was asked at; null without one, or when it cannot be read. */
+  /** That resource or picture at the size the list was asked at; null without one, or when it cannot be read. */
   icon: Pixels | null;
   /** In the list's "Fixado" category. */
   pinned: boolean;
@@ -820,8 +824,9 @@ export interface JumpListData {
  *  - the app's own categories and tasks from IInternalCustomDestinationList (the CustomDestinations
  *    store that ICustomDestinationList writes).
  * The automatic and internal custom lists are the shell's undocumented interfaces (the IIDs Windows
- * 10/11 answer to); items are opened through their shell context menu's default verb and pinned or
- * unpinned with IAutomaticDestinationList::PinItem, as the jump list's pin button does.
+ * 10/11 answer to); items are opened through their shell context menu's default verb (a packaged
+ * app's by activating the app with their arguments) and pinned or unpinned with
+ * IAutomaticDestinationList::PinItem, as the jump list's pin button does.
  *
  * Each list's objects belong to the apartment of the thread that read it, so they stay here, under
  * the number the dock gave the list, until the dock releases it; the dock gets plain data.
@@ -835,6 +840,10 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
   }).symbols;
   const advapi32 = f.dlopen("advapi32.dll", {
     RegGetValueW: { args: ["u64", "ptr", "ptr", "u32", "ptr", "ptr", "ptr"], returns: "i32" },
+  }).symbols;
+  const kernel32 = f.dlopen("kernel32.dll", {
+    GetPackagesByPackageFamily: { args: ["ptr", "ptr", "ptr", "ptr", "ptr"], returns: "i32" },
+    GetPackagePathByFullName: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
   }).symbols;
 
   const CLSID_AutomaticDestinationList = guid("F0AE1542-F497-484B-A175-A20DB09144BA");
@@ -850,6 +859,11 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
   const BHID_SFUIObject = guid("3981E225-F559-11D3-8E3A-00C04F6837D5");
   const PKEY_Title = pkey("F29F85E0-4FF9-1068-AB91-08002B27B3D9", 2);
   const PKEY_AppUserModel_IsDestListSeparator = pkey("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3", 6);
+  const PKEY_AppUserModel_ID = pkey("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3", 5);
+  const PKEY_AppUserModel_ActivationContext = pkey("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3", 20);
+  const PKEY_AppUserModel_DestListLogoUri = pkey("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3", 29);
+  const CLSID_ApplicationActivationManager = guid("45BA127D-10A8-46EA-8AB7-56EA9078943C");
+  const IID_IApplicationActivationManager = guid("2E941141-7F97-4756-BA1D-9DECDE894A3D");
   const HKCU = 0xffffffff80000001n;
   const TRACK_DOCS = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
 
@@ -889,12 +903,96 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
     label: string;
     iconPath: string;
     iconIndex: number | null;
+    /** The file of the picture a packaged app gave the item (DestListLogoUri), "" without one. */
+    logo: string;
     /** Identity for de-duplication against the pinned list: parsing name or link target + args. */
     id: string;
     separator: boolean;
+    /** A packaged app's item: its link points at no program; the app starts with these arguments. */
+    activate: { appId: string; args: string } | null;
   }
 
-  function describe(obj: number): Destination | null {
+  /** A string property: VT_LPWSTR, or VT_BSTR as packaged apps' jump lists write theirs; null without one. */
+  function textValue(store: number, key: Uint8Array): string | null {
+    const value = new Uint8Array(24);
+    const view = new DataView(value.buffer);
+    try {
+      // IPropertyStore::GetValue: slot 5.
+      if (vcall(store, 5, ["ptr", "ptr"], key, value) !== 0) return null;
+      const type = view.getUint16(0, true);
+      if (type !== 31 /* VT_LPWSTR */ && type !== 8 /* VT_BSTR */) return null;
+      const text = Number(view.getBigUint64(8, true));
+      return text ? wideAt(text) : "";
+    } finally {
+      com.ole32.PropVariantClear(value);
+    }
+  }
+
+  /** A package family's installed package, its full name and folder; null when none is. Kept for one list. */
+  const packages = new Map<string, { fullName: string; path: string } | null>();
+  function packageOf(family: string) {
+    if (packages.has(family)) return packages.get(family)!;
+    let found: { fullName: string; path: string } | null = null;
+    const name = Buffer.from(`${family}\0`, "utf16le");
+    const count = new Uint32Array(1);
+    const length = new Uint32Array(1);
+    // ERROR_INSUFFICIENT_BUFFER (122) gives the sizes to read them with.
+    if (kernel32.GetPackagesByPackageFamily(name, new Uint8Array(count.buffer), null, new Uint8Array(length.buffer), null) === 122 && count[0] && length[0]) {
+      const names = new BigUint64Array(count[0]);
+      const buffer = new Uint8Array(length[0] * 2);
+      if (kernel32.GetPackagesByPackageFamily(name, new Uint8Array(count.buffer), new Uint8Array(names.buffer), new Uint8Array(length.buffer), buffer) === 0 && count[0]) {
+        const fullName = wideAt(Number(names[0]));
+        const full = Buffer.from(`${fullName}\0`, "utf16le");
+        const size = new Uint32Array(1);
+        if (kernel32.GetPackagePathByFullName(full, new Uint8Array(size.buffer), null) === 122 && size[0]) {
+          const path = new Uint8Array(size[0] * 2);
+          if (kernel32.GetPackagePathByFullName(full, new Uint8Array(size.buffer), path) === 0) found = { fullName, path: wideText(path) };
+        }
+      }
+    }
+    packages.set(family, found);
+    return found;
+  }
+
+  /**
+   * An indirect string as the shell shows it. A packaged app's names the package version that wrote
+   * it ("@{App_1.2.0.0_x64__id?ms-resource:…}"), gone once the app is updated: then the one installed.
+   */
+  function shown(text: string): string {
+    const resolved = identity.indirect(text);
+    const ref = resolved === text ? /^@\{([^_?]+)_[^_?]*_[^_?]*_[^_?]*_([^_?]+)\?(.*)\}$/.exec(text) : null;
+    const current = ref ? packageOf(`${ref[1]}_${ref[2]}`)?.fullName : undefined;
+    return current ? identity.indirect(`@{${current}?${ref![3]}}`) : resolved;
+  }
+
+  /**
+   * The file of a packaged app's picture as its package resolves the URI: ms-appx:/// through the
+   * package's resources (the variant for this PC's scale and contrast), else in its folder;
+   * ms-appdata:///local|roaming|temp/ in its app data; a drive path as it is. "" for anything else.
+   */
+  function logoFile(uri: string, family: string): string {
+    if (/^[a-z]:\\/i.test(uri)) return uri;
+    const ref = /^ms-app(x|data):\/\/([^/]*)(\/[^?#]*)/i.exec(uri);
+    const pkg = ref && family ? packageOf(family) : null;
+    if (!ref || !pkg) return "";
+    let path: string;
+    try {
+      path = decodeURIComponent(ref[3]!);
+    } catch {
+      return "";
+    }
+    if (ref[1]!.toLowerCase() === "x") {
+      const file = identity.indirect(`@{${pkg.fullName}?ms-resource://${ref[2]}/Files${path}}`);
+      return file.startsWith("@") ? pkg.path + path.replace(/\//g, "\\") : file;
+    }
+    const state = /^\/(local|roaming|temp)(\/.+)$/i.exec(path);
+    const root = process.env.LOCALAPPDATA;
+    if (!state || !root) return "";
+    const folder = state[1]!.toLowerCase();
+    return `${root}\\Packages\\${family}\\${folder[0]!.toUpperCase()}${folder.slice(1)}State${state[2]!.replace(/\//g, "\\")}`;
+  }
+
+  function describe(obj: number, appId: string): Destination | null {
     const item = query(obj, IID_IShellItem);
     if (item) {
       try {
@@ -903,7 +1001,7 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
         const label = vcall(item, 5, ["u32", "ptr"], 0, new Uint8Array(out.buffer)) === 0 && out[0] ? takeWide(Number(out[0])) : "";
         out[0] = 0n;
         const parsing = vcall(item, 5, ["u32", "ptr"], 0x80028000, new Uint8Array(out.buffer)) === 0 && out[0] ? takeWide(Number(out[0])) : "";
-        return { obj, label, iconPath: parsing, iconIndex: null, id: parsing.toLowerCase(), separator: false };
+        return { obj, label, iconPath: parsing, iconIndex: null, logo: "", id: parsing.toLowerCase(), separator: false, activate: null };
       } finally {
         release(item);
       }
@@ -913,19 +1011,22 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
     try {
       let title = "";
       let separator = false;
+      let app = "";
+      let context: string | null = null;
+      let logo = "";
       const store = query(link, IID_IPropertyStore);
       if (store) {
+        title = textValue(store, PKEY_Title) ?? "";
         const value = new Uint8Array(24);
         const view = new DataView(value.buffer);
         // IPropertyStore::GetValue: slot 5.
-        if (vcall(store, 5, ["ptr", "ptr"], PKEY_Title, value) === 0 && view.getUint16(0, true) === 31 /* VT_LPWSTR */) {
-          title = wideAt(Number(view.getBigUint64(8, true)));
-        }
-        com.ole32.PropVariantClear(value);
         if (vcall(store, 5, ["ptr", "ptr"], PKEY_AppUserModel_IsDestListSeparator, value) === 0 && view.getUint16(0, true) === 11 /* VT_BOOL */) {
           separator = view.getInt16(8, true) !== 0;
         }
         com.ole32.PropVariantClear(value);
+        app = textValue(store, PKEY_AppUserModel_ID) ?? "";
+        context = textValue(store, PKEY_AppUserModel_ActivationContext);
+        logo = textValue(store, PKEY_AppUserModel_DestListLogoUri) ?? "";
         release(store);
       }
       // IShellLinkW: GetPath slot 3, GetArguments slot 10, GetIconLocation slot 16.
@@ -938,13 +1039,18 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
       vcall(link, 16, ["ptr", "i32", "ptr"], icon, 520, new Uint8Array(index.buffer));
       const path = wideText(target);
       const iconFile = wideText(icon);
+      // A packaged app's item (Windows.UI.StartScreen.JumpList) links to a placeholder named after
+      // the app, which opens nothing: the app is activated by its ID with the item's arguments.
+      const activate = app && context !== null ? { appId: app, args: context } : null;
       return {
         obj,
-        label: identity.indirect(title) || path.replace(/^.*\\/, ""),
-        iconPath: iconFile || path,
+        label: shown(title) || path.replace(/^.*\\/, ""),
+        iconPath: iconFile || (activate ? `shell:AppsFolder\\${app}` : path),
         iconIndex: iconFile ? index[0]! : null,
-        id: `${path}|${wideText(args)}`.toLowerCase(),
+        logo: logo && !iconFile ? logoFile(logo, /^([^!]+)!/.exec(app || appId)?.[1] ?? "") : "",
+        id: `${path}|${wideText(args)}${activate ? `|${activate.args}` : ""}`.toLowerCase(),
         separator,
+        activate,
       };
     } finally {
       release(link);
@@ -952,7 +1058,7 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
   }
 
   /** The array's named entries; the objects kept go into `held`, the rest are released with the array. */
-  function destinations(array: number, held: number[]): Destination[] {
+  function destinations(array: number, held: number[], appId: string): Destination[] {
     const list: Destination[] = [];
     try {
       const count = new Uint32Array(1);
@@ -962,7 +1068,7 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
         const out = new BigUint64Array(1);
         if (vcall(array, 4, ["u32", "ptr", "ptr"], i, IID_IUnknown, new Uint8Array(out.buffer)) !== 0 || !out[0]) continue;
         const obj = Number(out[0]);
-        const d = describe(obj);
+        const d = describe(obj, appId);
         if (d && !d.separator && d.label) {
           held.push(obj);
           list.push(d);
@@ -1010,21 +1116,33 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
     }
   }
 
-  /** Link icons by file, index and size, read once as the dock did for each. */
+  /** Starts a packaged app with an item's arguments, as its launch contract gets them. */
+  function activateApp(app: { appId: string; args: string }) {
+    const manager = create(CLSID_ApplicationActivationManager, IID_IApplicationActivationManager);
+    if (!manager) return;
+    try {
+      // IApplicationActivationManager::ActivateApplication(appUserModelId, arguments, AO_NONE, processId): slot 3.
+      vcall(manager, 3, ["ptr", "ptr", "u32", "ptr"], Buffer.from(`${app.appId}\0`, "utf16le"), Buffer.from(`${app.args}\0`, "utf16le"), 0, new Uint8Array(4));
+    } finally {
+      release(manager);
+    }
+  }
+
+  /** Link icons by file, index and size (a picture file without an index), read once as the dock did for each. */
   const linkIcons = new Map<string, Pixels | null>();
-  function linkIcon(path: string, index: number, px: number): Pixels | null {
+  function linkIcon(path: string, index: number | null, px: number): Pixels | null {
     const key = `${path.toLowerCase()},${index}|${px}`;
     let icon = linkIcons.get(key);
     if (icon === undefined) {
-      icon = icons.extractedIcon(path, index, px);
+      icon = index === null ? icons.imagePixels(path, px) : icons.extractedIcon(path, index, px);
       if (linkIcons.size > 256) linkIcons.clear();
       linkIcons.set(key, icon);
     }
     return icon;
   }
 
-  /** The lists handed out, by the dock's number: every object kept, the automatic list, and each row's object. */
-  const lists = new Map<number, { objects: number[]; auto: number; autoReady: boolean; rows: number[] }>();
+  /** The lists handed out, by the dock's number: every object kept, the automatic list, and each row's item. */
+  const lists = new Map<number, { objects: number[]; auto: number; autoReady: boolean; rows: Destination[] }>();
 
   /**
    * The jump list Explorer would show for an app: "Fixado" first, then the app's categories in its
@@ -1036,8 +1154,9 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
   function readJumpList(list: number, target: JumpTarget, px: number): JumpListData {
     const appId = appIdOf(target);
     if (!appId) return { appId, categories: [] };
-    const held = { objects: [] as number[], auto: 0, autoReady: false, rows: [] as number[] };
+    const held = { objects: [] as number[], auto: 0, autoReady: false, rows: [] as Destination[] };
     lists.set(list, held);
+    packages.clear();
     try {
       return { appId, categories: categoriesOf(appId, held, px) };
     } catch (error) {
@@ -1046,7 +1165,7 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
     }
   }
 
-  function categoriesOf(appId: string, held: { objects: number[]; auto: number; autoReady: boolean; rows: number[] }, px: number): JumpSection[] {
+  function categoriesOf(appId: string, held: { objects: number[]; auto: number; autoReady: boolean; rows: Destination[] }, px: number): JumpSection[] {
     const id = Buffer.from(`${appId}\0`, "utf16le");
     const auto = create(CLSID_AutomaticDestinationList, IID_IAutomaticDestinationList);
     const custom = create(CLSID_DestinationList, IID_IInternalCustomDestinationList);
@@ -1064,18 +1183,19 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
       if (!autoReady) return [];
       const out = new BigUint64Array(1);
       if (vcall(auto, 5, ["i32", "i32", "i32", "ptr", "ptr"], type, count, 1, IID_IObjectArray, new Uint8Array(out.buffer)) !== 0 || !out[0]) return [];
-      return destinations(Number(out[0]), held.objects);
+      return destinations(Number(out[0]), held.objects, appId);
     };
     const pinnedList = autoList(0, 100);
     const pinnedIds = new Set(pinnedList.map((d) => d.id));
 
     const toRow = (d: Destination, pinnable: boolean): JumpRow => {
-      held.rows.push(d.obj);
+      held.rows.push(d);
+      const logo = px && d.logo ? linkIcon(d.logo, null, px) : null;
       return {
         label: d.label,
-        iconPath: d.iconPath,
+        iconPath: logo ? d.logo : d.iconPath,
         iconIndex: d.iconIndex,
-        icon: px && d.iconPath && d.iconIndex !== null ? linkIcon(d.iconPath, d.iconIndex, px) : null,
+        icon: logo ?? (px && d.iconPath && d.iconIndex !== null ? linkIcon(d.iconPath, d.iconIndex, px) : null),
         pinned: pinnedIds.has(d.id),
         pinnable: pinnable && autoReady,
         id: d.id,
@@ -1108,12 +1228,12 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
       let title = "";
       if (type === 0) {
         const name = Number(view.getBigUint64(8, true));
-        if (name) title = identity.indirect(takeWide(name));
+        if (name) title = shown(takeWide(name));
       }
       const out = new BigUint64Array(1);
       // EnumerateCategoryDestinations: slot 9.
       if (vcall(custom, 9, ["u32", "ptr", "ptr"], i, IID_IObjectArray, new Uint8Array(out.buffer)) !== 0 || !out[0]) continue;
-      const list = destinations(Number(out[0]), held.objects);
+      const list = destinations(Number(out[0]), held.objects, appId);
       const items = type === 2 ? list : list.filter((d) => !pinnedIds.has(d.id));
       if (items.length) categories.push({ kind: type === 2 ? "tasks" : "custom", title, items: items.map((d) => toRow(d, type !== 2)) });
     }
@@ -1128,19 +1248,20 @@ export function jumpLists(f: ShellFfi, com: Com, identity: ReturnType<typeof she
 
   /** Opens an item of a list kept here; false when this thread holds no such list. */
   function openJumpItem(list: number, row: number): boolean {
-    const obj = lists.get(list)?.rows[row];
-    if (obj === undefined) return false;
-    invokeDefault(obj);
+    const item = lists.get(list)?.rows[row];
+    if (!item) return false;
+    if (item.activate) activateApp(item.activate);
+    else invokeDefault(item.obj);
     return true;
   }
 
   /** Pins (`pin`) or unpins an item of a list kept here; false when this thread holds no such list. */
   function pinJumpItem(list: number, row: number, pin: boolean): boolean {
     const held = lists.get(list);
-    const obj = held?.rows[row];
-    if (!held || obj === undefined) return false;
+    const item = held?.rows[row];
+    if (!held || !item) return false;
     // IAutomaticDestinationList::PinItem (slot 7): -1 appends to the pinned list, -2 unpins.
-    if (held.autoReady) vcall(held.auto, 7, ["ptr", "i32"], obj, pin ? -1 : -2);
+    if (held.autoReady) vcall(held.auto, 7, ["ptr", "i32"], item.obj, pin ? -1 : -2);
     return true;
   }
 

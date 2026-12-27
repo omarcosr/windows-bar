@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** What `code` logs as JSON, run in a process of its own with a sandbox APPDATA whose config is in `language`. */
+/** What `code` logs as JSON, run in a process of its own with a sandbox APPDATA whose config is in `language`, behind scripts/no-effects.ts (it mounts widgets; fetch answers only `stubFetch`). */
 function run<T>(code: string, language = "en-US"): T {
   const appData = mkdtempSync(join(tmpdir(), "windowsbar-remote-"));
   try {
     mkdirSync(join(appData, "windows-bar"));
     writeFileSync(join(appData, "windows-bar", "config.json"), JSON.stringify({ language, widgets: [] }));
-    const result = Bun.spawnSync([process.execPath, "-e", `(async () => {\n${code}\n})().catch((e) => { console.error(e); process.exit(1); });`], {
+    const result = Bun.spawnSync([process.execPath, "--preload", "./scripts/no-effects-preload.ts", "-e", `(async () => {\n${code}\n})().catch((e) => { console.error(e); process.exit(1); });`], {
       cwd: fileURLToPath(new URL("..", import.meta.url)),
       env: { ...process.env, APPDATA: appData },
       stdout: "pipe",
@@ -39,14 +39,15 @@ const PRELUDE = `
     const ctx = tile(id, { ...structuredClone(definition.defaultConfig), ...config });
     return { ctx, state: definition.setup(ctx) };
   };
-  // fetch answers \`reply(url, init)\` (a status and a JSON body) and records every request.
+  // fetch answers \`reply(url, init)\` (a status and a JSON body), fed through the walls, and records every request.
+  const { feedFetch } = await import("./scripts/no-effects.ts");
   const sent = [];
   const stubFetch = (reply) => {
-    globalThis.fetch = async (url, init) => {
+    feedFetch(async (url, init) => {
       sent.push({ url: String(url), auth: new Headers(init?.headers).get("authorization") ?? "" });
       const [status, body] = reply(new URL(String(url)), init);
       return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-    };
+    });
   };
   const stripe = (url) =>
     url.pathname === "/v1/account" ? [200, { default_currency: "usd" }]

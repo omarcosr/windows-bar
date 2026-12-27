@@ -1,6 +1,7 @@
 import { ImageData, View, store, viewport, type AppHandle } from "@tarve/core";
 import { config, pearlDark } from "../config";
 import { dockUi } from "../dock/state";
+import { barOpacity } from "../menu/popup";
 import { dockCovered } from "../services/poller";
 import { ease, inside, type Body, type Pearl, type Raster, type Side } from "./crystal";
 
@@ -302,7 +303,7 @@ export function PearlLayer(props: { x?: number; y?: number }) {
   const { field, rim, w, h, r, scale } = shape;
   const box = { position: "absolute", pointerEvents: "none" } as const;
   return (
-    <View style={{ ...box, left: props.x ?? shape.x, top: props.y ?? shape.y, width: w, height: h, radius: r, overflow: "hidden" }}>
+    <View style={{ ...box, left: props.x ?? shape.x, top: props.y ?? shape.y, width: w, height: h, radius: r, overflow: "hidden", opacity: barOpacity() }}>
       <canvas
         id={COLOURS_ID}
         width={field.picture.width}

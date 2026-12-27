@@ -205,7 +205,15 @@ export function appLoaded() {
 }
 
 const uncaught = (kind: string) => (error: unknown) => {
-  console.error(`[${kind}]`, error);
+  try {
+    console.error(`[${kind}]`, error);
+  } catch {
+    // Printing it failed (an inspect of its own that throws). Thrown out of this handler, that ends
+    // the process: with 7 for an exception, but with 1 for a rejection, the code of Task Manager's
+    // End task. 7 for both: the taskbar watchdog starts the dock again after a crash, never after
+    // an end the user chose (watchdog/src/main.rs).
+    exitApp(7);
+  }
   if (loading) exitApp(1);
 };
 process.on("uncaughtException", uncaught("uncaughtException"));

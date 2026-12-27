@@ -1,17 +1,20 @@
-import { Image, Pressable, Row, Slider, Text, View, Window, store, type AppHandle, type Child } from "@tarve/core";
+import { Image, Pressable, Row, Slider, Text, View, store, type AppHandle, type Child } from "@tarve/core";
+import { Window } from "../window";
 import { dockUi, widgetDrag } from "../dock/state";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { cycleSource, media, mediaControls, mediaPosition, openPlayer, playerIcon, selectSource, sourceName } from "../services/media";
 import { coverPicture } from "../services/picture-color";
 import { changeVolume, status, statusPoller, toggleMute } from "../services/status";
-import { accentMark, ui, veil, onWhite } from "../theme";
+import { legible, MARK_CONTRAST, seesThrough, ui, veil, onWhite } from "../theme";
 import { glyphs } from "../widgets/ui";
 import { hideTip } from "./hover-tip";
-import { menuOpen } from "./dock-menu";
+import { mayOpenOnHover, registerSurface, surfaceOpened } from "./on-screen";
+import { heldRests } from "./hover-blocks";
+import { mouseButtonDown } from "../native/win32";
 import { createDockPopup } from "./dock-popup";
-import { barTheme, popupFrame, popupHover, popupSurface } from "./popup";
-import { previewOpen } from "./window-preview";
+import { popupTheme, popupFrame, popupHover, popupSurface } from "./popup";
+import { accent, corner, space, textSize, textWidth } from "./look";
 
 import { t } from "../i18n";
 /**
@@ -76,10 +79,10 @@ function IconButton(props: { onClick: () => void; size?: number; background?: st
 }
 
 function Artwork() {
-  if (media.art) return <Image src={coverPicture(media.art, ART) ?? media.art} width={ART} height={ART} fit="cover" style={{ radius: 8, shrink: 0 }} />;
+  if (media.art) return <Image src={coverPicture(media.art, ART) ?? media.art} width={ART} height={ART} fit="cover" style={{ radius: corner(8), shrink: 0 }} />;
   const icon = playerIcon(media.app, 48);
   return (
-    <View style={{ width: ART, height: ART, radius: 8, shrink: 0, background: veil(0.06), align: "center", justify: "center" }}>
+    <View style={{ width: ART, height: ART, radius: corner(8), shrink: 0, background: veil(0.06), align: "center", justify: "center" }}>
       {icon ? <Image src={icon} width={44} height={44} fit="contain" style={{ radius: 0 }} /> : <Fluent code={0xe8d6 /* MusicNote */} size={30} color={ui.muted} />}
     </View>
   );
@@ -91,10 +94,10 @@ function Header() {
   const count = media.sources.length;
   const index = media.sources.findIndex((s) => s.appId === media.app);
   return (
-    <Row style={{ align: "center", gap: 8, height: 24 }}>
-      <Pressable onClick={() => openPlayer()} style={{ direction: "row", align: "center", gap: 8, flex: 1, minWidth: 0, cursor: "pointer", radius: 4 }}>
+    <Row style={{ align: "center", gap: 8, minHeight: 24 }}>
+      <Pressable onClick={() => openPlayer()} style={{ direction: "row", align: "center", gap: 8, flex: 1, minWidth: 0, cursor: "pointer", radius: corner(4) }}>
         {icon ? <Image src={icon} width={16} height={16} fit="contain" style={{ radius: 0 }} /> : null}
-        <Text size={12} color={ui.muted} style={{ flex: 1, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+        <Text size={textSize(12)} color={ui.muted} style={{ flex: 1, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
           {media.app ? sourceName(media.app) : ""}
         </Text>
       </Pressable>
@@ -103,7 +106,7 @@ function Header() {
           <IconButton size={24} onClick={() => cycleSource(-1)}>
             <Fluent code={0xe76b /* ChevronLeft */} size={10} />
           </IconButton>
-          <Text size={11} color={ui.muted}>{`${index + 1}/${count}`}</Text>
+          <Text size={textSize(11)} color={ui.muted}>{`${index + 1}/${count}`}</Text>
           <IconButton size={24} onClick={() => cycleSource(1)}>
             <Fluent code={0xe76c /* ChevronRight */} size={10} />
           </IconButton>
@@ -119,13 +122,13 @@ function Timeline() {
   const position = mediaPosition();
   const ratio = Math.min(1, position / media.duration);
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: space(4) }}>
       <View style={{ height: 4, radius: 2, background: veil(0.14) }}>
-        <View style={{ width: `${Math.round(ratio * 1000) / 10}%`, height: 4, radius: 2, background: accentMark() }} />
+        <View style={{ width: `${Math.round(ratio * 1000) / 10}%`, height: 4, radius: 2, background: accent().fill }} />
       </View>
       <Row style={{ justify: "between" }}>
-        <Text size={11} color={ui.muted}>{time(position)}</Text>
-        <Text size={11} color={ui.muted}>{time(media.duration)}</Text>
+        <Text size={textSize(11)} color={ui.muted}>{time(position)}</Text>
+        <Text size={textSize(11)} color={ui.muted}>{time(media.duration)}</Text>
       </Row>
     </View>
   );
@@ -147,9 +150,9 @@ function Volume() {
       </IconButton>
       <View style={{ flex: 1, minWidth: 0 }}>
         {/* The whole row between the speaker and the number: Tarve's Slider is 160 px wide unless told. */}
-        <Slider value={status.muted ? 0 : status.volume} min={0} max={100} step={1} onValueChange={changeVolume} style={{ width: "100%", borderColor: veil(0.16) }} />
+        <Slider value={status.muted ? 0 : status.volume} min={0} max={100} step={1} onValueChange={changeVolume} style={{ width: "100%", borderColor: veil(0.16), foreground: accent().fill }} />
       </View>
-      <Text size={12} color={ui.muted} style={{ width: 26, textAlign: "right" }}>
+      <Text size={textSize(12)} color={ui.muted} style={{ width: textWidth(26), textAlign: "right" }}>
         {String(status.muted ? 0 : status.volume)}
       </Text>
     </Row>
@@ -164,14 +167,14 @@ function FlyoutView() {
     const block = blocked();
     queueMicrotask(() => {
       if (!popup.shown) return;
-      if (block) hideMediaFlyout();
+      if (block) giveWay();
       else popup.place();
     });
   }
   return (
     <Window
       title={TITLE}
-      width={WIDTH + 40}
+      width={textWidth(WIDTH) + 40}
       height={400}
       frameless
       resizable={false}
@@ -180,7 +183,7 @@ function FlyoutView() {
       backdrop="transparent"
       visible={false}
       chrome="none"
-      theme={barTheme()}
+      theme={popupTheme()}
       style={popupFrame}
     >
       <View
@@ -191,27 +194,28 @@ function FlyoutView() {
         style={popupSurface({
           alignSelf: "start",
           shrink: 0,
-          width: WIDTH,
-          gap: 10,
-          padding: 13,
+          width: textWidth(WIDTH),
+          gap: space(10),
+          padding: space(13),
         })}
       >
         <Header />
         <Row style={{ gap: 12, align: "center" }}>
-          <Pressable onClick={() => openPlayer()} style={{ cursor: "pointer", radius: 8 }}>
+          <Pressable onClick={() => openPlayer()} style={{ cursor: "pointer", radius: corner(8) }}>
             <Artwork />
           </Pressable>
-          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text size={14} weight={650} color={ui.text} style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+          <View style={{ flex: 1, minWidth: 0, gap: space(3) }}>
+            <Text size={textSize(14)} weight={650} color={ui.text} style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
               {active ? media.title : t("menu.mediaFlyout.nothingPlaying")}
             </Text>
             {media.artist ? (
-              <Text size={12} color={ui.muted} style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+              <Text size={textSize(12)} color={ui.muted} style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
                 {media.artist}
               </Text>
             ) : null}
             {media.album && media.album !== media.title ? (
-              <Text size={12} color={ui.muted} style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden", opacity: 0.8 }}>
+              // Dimmer than the artist, but not where the desktop shows through: there its ink is already as faint as reads (theme.ts legible).
+              <Text size={textSize(12)} color={ui.muted} style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden", opacity: seesThrough() ? 1 : 0.8 }}>
                 {media.album}
               </Text>
             ) : null}
@@ -239,8 +243,8 @@ function FlyoutView() {
 /** Every player with a session, to switch which one the tile and the buttons follow. */
 function Sources() {
   return (
-    <View style={{ gap: 2 }}>
-      <View style={{ height: 1, background: veil(0.07), margin: { bottom: 4 } }} />
+    <View style={{ gap: space(2) }}>
+      <View style={{ height: 1, background: veil(0.07), margin: { bottom: space(4) } }} />
       {media.sources.map((s, i) => {
         const icon = playerIcon(s.appId, 16);
         const selected = s.appId === media.app;
@@ -254,19 +258,19 @@ function Sources() {
               direction: "row",
               align: "center",
               gap: 8,
-              height: 30,
+              minHeight: space(30),
               padding: { left: 8, right: 8 },
-              radius: 9,
+              radius: corner(9),
               cursor: "pointer",
               background: selected ? veil(0.07) : veil(0),
               ...popupHover(),
             }}
           >
             {icon ? <Image src={icon} width={16} height={16} fit="contain" style={{ radius: 0 }} /> : <Fluent code={0xe8d6} size={14} color={ui.muted} />}
-            <Text size={12} color={ui.text} style={{ flex: 1, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+            <Text size={textSize(12)} color={ui.text} style={{ flex: 1, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
               {s.title ? `${s.title}${s.artist ? " · " + s.artist : ""}` : sourceName(s.appId)}
             </Text>
-            {s.playing ? <Fluent code={0xe768 /* Play */} size={10} color={accentMark()} /> : null}
+            {s.playing ? <Fluent code={0xe768 /* Play */} size={10} color={legible(accent().fill, MARK_CONTRAST)} /> : null}
           </Pressable>
         );
       })}
@@ -275,20 +279,37 @@ function Sources() {
 }
 
 function blocked() {
-  return menuOpen() || previewOpen() || dockUi.editing || !!widgetDrag.source;
+  return !mayOpenOnHover("flyout") || dockUi.editing || !!widgetDrag.source;
 }
 
-/** Closes a moment after the pointer left both the tile and the flyout (the moment covers the gap). */
+/** What a rest ending finds: nothing opens over those, nor while a button is held (a press on the tile is its click's). */
+const opensBlocked = () => blocked() || mouseButtonDown();
+
+/** The rest of the tile hovered (MediaHover's delay). */
+let restMs = 0;
+/** A rest a menu, a drag or a held button ended rests again once it lets go; a click on the tile spends it. */
+const rests = heldRests({
+  blocked: opensBlocked,
+  hovered: () => hovered,
+  rest: (id) => {
+    clearTimeout(showTimer);
+    showTimer = setTimeout(() => void open(id), popup.shown ? 0 : restMs);
+  },
+  stop: () => clearTimeout(showTimer),
+});
+
+/** Closes a moment after the pointer left both the tile and the flyout (the moment covers the gap); one opened by a click stays. */
 function checkPointer() {
   clearTimeout(leaveTimer);
-  if (!popup.shown || hovered || popup.pointerOver()) return;
+  if (!popup.shown || clicked || hovered || popup.pointerOver()) return;
   leaveTimer = setTimeout(() => {
     if (!hovered && !popup.pointerOver()) hideMediaFlyout();
   }, 300);
 }
 
 async function open(id: string) {
-  if (blocked() || hovered !== id) return;
+  if (hovered !== id) return;
+  if (opensBlocked()) return rests.hold(id);
   if (!(await popup.locate(() => hovered === id && !blocked()))) return;
   flyout.anchor = id;
   hideTip();
@@ -296,9 +317,34 @@ async function open(id: string) {
   // The pointer left meanwhile: no later leave would close it.
   if (blocked() || (hovered !== id && !popup.pointerOver())) return hideMediaFlyout();
   releaseStatus ??= statusPoller.acquire();
+  clicked = false;
   // A hover flyout: the app in use keeps the foreground (a click on the flyout activates it).
   popup.show({ activate: false });
   surfaceChanged();
+  surfaceOpened("flyout");
+}
+
+/** Opened by a click (toggleMediaFlyout): it stays until a second click, Esc or a click elsewhere, as the panels. */
+let clicked = false;
+
+/**
+ * A click on a media tile (node `id`) where the flyout does not open on hover, or its menu's entry:
+ * opens the flyout over it and takes the keyboard, or puts it away when it is open from there.
+ */
+export async function toggleMediaFlyout(id: string, showVolume = true) {
+  if (popup.shown && flyout.anchor === id) return hideMediaFlyout();
+  clearTimeout(showTimer);
+  clearTimeout(leaveTimer);
+  clicked = true;
+  flyout.anchor = id;
+  flyout.showVolume = showVolume;
+  hideTip();
+  const still = () => clicked && flyout.anchor === id;
+  if (!(await popup.locate(still)) || !(await popup.measure(still))) return;
+  releaseStatus ??= statusPoller.acquire();
+  popup.show();
+  surfaceChanged();
+  surfaceOpened("flyout");
 }
 
 export function hideMediaFlyout() {
@@ -307,19 +353,30 @@ export function hideMediaFlyout() {
   releaseStatus?.();
   releaseStatus = undefined;
   flyout.anchor = "";
+  clicked = false;
   if (!popup.shown) return;
   popup.hide();
   surfaceChanged();
 }
 
+/** Something else takes the screen (a menu, a flyout opened by a click, a drag): the flyout goes, and opens again after a fresh rest once that lets go, the pointer still on its tile. */
+function giveWay() {
+  if (popup.shown && hovered && !clicked) rests.hold(hovered);
+  hideMediaFlyout();
+}
+
 export function mediaFlyoutOpen() {
   return popup.shown;
 }
+registerSurface("flyout", { shown: mediaFlyoutOpen, clicked: () => clicked, close: giveWay });
 
 /** The pointer entered (or left) a now-playing tile. */
 function hoverMedia(id: string, on: boolean, delay: number) {
   if (!on) {
-    if (hovered === id) hovered = "";
+    if (hovered === id) {
+      hovered = "";
+      rests.moved();
+    }
     clearTimeout(showTimer);
     checkPointer();
     return;
@@ -327,29 +384,40 @@ function hoverMedia(id: string, on: boolean, delay: number) {
   clearTimeout(leaveTimer);
   if (hovered === id) return;
   hovered = id;
-  if (popup.shown && flyout.anchor === id) return;
+  rests.moved();
+  restMs = delay;
+  // One opened by a click is not taken over by a hover, as no hover surface opens beside it.
+  if (popup.shown && (flyout.anchor === id || clicked)) return;
   clearTimeout(showTimer);
   showTimer = setTimeout(() => void open(id), popup.shown ? 0 : delay);
 }
 
 export async function initMediaFlyout(app: AppHandle) {
-  const handle = app.openWindow(FlyoutView, { id: "media", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true });
+  const handle = app.openWindow(FlyoutView, { id: "media", renderer: POPUP_RENDERER, closeBehavior: "hide", keyboardEvents: true, pointerEvents: true });
   await handle.ready;
   popup.attach(handle);
   handle.onEvent((event) => {
     if (event.type === "keyboard" && (event as { key?: string }).key === "Escape") hideMediaFlyout();
+  });
+  // Light dismiss of one opened by a click, as the dock menu: a press on its tile is that click's toggle.
+  handle.onFocusChange((focused, change) => {
+    if (focused || !clicked || !popup.shown) return;
+    if (change.to === "main" && DockWindow.pressedOn(flyout.anchor, change.pointerTarget)) return;
+    hideMediaFlyout();
   });
 }
 
 /**
  * Wraps the now-playing tile so resting the pointer on it opens the flyout. `id` must be unique in
  * the dock (it anchors the flyout); `disabled` (the gallery preview, the option off) draws the child as is.
+ * `name`: the tile's name, as the flyout stands in for its tip.
  */
-export function MediaHover(props: { id: string; disabled?: boolean; showVolume?: boolean; delay?: number; children: Child }) {
+export function MediaHover(props: { id: string; disabled?: boolean; showVolume?: boolean; delay?: number; name?: string; children: Child }) {
   if (props.disabled) return <>{props.children}</>;
   return (
     <View
       id={props.id}
+      aria-label={props.name}
       onPointerMove={() => {
         if (flyout.showVolume !== (props.showVolume ?? true)) flyout.showVolume = props.showVolume ?? true;
         hoverMedia(props.id, true, props.delay ?? 450);

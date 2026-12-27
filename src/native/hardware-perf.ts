@@ -1,3 +1,4 @@
+import { openPluginLibrary } from "@tarve/core";
 import { dlopen, ptr, toArrayBuffer } from "./ffi";
 
 /**
@@ -15,6 +16,8 @@ const iphlpapi = dlopen("iphlpapi.dll", {
 const kernel32 = dlopen("kernel32.dll", {
   GetDiskFreeSpaceExW: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "i32" },
   GetSystemWindowsDirectoryW: { args: ["ptr", "u32"], returns: "u32" },
+  GetLogicalDrives: { args: [], returns: "u32" },
+  GetDriveTypeW: { args: ["ptr"], returns: "u32" },
 });
 
 const ntdll = dlopen("ntdll.dll", {
@@ -120,6 +123,60 @@ export function diskSpace(root: string): { free: number; total: number } | null 
   );
   if (!ok) return null;
   return { free: Number(values[0]), total: Number(values[1]) };
+}
+
+export type DriveKind = "fixed" | "removable" | "network";
+
+const DRIVE_KINDS: Record<number, DriveKind> = { 2: "removable", 3: "fixed", 4: "network" };
+
+/**
+ * The drives Windows has (GetLogicalDrives) and what each is (GetDriveTypeW): fixed, removable or
+ * network, as This PC groups them; optical and RAM drives are left out. Neither call touches the
+ * medium, so a sleeping or unreachable drive answers at once.
+ */
+export function driveRoots(): { root: string; kind: DriveKind }[] {
+  const mask = K.GetLogicalDrives() as number;
+  const out: { root: string; kind: DriveKind }[] = [];
+  for (let i = 0; i < 26; i++) {
+    if (!(mask & (1 << i))) continue;
+    const root = `${String.fromCharCode(65 + i)}:\\`;
+    const kind = DRIVE_KINDS[K.GetDriveTypeW(Buffer.from(`${root}\0`, "utf16le")) as number];
+    if (kind) out.push({ root, kind });
+  }
+  return out;
+}
+
+const openVolumeLibrary = () =>
+  openPluginLibrary(
+    "kernel32.dll",
+    {
+      GetVolumeInformationW: { args: ["buffer", "buffer", "u32", "ptr", "ptr", "ptr", "ptr", "u32"], returns: "i32", async: true },
+      GetDiskFreeSpaceExW: { args: ["buffer", "buffer", "buffer", "ptr"], returns: "i32", async: true },
+    },
+    "windows-bar",
+  ).symbols;
+
+/** One async FFI queue per drive: a network share that hangs, or a disk spinning up, holds only its own drive's answer. */
+const volumeLibraries = new Map<string, ReturnType<typeof openVolumeLibrary>>();
+
+/**
+ * A drive's label and space (GetVolumeInformationW, GetDiskFreeSpaceExW) off the JS thread; null
+ * when the drive does not answer with its space (no medium, locked, unreachable).
+ */
+export async function readVolume(root: string): Promise<{ label: string; free: number; total: number } | null> {
+  let library = volumeLibraries.get(root);
+  if (!library) volumeLibraries.set(root, (library = openVolumeLibrary()));
+  const path = Buffer.from(`${root}\0`, "utf16le");
+  const free = new Uint8Array(8);
+  const total = new Uint8Array(8);
+  const ok = await library.GetDiskFreeSpaceExW(path, free, total, null);
+  if (!ok) return null;
+  const name = new Uint8Array(2 * 261);
+  const named = await library.GetVolumeInformationW(path, name, 261, null, null, null, null, 0);
+  const text = named ? Buffer.from(name.buffer).toString("utf16le") : "";
+  const end = text.indexOf("\0");
+  const u64 = (bytes: Uint8Array) => Number(new DataView(bytes.buffer).getBigUint64(0, true));
+  return { label: end >= 0 ? text.slice(0, end) : text, free: u64(free), total: u64(total) };
 }
 
 // ---------- Processes (SYSTEM_PROCESS_INFORMATION, x64 layout) ----------

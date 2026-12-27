@@ -1,12 +1,11 @@
 import { Column, Row, Text, View } from "@tarve/core";
 import { HoverTip } from "../../../menu/hover-tip";
-import { openNotificationCenter } from "../../../native/desktop";
 import { formatDate, formatDayMonth, formatNamedDate } from "../../../native/locale-format";
-import { clockTip } from "../../../services/clock-tooltip";
 import { lineBox, numeric, ui, risen, onWhite, LIGHT_TEXT } from "../../../theme";
 import { Tile, compactView } from "../../ui";
+import { dockVertical } from "../../../services/taskbar-prefs";
 import { defineWidget } from "../../types";
-import { Colon, SegmentDigit, clockMenu, clockParts, clockState, hourFormatSetting, timeText, weekdayName, type HourFormat } from "./shared";
+import { Colon, SegmentDigit, clickSetting, clockClick, clockMenu, clockParts, clockState, hourFormatSetting, timeText, weekdayName, type HourFormat } from "./shared";
 
 import { t, language } from "../../../i18n";
 /** The clock's date line in the chosen style: names in the UI language, numbers in Windows' regional format. */
@@ -29,17 +28,18 @@ export const clock = defineWidget({
   name: t("widgets.clocks.digital.clock"),
   description: t("widgets.clocks.digital.largeTimeWithSeconds"),
   category: "clock",
-  defaultConfig: { hourFormat: "system", showSeconds: true, showDate: true, dateStyle: "weekday" },
+  defaultConfig: { hourFormat: "system", showSeconds: true, showDate: true, dateStyle: "weekday", click: "panel" },
   settings: [
     hourFormatSetting,
-    { kind: "toggle", key: "showSeconds", label: t("widgets.clocks.digital.showSeconds") },
+    // A side-edge column's compact tile shows neither seconds nor the date's style.
+    { kind: "toggle", key: "showSeconds", label: t("widgets.clocks.digital.showSeconds"), when: () => !dockVertical() },
     { kind: "toggle", key: "showDate", label: t("widgets.clocks.digital.showDate") },
     {
       kind: "choice",
       key: "dateStyle",
       label: t("widgets.clocks.digital.dateFormat"),
       description: t("widgets.clocks.digital.datesInWindowsRegional"),
-      when: (c) => c.showDate,
+      when: (c) => c.showDate && !dockVertical(),
       options: [
         { value: "weekday", label: t("widgets.clocks.digital.weekdayAndShortDate") },
         { value: "short", label: t("widgets.clocks.digital.windowsShortDate11") },
@@ -47,6 +47,7 @@ export const clock = defineWidget({
         { value: "long", label: t("widgets.clocks.digital.windowsLongDate") },
       ],
     },
+    clickSetting,
   ],
   setup(ctx) {
     return clockState(ctx, () => (ctx.config.showSeconds ? "second" : "minute"));
@@ -59,9 +60,10 @@ export const clock = defineWidget({
     // Over the date it is a line like its neighbours', so their baselines meet; alone it is larger.
     const lines = ui.tile.lines;
     const big = compact || ctx.config.showDate ? lines.primary : Math.round(ui.tile.height * 0.5);
+    const click = clockClick(ctx);
     return (
-      <HoverTip id={`tip:${ctx.instanceId}`} tip={clockTip} disabled={preview}>
-        <Tile padding={{ left: 12, right: 12 }} onClick={openNotificationCenter}>
+      <HoverTip id={click.id} tip={click.tip} panelHover={click.panelHover} disabled={preview}>
+        <Tile padding={{ left: 12, right: 12 }} onClick={click.onClick}>
           <Column style={{ align: "center", gap: lines.gap, ...(ctx.config.showDate ? risen() : {}) }}>
             <Text size={big} weight={600} color={ui.text} style={{ ...numeric, lineHeight: lines.lineHeight }}>
               {timeText(now, ctx.config.hourFormat as HourFormat, { seconds: ctx.config.showSeconds && !compact })}
@@ -98,8 +100,8 @@ export const flip = defineWidget({
   name: t("widgets.clocks.digital.flipClock"),
   description: t("widgets.clocks.digital.flippingCardDigitsLike"),
   category: "clock",
-  defaultConfig: { hourFormat: "system", showSeconds: false },
-  settings: [hourFormatSetting, { kind: "toggle", key: "showSeconds", label: t("widgets.clocks.digital.showSeconds") }],
+  defaultConfig: { hourFormat: "system", showSeconds: false, click: "panel" },
+  settings: [hourFormatSetting, { kind: "toggle", key: "showSeconds", label: t("widgets.clocks.digital.showSeconds") }, clickSetting],
   setup(ctx) {
     return clockState(ctx, () => (ctx.config.showSeconds ? "second" : "minute"));
   },
@@ -121,9 +123,10 @@ export const flip = defineWidget({
         {pair(p.mm, 16)}
       </Column>
     );
+    const click = clockClick(ctx);
     return (
-      <HoverTip id={`tip:${ctx.instanceId}`} tip={clockTip} disabled={preview}>
-        <Tile icon={stacked} padding={{ left: 6, right: 6 }} gap={4} onClick={openNotificationCenter}>
+      <HoverTip id={click.id} tip={click.tip} panelHover={click.panelHover} disabled={preview}>
+        <Tile icon={stacked} padding={{ left: 6, right: 6 }} gap={4} onClick={click.onClick}>
           {pair(p.hh)}
           <Colon h={h} color={ui.muted} />
           {pair(p.mm)}
@@ -148,7 +151,7 @@ export const segment = defineWidget({
   name: t("widgets.clocks.digital.segmentClock"),
   description: t("widgets.clocks.digital.sevenSegmentDigitsWith"),
   category: "clock",
-  defaultConfig: { hourFormat: "system", color: "green", showSeconds: false },
+  defaultConfig: { hourFormat: "system", color: "green", showSeconds: false, click: "panel" },
   settings: [
     hourFormatSetting,
     { kind: "toggle", key: "showSeconds", label: t("widgets.clocks.digital.blinkColonEverySecond") },
@@ -163,6 +166,7 @@ export const segment = defineWidget({
         { value: "orange", label: t("widgets.clocks.digital.orange") },
       ],
     },
+    clickSetting,
   ],
   setup(ctx) {
     return clockState(ctx, () => (ctx.config.showSeconds ? "second" : "minute"));
@@ -184,9 +188,10 @@ export const segment = defineWidget({
         <Row style={{ gap: 2 }}>{digits(p.mm, 15)}</Row>
       </Column>
     );
+    const click = clockClick(ctx);
     return (
-      <HoverTip id={`tip:${ctx.instanceId}`} tip={clockTip} disabled={preview}>
-        <Tile icon={stacked} padding={{ left: 10, right: 10 }} gap={8} background={onWhite() ? undefined : "#0a0a0c"} onClick={openNotificationCenter}>
+      <HoverTip id={click.id} tip={click.tip} panelHover={click.panelHover} disabled={preview}>
+        <Tile icon={stacked} padding={{ left: 10, right: 10 }} gap={8} background={onWhite() ? undefined : "#0a0a0c"} onClick={click.onClick}>
           <Row style={{ gap: 3, align: "center" }}>
             {digits(p.hh)}
             <Colon h={h} color={color} on={!ctx.config.showSeconds || now.getSeconds() % 2 === 0} />

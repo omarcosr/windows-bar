@@ -1,6 +1,5 @@
 import { Column, Row, Text, View } from "@tarve/core";
 import { HoverTip } from "../../../menu/hover-tip";
-import { openNotificationCenter } from "../../../native/desktop";
 import { firstDayOfWeek } from "../../../native/clocks-zones";
 import { formatNamedDate } from "../../../native/locale-format";
 import { clockTip } from "../../../services/clock-tooltip";
@@ -8,7 +7,7 @@ import { weather, weatherLabel, weatherPoller } from "../../../services/weather"
 import { lineBox, numeric, ui } from "../../../theme";
 import { DayMark, Tile } from "../../ui";
 import { defineWidget } from "../../types";
-import { Caption, clockMenu, clockState, hourFormatSetting, monthName, timeText, weekdayName, type HourFormat } from "./shared";
+import { Caption, clickSetting, clockClick, clockMenu, clockState, hourFormatSetting, monthName, timeText, weekdayName, type HourFormat } from "./shared";
 
 import { t, language } from "../../../i18n";
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -30,7 +29,8 @@ export const date = defineWidget({
   name: t("widgets.clocks.calendar.date"),
   description: t("widgets.clocks.calendar.fullDateInLarge"),
   category: "clock",
-  defaultConfig: {},
+  defaultConfig: { click: "panel" },
+  settings: [clickSetting],
   setup(ctx) {
     return clockState(ctx, () => "day");
   },
@@ -40,9 +40,10 @@ export const date = defineWidget({
     const l = ui.tile.lines;
     // The weekday's line closes up where both lines would not fit inside the tile's border (the 40–42 px bars).
     const head = lineBox(l.primary + 3, 1.1) + lineBox(l.secondary, 1.15) <= ui.tile.height - 2 ? 1.1 : 1;
+    const click = clockClick(ctx, "calendar");
     return (
-      <HoverTip id={`tip:${ctx.instanceId}`} tip={clockTip} disabled={preview}>
-        <Tile icon={<DayMark now={state.now} />} padding={{ left: 12, right: 12 }} onClick={openNotificationCenter}>
+      <HoverTip id={click.id} tip={click.tip} panelHover={click.panelHover} disabled={preview}>
+        <Tile icon={<DayMark now={state.now} />} padding={{ left: 12, right: 12 }} onClick={click.onClick}>
           <Column style={{ gap: 0 }}>
             <Text size={ui.tile.lines.primary + 3} weight={700} color={ui.text} style={{ lineHeight: head }}>
               {d.head}
@@ -63,8 +64,9 @@ export const dayNumber = defineWidget({
   name: t("widgets.clocks.calendar.dayOfMonth"),
   description: t("widgets.clocks.calendar.calendarSheetWithMonth"),
   category: "clock",
-  defaultConfig: { showWeekday: true },
-  settings: [{ kind: "toggle", key: "showWeekday", label: t("widgets.clocks.calendar.showWeekday") }],
+  defaultConfig: { showWeekday: true, click: "panel" },
+  // The weekday fits only on a tile of 34 px or more (the 46 px bar up).
+  settings: [{ kind: "toggle", key: "showWeekday", label: t("widgets.clocks.calendar.showWeekday"), when: () => ui.tile.height >= 34 }, clickSetting],
   setup(ctx) {
     return clockState(ctx, () => "day");
   },
@@ -76,9 +78,10 @@ export const dayNumber = defineWidget({
     // The weekday needs a 36 px page (the 48 px bar): on a shorter one it would be cut off at the
     // bottom edge, so it moves to the tooltip.
     const weekday = ctx.config.showWeekday && h >= 34;
+    const click = clockClick(ctx, "calendar");
     return (
-      <HoverTip id={`tip:${ctx.instanceId}`} tip={clockTip} disabled={preview}>
-        <Tile icon={<DayMark now={now} />} width={Math.round(h * 0.95)} padding={0} gap={0} background="#f5f5f7" onClick={openNotificationCenter} style={{ direction: "column", align: "stretch" }}>
+      <HoverTip id={click.id} tip={click.tip} panelHover={click.panelHover} disabled={preview}>
+        <Tile icon={<DayMark now={now} />} width={Math.round(h * 0.95)} padding={0} gap={0} background="#f5f5f7" onClick={click.onClick} style={{ direction: "column", align: "stretch" }}>
           <Row style={{ height: band, background: ui.red, align: "center", justify: "center" }}>
             <Text size={Math.max(7, Math.min(13, Math.round(band * 0.62)))} weight={700} color="#fff" style={{ lineHeight: 1 }}>
               {monthName(now).toUpperCase()}
@@ -106,8 +109,8 @@ export const today = defineWidget({
   name: t("widgets.clocks.calendar.today"),
   description: t("widgets.clocks.calendar.weekdayDateTimeAnd"),
   category: "clock",
-  defaultConfig: { hourFormat: "system", showWeather: true },
-  settings: [hourFormatSetting, { kind: "toggle", key: "showWeather", label: t("widgets.clocks.calendar.showWeather") }],
+  defaultConfig: { hourFormat: "system", showWeather: true, click: "panel" },
+  settings: [hourFormatSetting, { kind: "toggle", key: "showWeather", label: t("widgets.clocks.calendar.showWeather") }, clickSetting],
   setup(ctx) {
     if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(weatherPoller.acquire());
     return clockState(ctx, () => "minute");
@@ -115,10 +118,13 @@ export const today = defineWidget({
   menu: clockMenu,
   View({ state, ctx, preview }) {
     const now = state.now;
-    const tip = () => [...clockTip(), weather.ready ? `${weather.city ? `${weather.city}: ` : ""}${weather.temperature}° · ${weatherLabel(weather.code)}` : ""];
+    const click = clockClick(ctx, "calendar", () => [
+      ...clockTip(),
+      weather.ready ? `${weather.city ? `${weather.city}: ` : ""}${weather.temperature}° · ${weatherLabel(weather.code)}` : "",
+    ]);
     return (
-      <HoverTip id={`tip:${ctx.instanceId}`} tip={tip} disabled={preview}>
-        <Tile icon={<DayMark now={now} />} padding={{ left: 12, right: 12 }} gap={12} onClick={openNotificationCenter}>
+      <HoverTip id={click.id} tip={click.tip} panelHover={click.panelHover} disabled={preview}>
+        <Tile icon={<DayMark now={now} />} padding={{ left: 12, right: 12 }} gap={12} onClick={click.onClick}>
           <Column style={{ gap: 0 }}>
             <Text size={ui.tile.lines.primary} weight={700} color={ui.text} style={{ lineHeight: 1.15 }}>
               {weekdayName(now, true)}
@@ -148,8 +154,8 @@ export const week = defineWidget({
   name: t("widgets.clocks.calendar.sevenDays"),
   description: t("widgets.clocks.calendar.weekAsStripWith"),
   category: "clock",
-  defaultConfig: { showWeather: true },
-  settings: [{ kind: "toggle", key: "showWeather", label: t("widgets.clocks.calendar.showTodaysTemperature") }],
+  defaultConfig: { showWeather: true, click: "panel" },
+  settings: [{ kind: "toggle", key: "showWeather", label: t("widgets.clocks.calendar.showTodaysTemperature") }, clickSetting],
   setup(ctx) {
     if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(weatherPoller.acquire());
     return clockState(ctx, () => "day");
@@ -162,9 +168,10 @@ export const week = defineWidget({
     const days = Array.from({ length: 7 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
     // Wide enough for "QUA"/"SÁB" on the highlighted day at every bar height.
     const cell = Math.max(22, Math.round(ui.tile.height * 0.62));
+    const click = clockClick(ctx, "calendar");
     return (
-      <HoverTip id={`tip:${ctx.instanceId}`} tip={clockTip} disabled={preview}>
-        <Tile padding={{ left: 6, right: 8 }} gap={2} onClick={openNotificationCenter}>
+      <HoverTip id={click.id} tip={click.tip} panelHover={click.panelHover} disabled={preview}>
+        <Tile padding={{ left: 6, right: 8 }} gap={2} onClick={click.onClick}>
           {days.map((d) => {
             const isToday = d.getDate() === now.getDate() && d.getMonth() === now.getMonth();
             return (

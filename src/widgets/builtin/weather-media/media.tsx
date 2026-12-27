@@ -1,9 +1,10 @@
-import { Circle, Column, Path, Pressable, Row, Svg, Text, View } from "@tarve/core";
+import { Circle, Column, Path, Pressable, Row, Svg, Text, View, type Child } from "@tarve/core";
 import { media, mediaControls, mediaPosition, openPlayer, sourceName, useMedia } from "../../../services/media";
 import { HoverTip } from "../../../menu/hover-tip";
 import type { DockMenuItem } from "../../../menu/dock-menu";
+import { MediaHover, hideMediaFlyout, toggleMediaFlyout } from "../../../menu/media-flyout";
 import { devicePx, numeric, ui } from "../../../theme";
-import { RoundButton, Tile, glyphs } from "../../ui";
+import { RoundButton, Tile, glyphs, ringSize } from "../../ui";
 import { defineWidget, type WidgetContext } from "../../types";
 
 import { t as tr } from "../../../i18n";
@@ -25,7 +26,8 @@ function track(preview: boolean, progress: number) {
   };
 }
 
-const defaultConfig = { hideWhenIdle: true };
+/** The media flyout on hover stays off by default, as these tiles were released without it. */
+const defaultConfig = { hideWhenIdle: true, hoverFlyout: false, flyoutVolume: true };
 
 const idleSetting = {
   kind: "toggle",
@@ -34,8 +36,14 @@ const idleSetting = {
   description: tr("widgets.weatherMedia.media.disappearsFromDockWhile"),
 } as const;
 
+const flyoutSettings = [
+  { kind: "toggle", key: "hoverFlyout", label: tr("widgets.nowPlaying.panelOnHover"), description: tr("widgets.nowPlaying.largeArtTimeControls") },
+  { kind: "toggle", key: "flyoutVolume", label: tr("widgets.nowPlaying.volumeInPanel"), description: tr("widgets.nowPlaying.overallVolumeOfDefault") },
+] as const;
+
 function setup<C extends object>(ctx: WidgetContext<C>): { progress: number } {
   ctx.onDispose(useMedia());
+  ctx.onDispose(hideMediaFlyout);
   // Read at render: mediaClock (each whole second while playing) re-renders with a new position.
   return {
     get progress() {
@@ -48,16 +56,40 @@ function hidden<C extends typeof defaultConfig>({ ctx }: { ctx: WidgetContext<C>
   return ctx.config.hideWhenIdle && !(media.active && media.title);
 }
 
-function menu(): DockMenuItem[][] {
+/** The node the flyout opened by a click stands over: the tile's tip. */
+const anchorOf = (ctx: WidgetContext<object>) => `tip:${ctx.instanceId}`;
+
+function menu<C extends typeof defaultConfig>({ ctx }: { ctx: WidgetContext<C> }): DockMenuItem[][] {
   const items: DockMenuItem[] = [
     { label: media.playing ? tr("widgets.weatherMedia.media.pause") : tr("widgets.weatherMedia.media.play"), icon: media.playing ? "pause" : "play", onSelect: mediaControls.playPause },
     { label: tr("widgets.weatherMedia.media.next"), icon: "skip-forward", onSelect: mediaControls.next },
     { label: tr("widgets.weatherMedia.media.previous"), icon: "skip-back", onSelect: mediaControls.previous },
   ];
   const sections = [items];
-  if (media.app) sections.push([{ label: tr("widgets.weatherMedia.media.open", { p0: sourceName(media.app) }), icon: { fluent: 0xe8a7 /* OpenInNewWindow */ }, onSelect: () => openPlayer() }]);
+  const extra: DockMenuItem[] = [];
+  // Without the panel on hover it opens from here: the tiles' clicks already play, pause or open the player.
+  if (!ctx.config.hoverFlyout) extra.push({ label: tr("widgets.nowPlaying.showMediaPanel"), icon: { fluent: 0xe8d6 /* Audio */ }, onSelect: () => void toggleMediaFlyout(anchorOf(ctx), ctx.config.flyoutVolume) });
+  if (media.app) extra.push({ label: tr("widgets.weatherMedia.media.open", { p0: sourceName(media.app) }), icon: { fluent: 0xe8a7 /* OpenInNewWindow */ }, onSelect: () => openPlayer() });
+  if (extra.length) sections.push(extra);
   return sections;
 }
+
+/** With the option on, resting on the tile opens the media flyout, which then stands in for its tip. */
+function Flyout(props: { ctx: WidgetContext<typeof defaultConfig>; preview: boolean; name: string; children: Child }) {
+  const { ctx } = props;
+  return (
+    <MediaHover id={`media:${ctx.instanceId}`} disabled={props.preview || !ctx.config.hoverFlyout} showVolume={ctx.config.flyoutVolume} name={props.name}>
+      {props.children}
+    </MediaHover>
+  );
+}
+
+/** The tile's tip, none while the flyout opens on hover in its place. */
+function songTip(ctx: WidgetContext<typeof defaultConfig>, t: { active: boolean; title: string; artist: string }) {
+  return ctx.config.hoverFlyout ? undefined : { id: anchorOf(ctx), lines: () => (t.active ? [t.title, t.artist] : [tr("widgets.weatherMedia.media.nothingPlaying")]) };
+}
+
+const playTip = (ctx: WidgetContext<object>) => ({ id: `${anchorOf(ctx)}:play`, lines: () => [media.playing ? tr("widgets.weatherMedia.media.pause") : tr("widgets.weatherMedia.media.play")] });
 
 const line = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const;
 
@@ -93,19 +125,21 @@ const nowCompact = defineWidget({
   description: tr("widgets.weatherMedia.media.titleArtistAndPlay"),
   category: "media",
   defaultConfig,
-  settings: [idleSetting],
+  settings: [idleSetting, ...flyoutSettings],
   setup: (ctx) => setup(ctx),
   hidden: (p) => hidden(p),
-  menu,
-  View({ state, preview }) {
+  menu: (p) => menu(p),
+  View({ state, ctx, preview }) {
     const t = track(preview, state.progress);
     return (
-      <Tile icon={<RoundButton onClick={mediaControls.playPause} background={ui.blue}>{t.playing ? glyphs.pause(14, "#fff") : glyphs.play(14, "#fff")}</RoundButton>} width={176} padding={{ left: 10, right: (ui.tile.height - ui.tile.control) / 2 }}>
-        <TrackText title={t.title} artist={t.artist} open={t.active && !preview ? () => openPlayer() : undefined} />
-        <RoundButton onClick={mediaControls.playPause} background={ui.blue}>
-          {t.playing ? glyphs.pause(14, "#fff") : glyphs.play(14, "#fff")}
-        </RoundButton>
-      </Tile>
+      <Flyout ctx={ctx} preview={preview} name={t.title}>
+        <Tile icon={<RoundButton onClick={mediaControls.playPause} background={ui.blue}>{t.playing ? glyphs.pause(14, "#fff") : glyphs.play(14, "#fff")}</RoundButton>} width={176} padding={{ left: 10, right: (ui.tile.height - ui.tile.control) / 2 }} preview={preview} tip={songTip(ctx, t)}>
+          <TrackText title={t.title} artist={t.artist} open={t.active && !preview ? () => openPlayer() : undefined} />
+          <RoundButton onClick={mediaControls.playPause} background={ui.blue} tip={playTip(ctx)}>
+            {t.playing ? glyphs.pause(14, "#fff") : glyphs.play(14, "#fff")}
+          </RoundButton>
+        </Tile>
+      </Flyout>
     );
   },
 });
@@ -124,18 +158,19 @@ const nowMini = defineWidget({
   description: tr("widgets.weatherMedia.media.roundPlayPauseButton"),
   category: "media",
   defaultConfig,
-  settings: [idleSetting],
+  settings: [idleSetting, ...flyoutSettings],
   setup: (ctx) => setup(ctx),
   hidden: (p) => hidden(p),
-  menu,
+  menu: (p) => menu(p),
   View({ state, ctx, preview }) {
     const t = track(preview, state.progress);
     const size = ui.tile.height;
-    const ring = devicePx(Math.min(size - 6, 34), true);
+    const ring = ringSize();
     const stroke = 2.4;
     const r = ring / 2 - stroke / 2;
     return (
-      <HoverTip id={`tip:${ctx.instanceId}`} tip={() => (t.active ? [t.title, t.artist] : [tr("widgets.weatherMedia.media.nothingPlaying")])} disabled={preview}>
+      <Flyout ctx={ctx} preview={preview} name={t.title}>
+      <HoverTip id={anchorOf(ctx)} tip={() => (t.active ? [t.title, t.artist] : [tr("widgets.weatherMedia.media.nothingPlaying")])} disabled={preview || ctx.config.hoverFlyout}>
         <Tile width={size} padding={0} onClick={preview ? undefined : mediaControls.playPause} style={{ justify: "center" }}>
           <View style={{ width: ring, height: ring, align: "center", justify: "center" }}>
             <View style={{ position: "absolute", left: 0, top: 0 }}>
@@ -150,6 +185,7 @@ const nowMini = defineWidget({
           </View>
         </Tile>
       </HoverTip>
+      </Flyout>
     );
   },
 });
@@ -160,10 +196,10 @@ const nowBar = defineWidget({
   description: tr("widgets.weatherMedia.media.songWithProgressBar"),
   category: "media",
   defaultConfig: { ...defaultConfig, showTime: true },
-  settings: [idleSetting, { kind: "toggle", key: "showTime", label: tr("widgets.weatherMedia.media.showTime"), description: tr("widgets.weatherMedia.media.timePlayedAndDuration") }],
+  settings: [idleSetting, { kind: "toggle", key: "showTime", label: tr("widgets.weatherMedia.media.showTime"), description: tr("widgets.weatherMedia.media.timePlayedAndDuration") }, ...flyoutSettings],
   setup: (ctx) => setup(ctx),
   hidden: (p) => hidden(p),
-  menu,
+  menu: (p) => menu(p),
   View({ state, ctx, preview }) {
     const t = track(preview, state.progress);
     const lines = ui.tile.lines;
@@ -176,7 +212,8 @@ const nowBar = defineWidget({
       </Text>
     );
     return (
-      <Tile icon={<RoundButton onClick={mediaControls.playPause} background={ui.blue}>{t.playing ? glyphs.pause(14, "#fff") : glyphs.play(14, "#fff")}</RoundButton>} width={250} padding={{ left: 10, right: (ui.tile.height - ui.tile.control) / 2 }} gap={6}>
+      <Flyout ctx={ctx} preview={preview} name={t.title}>
+      <Tile icon={<RoundButton onClick={mediaControls.playPause} background={ui.blue}>{t.playing ? glyphs.pause(14, "#fff") : glyphs.play(14, "#fff")}</RoundButton>} width={250} padding={{ left: 10, right: (ui.tile.height - ui.tile.control) / 2 }} gap={6} preview={preview} tip={songTip(ctx, t)}>
         <Column style={{ flex: 1, gap: 4, minWidth: 0 }}>
           {open ? (
             <Pressable onClick={open} focusable={false} style={{ minWidth: 0, cursor: "pointer", opacity: 1, hover: { opacity: 0.75 }, transition: { opacity: { duration: 120, easing: "easeOut" } } }}>
@@ -210,12 +247,13 @@ const nowBar = defineWidget({
           </Row>
         </Column>
         <Row style={{ gap: 5, align: "center" }}>
-          <RoundButton onClick={mediaControls.playPause} background={ui.blue}>
+          <RoundButton onClick={mediaControls.playPause} background={ui.blue} tip={playTip(ctx)}>
             {t.playing ? glyphs.pause(14, "#fff") : glyphs.play(14, "#fff")}
           </RoundButton>
-          <RoundButton onClick={mediaControls.next}>{glyphs.next(13)}</RoundButton>
+          <RoundButton onClick={mediaControls.next} tip={{ id: `${anchorOf(ctx)}:next`, lines: () => [tr("widgets.weatherMedia.media.next")] }}>{glyphs.next(13)}</RoundButton>
         </Row>
       </Tile>
+      </Flyout>
     );
   },
 });

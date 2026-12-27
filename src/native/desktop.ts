@@ -1,4 +1,5 @@
 import { openPluginLibrary } from "@tarve/core";
+import { onExit } from "../services/exit";
 import { CFunction, dlopen, read } from "./ffi";
 import { followForeground, onShellEvent } from "./shell-events";
 import { exePathOf, explorerTray, windowClass as classOf, foregroundWindow, tapKey, tapKeys, VK, windowPid, type HWND } from "./win32";
@@ -28,7 +29,6 @@ const user32 = dlopen("user32.dll", {
   FindWindowW: { args: ["ptr", "ptr"], returns: "ptr" },
 });
 const shell32 = dlopen("shell32.dll", {
-  ShellExecuteW: { args: ["ptr", "ptr", "ptr", "ptr", "ptr", "i32"], returns: "i64" },
   SHParseDisplayName: { args: ["ptr", "ptr", "ptr", "u32", "ptr"], returns: "i32" },
   SHOpenFolderAndSelectItems: { args: ["ptr", "u32", "ptr", "u32"], returns: "i32" },
   ILFree: { args: ["ptr"], returns: "void" },
@@ -100,11 +100,88 @@ export async function toggleDesktop(): Promise<boolean> {
  * flyouts draw focus rectangles on whatever they focus (the "outline" bug).
  */
 
-/** Opens a URI, program or shortcut through the shell, in-process (no cmd.exe, no quoting), as Explorer does. */
-export function openUri(uri: string, directory?: string, verb = "open"): boolean {
+/** ShellExecuteW on a native thread of its own, with COM initialised there as ShellExecute asks (STA, no OLE1 DDE). */
+export interface ShellWorker {
+  /** Inside a ShellExecute, or about to be. */
+  busy: boolean;
+  execute(verb: Buffer, file: Buffer, directory: Buffer | null): Promise<bigint>;
+  /** Blocks until the ShellExecute under way has returned, `ms` at most. */
+  wait(ms: number): void;
+}
+
+const procAddress = (module: string, name: string): number =>
+  kernel32.symbols.GetProcAddress(kernel32.symbols.LoadLibraryW(wide(module)), Buffer.from(`${name}\0`, "latin1"));
+
+function openShellWorker(): ShellWorker {
+  const library = openPluginLibrary(
+    "shell32.dll",
+    { ShellExecuteW: { args: ["ptr", "buffer", "buffer", "ptr", "buffer", "i32"], returns: "i64", async: true } },
+    "windows-bar-launch",
+  );
+  const coInitialize = library.pointerFunction(procAddress("ole32.dll", "CoInitializeEx"), { args: ["ptr", "u32"], returns: "i32", async: true });
+  const setEvent = library.pointerFunction(procAddress("kernel32.dll", "SetEvent"), { args: ["ptr"], returns: "i32", async: true });
+  // Queued first: every ShellExecute on this thread runs in its apartment.
+  void coInitialize(null, 0x2 | 0x4 /* COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE */).then((hr) => {
+    if (hr < 0) console.error("[desktop] CoInitializeEx falhou", hr);
+  });
+  // Manual-reset, signalled while no ShellExecute is under way on the thread.
+  const idle = kernel32.symbols.CreateEventW(null, 1, 1, null);
+  const worker: ShellWorker = {
+    busy: false,
+    async execute(verb, file, directory) {
+      worker.busy = true;
+      kernel32.symbols.ResetEvent(idle);
+      const result = library.symbols.ShellExecuteW(null, verb, file, null, directory, 1 /* SW_SHOWNORMAL */);
+      // Set by the thread itself as ShellExecute returns: an exit, which runs no more JS, still sees it.
+      const signalled = setEvent(idle);
+      try {
+        return await result;
+      } finally {
+        await signalled.catch(() => 0);
+        worker.busy = false;
+      }
+    },
+    wait: (ms) => kernel32.symbols.WaitForSingleObject(idle, ms),
+  };
+  return worker;
+}
+
+/**
+ * Hands each ShellExecute to a worker not inside one, opening another when all are: a slow start (a
+ * packaged app's activation; Settings held the thread 1.9 s) holds up no later one, and they start
+ * in the order asked.
+ */
+export function shellExecutePool(open: () => ShellWorker) {
+  const workers: ShellWorker[] = [];
+  return {
+    workers,
+    execute(verb: Buffer, file: Buffer, directory: Buffer | null): Promise<bigint> {
+      let worker = workers.find((w) => !w.busy);
+      if (!worker) workers.push((worker = open()));
+      return worker.execute(verb, file, directory);
+    },
+  };
+}
+const launches = shellExecutePool(openShellWorker);
+
+/**
+ * A start asked for just before the dock quits still happens: the exit waits for the ShellExecutes
+ * under way, within the ~10 s a new launch waits for a closing dock (main.tsx claimInstance) with
+ * the taskbar's settle before it. A UAC prompt left open would hold it longer.
+ */
+const LAUNCH_EXIT_MS = 5000;
+onExit(() => {
+  const until = Date.now() + LAUNCH_EXIT_MS;
+  for (const worker of launches.workers) if (worker.busy) worker.wait(Math.max(0, until - Date.now()));
+});
+
+/**
+ * Opens a URI, program, document or shortcut through the shell, in-process (no cmd.exe, no quoting),
+ * as Explorer does, off the JS thread; true once ShellExecute has started it.
+ */
+export async function openUri(uri: string, directory?: string, verb = "open"): Promise<boolean> {
   try {
-    const dir = directory ? wide(directory) : null;
-    return Number(shell32.symbols.ShellExecuteW(null, wide(verb), wide(uri), null, dir, 1 /* SW_SHOWNORMAL */)) > 32;
+    return Number(await launches.execute(wide(verb), wide(uri), directory ? wide(directory) : null)) > 32;
   } catch (error) {
     console.error("[desktop] ShellExecuteW falhou", uri, error);
     return false;
@@ -168,17 +245,19 @@ function toggleFlyout(uri: string, windowClass: string | null, keys: number[]) {
     return;
   }
   user32.symbols.AllowSetForegroundWindow(0xffffffff /* ASFW_ANY */);
-  if (!openUri(uri)) {
-    tapKeys(...keys);
-    return;
-  }
-  // Activate it if the shell left it inactive; an inactive flyout never closes on an outside click.
-  if (!windowClass) return;
-  setTimeout(() => {
-    if (isFlyout(foregroundWindow())) return;
-    const flyout = user32.symbols.FindWindowW(wide(windowClass), null);
-    if (flyout) user32.symbols.SetForegroundWindow(flyout);
-  }, 250);
+  void openUri(uri).then((opened) => {
+    if (!opened) {
+      tapKeys(...keys);
+      return;
+    }
+    // Activate it if the shell left it inactive; an inactive flyout never closes on an outside click.
+    if (!windowClass) return;
+    setTimeout(() => {
+      if (isFlyout(foregroundWindow())) return;
+      const flyout = user32.symbols.FindWindowW(wide(windowClass), null);
+      if (flyout) user32.symbols.SetForegroundWindow(flyout);
+    }, 250);
+  });
 }
 
 /** Notification center with the calendar, as clicking the taskbar clock opens and closes it. */
@@ -213,4 +292,161 @@ export function signOut() {
 /** "Suspender": sleep, never hibernate (SetSuspendState(FALSE, …)), as Start does. */
 export function sleep() {
   powrprof.symbols.SetSuspendState(0, 0, 0);
+}
+
+const advapi32 = dlopen("advapi32.dll", {
+  OpenProcessToken: { args: ["u64", "u32", "ptr"], returns: "i32" },
+  LookupPrivilegeValueW: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
+  GetTokenInformation: { args: ["ptr", "u32", "ptr", "u32", "ptr"], returns: "i32" },
+  AdjustTokenPrivileges: { args: ["ptr", "i32", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
+  RegGetValueW: { args: ["u64", "ptr", "ptr", "u32", "ptr", "ptr", "ptr"], returns: "i32" },
+  InitiateShutdownW: { args: ["ptr", "ptr", "u32", "u32", "u32"], returns: "u32" },
+});
+const kernel32 = dlopen("kernel32.dll", {
+  GetCurrentProcess: { args: [], returns: "u64" },
+  CloseHandle: { args: ["ptr"], returns: "i32" },
+  LoadLibraryW: { args: ["ptr"], returns: "ptr" },
+  GetProcAddress: { args: ["ptr", "ptr"], returns: "ptr" },
+  CreateEventW: { args: ["ptr", "i32", "i32", "ptr"], returns: "ptr" },
+  ResetEvent: { args: ["ptr"], returns: "i32" },
+  WaitForSingleObject: { args: ["ptr", "u32"], returns: "u32" },
+});
+const powerCaps = dlopen("powrprof.dll", {
+  GetPwrCapabilities: { args: ["ptr"], returns: "u8" },
+});
+
+const SE_PRIVILEGE_ENABLED = 0x2;
+
+/** This process's token, opened to read and adjust its privileges; null when it cannot be. */
+function openToken(): number | null {
+  const token = new BigUint64Array(1);
+  if (!advapi32.symbols.OpenProcessToken(kernel32.symbols.GetCurrentProcess(), 0x28 /* TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY */, token) || !token[0]) return null;
+  return Number(token[0]);
+}
+
+/** Enabled or not on `token`; null when the token does not hold the privilege at all. */
+function privilegeState(token: number, luid: DataView): boolean | null {
+  const size = new Uint32Array(1);
+  advapi32.symbols.GetTokenInformation(token, 3 /* TokenPrivileges */, null, 0, size);
+  if (!size[0]) return null;
+  const info = new Uint8Array(size[0]);
+  if (!advapi32.symbols.GetTokenInformation(token, 3, info, info.length, size)) return null;
+  // TOKEN_PRIVILEGES: PrivilegeCount, then LUID_AND_ATTRIBUTES { LowPart, HighPart, Attributes } each.
+  const view = new DataView(info.buffer);
+  for (let i = 0, count = view.getUint32(0, true); i < count; i++) {
+    const at = 4 + i * 12;
+    if (view.getUint32(at, true) === luid.getUint32(0, true) && view.getInt32(at + 4, true) === luid.getInt32(4, true)) {
+      return (view.getUint32(at + 8, true) & SE_PRIVILEGE_ENABLED) !== 0;
+    }
+  }
+  return null;
+}
+
+function setPrivilege(token: number, luid: DataView, enabled: boolean) {
+  const privileges = new DataView(new ArrayBuffer(16));
+  privileges.setUint32(0, 1, true);
+  privileges.setUint32(4, luid.getUint32(0, true), true);
+  privileges.setInt32(8, luid.getInt32(4, true), true);
+  privileges.setUint32(12, enabled ? SE_PRIVILEGE_ENABLED : 0, true);
+  advapi32.symbols.AdjustTokenPrivileges(token, 0, new Uint8Array(privileges.buffer), 0, null, null);
+}
+
+function lookupPrivilege(name: string): DataView | null {
+  const luid = new Uint8Array(8);
+  return advapi32.symbols.LookupPrivilegeValueW(null, wide(name), luid) ? new DataView(luid.buffer) : null;
+}
+
+/** Whether this process has privilege `name` enabled; null when its token does not hold it. */
+export function privilegeEnabled(name: string): boolean | null {
+  const token = openToken();
+  if (!token) return null;
+  try {
+    const luid = lookupPrivilege(name);
+    return luid ? privilegeState(token, luid) : null;
+  } finally {
+    kernel32.symbols.CloseHandle(token);
+  }
+}
+
+/** Runs `call` with privilege `name` enabled, then leaves it as it was; false, without running it, when the token cannot have it. */
+export function withPrivilege(name: string, call: () => boolean): boolean {
+  const token = openToken();
+  if (!token) return false;
+  try {
+    const luid = lookupPrivilege(name);
+    const was = luid && privilegeState(token, luid);
+    if (!luid || was === null) return false;
+    if (!was) {
+      setPrivilege(token, luid, true);
+      if (privilegeState(token, luid) !== true) return false;
+    }
+    try {
+      return call();
+    } finally {
+      if (!was) setPrivilege(token, luid, false);
+    }
+  } finally {
+    kernel32.symbols.CloseHandle(token);
+  }
+}
+
+function machineDword(sub: string, name: string): number | null {
+  const value = new Uint32Array(1);
+  const size = new Uint32Array([4]);
+  const status = advapi32.symbols.RegGetValueW(0xffffffff80000002n /* HKEY_LOCAL_MACHINE */, wide(sub), wide(name), 0x10 /* RRF_RT_REG_DWORD */, null, new Uint8Array(value.buffer), new Uint8Array(size.buffer));
+  return status === 0 ? value[0]! : null;
+}
+
+/**
+ * Fast Startup, which Start's Shut down keeps (a hybrid shutdown): Power Options' "Turn on fast
+ * startup" or the policy requiring it, and only while a hibernation file exists
+ * (SYSTEM_POWER_CAPABILITIES.HiberFilePresent), as Power Options offers it.
+ */
+export function fastStartup(): boolean {
+  const caps = new Uint8Array(76); // sizeof(SYSTEM_POWER_CAPABILITIES)
+  return (
+    (machineDword("SOFTWARE\\Policies\\Microsoft\\Windows\\System", "HiberbootEnabled") === 1 ||
+      machineDword("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power", "HiberbootEnabled") === 1) &&
+    powerCaps.symbols.GetPwrCapabilities(caps) !== 0 &&
+    caps[8] !== 0
+  );
+}
+
+const SHUTDOWN_FORCE_OTHERS = 0x1;
+const SHUTDOWN_RESTART = 0x4;
+const SHUTDOWN_POWEROFF = 0x8;
+const SHUTDOWN_HYBRID = 0x200;
+/** "Other (Planned)": SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_MINOR_OTHER | SHTDN_REASON_FLAG_PLANNED. */
+const REASON_OTHER_PLANNED = 0x80000000;
+/** InitiateShutdownW without SHUTDOWN_FORCE_OTHERS while another account is signed in (fast user switching). */
+const ERROR_SHUTDOWN_USERS_LOGGED_ON = 1191;
+
+/** InitiateShutdownW: its error code, 0 when Windows started it. */
+export type InitiateShutdown = (flags: number, reason: number) => number;
+const initiateShutdown: InitiateShutdown = (flags, reason) => advapi32.symbols.InitiateShutdownW(null, null, 0, flags, reason) as number;
+
+/** Started; refused because another account is signed in (only `othersToo` gets past it); or not started. */
+export type EndSession = "started" | "othersSignedIn" | "failed";
+
+/**
+ * Restarts or shuts down as Start does: at once, with SeShutdownPrivilege enabled for the call
+ * only, and without forcing this account's apps, so they are asked to close and can refuse. With
+ * `othersToo` (after the user confirmed it, as Start asks) it goes on while other accounts are
+ * signed in (SHUTDOWN_FORCE_OTHERS). `initiate` is the InitiateShutdownW call (tests pass their own).
+ */
+export function endSession(kind: "restart" | "shutDown", othersToo = false, initiate: InitiateShutdown = initiateShutdown): EndSession {
+  const flags = (kind === "restart" ? SHUTDOWN_RESTART : SHUTDOWN_POWEROFF | (fastStartup() ? SHUTDOWN_HYBRID : 0)) | (othersToo ? SHUTDOWN_FORCE_OTHERS : 0);
+  let error = -1;
+  withPrivilege("SeShutdownPrivilege", () => (error = initiate(flags, REASON_OTHER_PLANNED)) === 0);
+  return error === 0 ? "started" : error === ERROR_SHUTDOWN_USERS_LOGGED_ON ? "othersSignedIn" : "failed";
+}
+
+/** "Reiniciar" in Start's power menu; `othersToo` once the user confirmed other accounts may lose work. */
+export function restart(othersToo = false): EndSession {
+  return endSession("restart", othersToo);
+}
+
+/** "Desligar" in Start's power menu (hybrid while Fast Startup is on); `othersToo` as for restart. */
+export function shutDown(othersToo = false): EndSession {
+  return endSession("shutDown", othersToo);
 }

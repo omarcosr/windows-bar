@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** What `code` logs as JSON, run in a process of its own with a sandbox APPDATA. */
+/** What `code` logs as JSON, run in a process of its own with a sandbox APPDATA, behind scripts/no-effects.ts (it mounts widgets). */
 function run<T>(code: string): T {
   const appData = mkdtempSync(join(tmpdir(), "windowsbar-weather-preview-"));
   try {
-    const result = Bun.spawnSync([process.execPath, "-e", code], {
+    const result = Bun.spawnSync([process.execPath, "--preload", "./scripts/no-effects-preload.ts", "-e", code], {
       cwd: fileURLToPath(new URL("..", import.meta.url)),
       env: { ...process.env, APPDATA: appData },
       stdout: "pipe",

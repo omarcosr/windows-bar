@@ -1,7 +1,7 @@
 import { store, type Style } from "@tarve/core";
 import { config, reservesSpace, type WidgetInstance } from "../config";
 import { dockEdge, dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
-import { elastic, springOf } from "../motion";
+import { elastic, motionMs, springOf } from "../motion";
 import { devicePx, ui } from "../theme";
 import { systemScale } from "../native/shell-icon";
 import { cursorPos, topWindowAt } from "../native/win32";
@@ -97,7 +97,7 @@ const RANGE = 3;
 const WAVE_RANGE = 1.9;
 
 function speed() {
-  return Math.max(0, Math.min(600, Number(config.hoverSpeed ?? 170)));
+  return motionMs(Math.max(0, Math.min(600, Number(config.hoverSpeed ?? 170))));
 }
 
 /** Peak scale: from the intensity slider, but never taller than the window can show. */

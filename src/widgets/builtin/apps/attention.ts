@@ -1,6 +1,7 @@
 import type { Style } from "@tarve/core";
 import { config, glassBar } from "../../../config";
 import { devicePx, litPlate, ui, onWhite } from "../../../theme";
+import { stillMotion } from "../../../motion";
 import { taskbarPrefs } from "../../../services/taskbar-prefs";
 
 /** A "#rgb" or "#rrggbb" colour (the # optional) as "#rrggbb", or undefined when it is not one. */
@@ -70,15 +71,24 @@ interface AttentionLook {
  * asks, no border, and a #FF99A4 pill 31 px long under its 40 px plate.
  */
 export function attentionLook(): AttentionLook {
+  const look = shaped();
+  if (!stillMotion()) return look;
+  // With Windows' animations off the plate stays lit, as Windows' own flashing button does.
+  const still = (plate: Style | null) => (plate?.animation ? { ...plate, animation: undefined } : plate);
+  return { ...look, plate: still(look.plate), rowPlate: still(look.rowPlate) };
+}
+
+function shaped(): AttentionLook {
   const look = plainAttentionLook();
   if (onWhite() && config.attentionStyle === "windows") Object.assign(look, { pill: "#c4314b", glyph: "#c4314b" });
-  if (!glassBar() || !look.plate) return look;
+  // The custom look is the user's own, on glass too.
+  if (!glassBar() || !look.plate || config.attentionStyle === "custom") return look;
   // On glass the plate is a light of that colour, which breathes a few times and stays lit.
   const [r, g, b] = (parseHexColor(look.pill) ?? "#ff99a4").slice(1).match(/../g)!.map((h) => parseInt(h, 16));
   const plate: Style = {
     ...litPlate(1.4, `${r},${g},${b}`),
     ...(look.plate.animation
-      ? { animation: { from: { opacity: 0.25 }, duration: Math.max(600, Number(config.attentionSpeed) || 840), iterations: 5, direction: "alternate" as const, easing: "easeInOut" as const } }
+      ? { animation: { from: { opacity: 0.25 }, duration: (look.plate.animation as { duration?: number }).duration ?? 840, iterations: 5, direction: "alternate" as const, easing: "easeInOut" as const } }
       : {}),
   };
   return { ...look, plate, rowPlate: plate };
@@ -106,7 +116,7 @@ function plainAttentionLook(): AttentionLook {
 
 /** How the icon of an app asking for attention moves (custom attention only): a style for a box around the icon. */
 export function attentionMotion(attention: boolean): Style {
-  if (!attention || config.attentionStyle !== "custom") return {};
+  if (!attention || config.attentionStyle !== "custom" || stillMotion()) return {};
   if (config.attentionMotion === "bounce") {
     return { animation: { from: { transform: { y: -devicePx(4) } }, to: { transform: { y: 0 } }, duration: 420, iterations: 6, direction: "alternate", easing: "easeInOut" } };
   }

@@ -1,10 +1,10 @@
 import { Image, Pressable } from "@tarve/core";
-import { showDockMenu, type DockMenuItem } from "../../../menu/dock-menu";
+import type { DockMenuItem } from "../../../menu/dock-menu";
 import { actions, advanceWallpaper, applyWallpaper, wallpaperChoices, wallpaperPoller } from "../../../services/actions-state";
 import { launch } from "../../../services/windows";
 import { devicePx, ui } from "../../../theme";
 import { HoverTip } from "../../../menu/hover-tip";
-import { RoundButton, Tile } from "../../ui";
+import { RoundButton, Tile, dockButton, menuClick } from "../../ui";
 import { defineWidget } from "../../types";
 import { fluent, G, Glyph } from "./shared";
 
@@ -15,16 +15,16 @@ function pick(path: string): DockMenuItem {
   return { label: fileName(path), icon: { image: path }, onSelect: () => applyWallpaper(path) };
 }
 
-/** Windows' wallpapers and the user's Pictures, as a grid; a click sets one on every monitor. */
-function openGallery() {
+/** Windows' wallpapers and the user's Pictures, as a grid opened from node `anchor` (a second click puts it away); a click sets one on every monitor. */
+const openGallery = (anchor: string) => () => {
   const { system, user } = wallpaperChoices();
   const sections = [system.map(pick), user.map(pick)].filter((s) => s.length > 0);
   if (!sections.length) {
     launch("ms-settings:personalization-background");
     return;
   }
-  showDockMenu({ title: t("widgets.actions.wallpaper.wallpaper"), sections, grid: true });
-}
+  menuClick(anchor, () => ({ id: `wallpaper:${anchor}`, title: t("widgets.actions.wallpaper.wallpaper"), sections, grid: true }))();
+};
 
 export default defineWidget({
   type: "actions-wallpaper",
@@ -36,10 +36,10 @@ export default defineWidget({
     ctx.onDispose(wallpaperPoller.acquire());
     return {};
   },
-  menu() {
+  menu({ ctx }) {
     return [
       [
-        { label: t("widgets.actions.wallpaper.chooseWallpaper"), icon: fluent(G.photo), onSelect: openGallery },
+        { label: t("widgets.actions.wallpaper.chooseWallpaper"), icon: fluent(G.photo), onSelect: openGallery(`tip:${ctx.instanceId}:wallpaper`) },
         ...(actions.slideshow ? [{ label: t("widgets.actions.wallpaper.nextWallpaper"), icon: fluent(G.next), onSelect: advanceWallpaper }] : []),
       ],
       [{ label: t("widgets.actions.wallpaper.personalizeWallpaper"), icon: fluent(G.settings), onSelect: () => launch("ms-settings:personalization-background") }],
@@ -52,7 +52,9 @@ export default defineWidget({
       <Tile padding={{ left: 5, right: actions.slideshow ? 6 : 5 }} gap={6}>
         <HoverTip id={`tip:${ctx.instanceId}:wallpaper`} tip={() => [t("widgets.actions.wallpaper.wallpaper"), fileName(actions.wallpaper) || t("widgets.actions.wallpaper.solidColor")]} disabled={preview}>
           <Pressable
-            onClick={preview ? undefined : openGallery}
+            {...dockButton}
+            aria-label={t("widgets.actions.wallpaper.wallpaper")}
+            onClick={preview ? undefined : openGallery(`tip:${ctx.instanceId}:wallpaper`)}
             style={{ width: w, height: h, radius: 8, overflow: "hidden", background: "#2a2a2e", cursor: preview ? "default" : "pointer" }}
           >
             {actions.wallpaper ? <Image src={actions.wallpaper} width={w} height={h} fit="cover" /> : null}

@@ -2,10 +2,10 @@ import { Column, Row, Text } from "@tarve/core";
 import { launch } from "../../../services/windows";
 import { graphql } from "../../../services/online-http";
 import { numeric, ui, onWhite } from "../../../theme";
-import { Tile } from "../../ui";
+import { BADGE, Badge, DemoTag, Tile } from "../../ui";
 import { BrandIcon } from "../../brand-icons";
 import { defineWidget } from "../../types";
-import { Badge, refreshNow, sourceLines } from "./common";
+import { refreshNow, sourceLines } from "./common";
 import { oneRow, remote } from "../finance/shared";
 
 import { t as tr } from "../../../i18n";
@@ -79,7 +79,7 @@ export default defineWidget({
         ? [
             [
               { label: tr("widgets.online.leetcode.easyMediumHard", { easy: d.easy, medium: d.medium, hard: d.hard }), onSelect: () => {} },
-              { label: tr("widgets.online.leetcode.longestStreakThisYear", { best: d.best }), onSelect: () => {} },
+              { label: tr("widgets.online.leetcode.longestStreakThisYear", { count: d.best }), onSelect: () => {} },
             ],
           ]
         : []),
@@ -98,7 +98,7 @@ export default defineWidget({
       return [
         ...(d
           ? [
-              tr("widgets.online.leetcode.problemsSolved", { p0: user || "LeetCode", p1: d.solved }),
+              tr("widgets.online.leetcode.problemsSolved", { p0: user || "LeetCode", p1: d.solved, count: d.solved }),
               tr("widgets.online.leetcode.easyMediumHard", { easy: d.easy, medium: d.medium, hard: d.hard }),
               tr("widgets.online.leetcode.currentStreakLongestThis", { count: d.streak, best: d.best }),
             ]
@@ -108,16 +108,17 @@ export default defineWidget({
     };
     return (
       <Tile icon={<BrandIcon brand="leetcode" />} value={shown(d?.solved)} width={168} onClick={() => launch(user ? `https://leetcode.com/u/${user}/` : "https://leetcode.com")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
-        <Badge color="#ffa116" letter="L" fg="#1a1a1a" size={18} />
+        <Badge color="#ffa116" letter="L" fg="#1a1a1a" size={BADGE.lead} />
         {/* Both rows at the font's own line height take 34 px: a 28-32 px tile (oneRow) closes them up. */}
         <Column style={{ flex: 1, gap: 1, ...(oneRow() ? { lineHeight: 1.1 } : {}) }}>
           <Row style={{ align: "center", gap: 4 }}>
             <Text size={12} weight={700} color={ui.text} style={numeric}>
               {shown(d?.solved)}
             </Text>
-            <Text size={9} color={state.error ? ui.danger : ui.muted}>
-              {state.error ? tr("widgets.online.leetcode.error") : state.demo ? tr("widgets.online.leetcode.solvedDemo") : tr("widgets.online.leetcode.solved")}
+            <Text size={9} color={ui.muted}>
+              {tr("widgets.online.leetcode.solved")}
             </Text>
+            <DemoTag demo={state.demo} error={state.error ? tr("widgets.online.leetcode.error") : undefined} />
           </Row>
           <Row style={{ align: "center", gap: 5 }}>
             <Text size={10} weight={600} color={onWhite() ? "#00695e" : "#00b8a3"} style={numeric}>{shown(d?.easy)}</Text>

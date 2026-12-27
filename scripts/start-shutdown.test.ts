@@ -18,42 +18,33 @@ function shutdownCommands(cases: { values: Record<string, number>; hiberFile: bo
   const empty = mkdtempSync(join(tmpdir(), "windowsbar-no-path-"));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));
   try {
+    // Behind scripts/no-effects.ts (it draws the Start widget's menu); the registry and the power
+    // capabilities answer through its stand-ins, as the walls load desktop.ts before this code runs.
     const result = Bun.spawnSync(
       [
         process.execPath,
+        "--preload",
+        "./scripts/no-effects-preload.ts",
         "-e",
         `
         import { mock } from "bun:test";
-        import * as ffi from "./src/native/ffi.ts";
+        import { standIn } from "./scripts/no-effects.ts";
         import * as proc from "./src/runtime/proc.ts";
-        const real = { ffi: { ...ffi }, proc: { ...proc } };
+        const real = { proc: { ...proc } };
         const registry = {};
-        const text = (b) => Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString("utf16le").split("\\0")[0];
-        const advapi32 = new Proxy(
-          {
-            RegGetValueW: (root, sub, name, flags, type, data) => {
-              const value = BigInt(root) === 0xffffffff80000002n ? registry[text(sub) + "|" + text(name)] : undefined;
-              if (value === undefined) return 2;
-              if (data) new DataView(data.buffer, data.byteOffset).setUint32(0, value, true);
-              return 0;
-            },
-          },
-          { get: (all, name) => all[name] ?? (() => 2) },
-        );
+        standIn("advapi32.dll!RegGetValueW", ([root, sub, name, , , data], memory) => {
+          const value = BigInt(root) === 0xffffffff80000002n ? registry[memory.text(sub) + "|" + memory.text(name)] : undefined;
+          if (value === undefined) return 2;
+          if (data) new DataView(memory.bytes(data, 4).buffer).setUint32(0, value, true);
+          return 0;
+        });
         let hiberFile = false;
-        const capabilities = (caps) => {
-          caps.fill(0);
-          caps[8] = hiberFile ? 1 : 0;
+        standIn("powrprof.dll!GetPwrCapabilities", ([caps], memory) => {
+          const bytes = memory.bytes(caps, 76);
+          bytes.fill(0);
+          bytes[8] = hiberFile ? 1 : 0;
           return 1;
-        };
-        mock.module("./src/native/ffi.ts", () => ({
-          ...real.ffi,
-          dlopen: (path, symbols) => {
-            if (path.toLowerCase() === "advapi32.dll") return { symbols: advapi32, close() {} };
-            if (path.toLowerCase() !== "powrprof.dll" || !("GetPwrCapabilities" in symbols)) return real.ffi.dlopen(path, symbols);
-            return { symbols: { GetPwrCapabilities: capabilities }, close() {} };
-          },
-        }));
+        });
         const ran = [];
         mock.module("./src/runtime/proc.ts", () => ({ ...real.proc, run: (args) => ran.push([...args]) }));
         const menu = { ...(await import("./src/menu/dock-menu.tsx")) };

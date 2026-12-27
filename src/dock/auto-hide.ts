@@ -1,5 +1,6 @@
 import type { AppHandle } from "@tarve/core";
 import { config, onConfigSaved } from "../config";
+import { motionMs } from "../motion";
 import { cursorPos, monitorOf, mouseButtonDown, windowRect, type Rect } from "../native/win32";
 import { shellSurfaceInFront, type DockWindow } from "../native/dock-window";
 import { EdgeSensor, primaryMonitor } from "../native/edge-sensor";
@@ -20,7 +21,7 @@ function hide(dock: DockWindow) {
   dockUi.autoHidden = true;
   clearTimeout(cloakTimer);
   // Once the animation has run the window is cloaked: not drawn and the pointer goes through it.
-  const ms = config.autoHideAnimation === "none" ? 0 : delayOf(config.autoHideDuration);
+  const ms = config.autoHideAnimation === "none" ? 0 : motionMs(delayOf(config.autoHideDuration));
   cloakTimer = setTimeout(() => dockUi.autoHidden && dock.setAutoHidden(true), ms);
 }
 

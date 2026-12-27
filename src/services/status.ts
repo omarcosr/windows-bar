@@ -1,5 +1,5 @@
 import { store } from "@tarve/core";
-import { keyboardLayout, readNetwork, setMuted, setVolume, watchEndpoint, watchNetwork, type EndpointState, type NetworkKind } from "../native/status";
+import { keyboardLayout, readNetwork, readVolume, setMuted, setVolume, watchEndpoint, watchNetwork, type EndpointState, type NetworkKind } from "../native/status";
 import { powerStatus } from "../native/win32";
 import { HSHELL, onShellEvent } from "../native/shell-events";
 import { foregroundApp } from "./windows";
@@ -20,6 +20,8 @@ export const status = store({
   /** On mains (the taskbar draws its charging glyph); `charging`: the battery takes charge. */
   plugged: false,
   charging: false,
+  /** Windows' estimate of the battery time left, null while it has none. */
+  batterySeconds: null as number | null,
   language: "",
   layout: "",
   /** The input language's full name, for the hover tip. */
@@ -35,7 +37,7 @@ function assign(next: Partial<typeof status>) {
 
 function refreshBattery() {
   const power = powerStatus();
-  assign({ hasBattery: power.hasBattery, battery: power.percent, plugged: power.plugged, charging: power.charging });
+  assign({ hasBattery: power.hasBattery, battery: power.percent, plugged: power.plugged, charging: power.charging, batterySeconds: power.secondsLeft });
 }
 
 let networkReads = 0;
@@ -60,33 +62,53 @@ export function refreshLanguage() {
   assign({ language: kb.language, layout: kb.layout, languageName: kb.name });
 }
 
+function watchStatus() {
+  refreshBattery();
+  refreshNetwork();
+  const offPower = onShellEvent((event) => {
+    if (event.type === "power") refreshBattery();
+  });
+  const offVolume = watchEndpoint(0, applyVolume);
+  const offNetwork = watchNetwork(refreshNetwork);
+  return () => {
+    offPower();
+    offVolume();
+    offNetwork();
+  };
+}
+
+let statusUsers = 0;
+let stopStatus: (() => void) | null = null;
+
 /**
  * Everything follows the system's own notifications, as the taskbar's icons do: the default speaker's
  * volume and mute (IAudioEndpointVolumeCallback, IMMNotificationClient), the network
  * (NotifyNetworkConnectivityHintChange, route and WLAN notifications) and the battery (WM_POWERBROADCAST).
+ * Shared by its users: the watchers start with the first and stop after the last (starting them costs ~8 ms).
  */
 export const statusPoller = {
   acquire(): () => void {
-    refreshBattery();
-    refreshNetwork();
-    const offPower = onShellEvent((event) => {
-      if (event.type === "power") refreshBattery();
-    });
-    const offVolume = watchEndpoint(0, applyVolume);
-    const offNetwork = watchNetwork(refreshNetwork);
+    if (statusUsers++ === 0) stopStatus = watchStatus();
+    let released = false;
     return () => {
-      offPower();
-      offVolume();
-      offNetwork();
+      if (released) return;
+      released = true;
+      if (--statusUsers === 0) {
+        stopStatus?.();
+        stopStatus = null;
+      }
     };
   },
 };
 
-/** Master volume (0..100) of the default device; shown at once, then confirmed by its change notification. */
+/**
+ * Master volume (0..100) of the default device: shown at once, then confirmed by its change notification;
+ * a level the device refuses gives way to its own, read again.
+ */
 export function changeVolume(level: number) {
   const next = Math.round(Math.max(0, Math.min(100, level)));
-  if (!setVolume(next)) return;
   assign({ volume: next, muted: next === 0 ? status.muted : false });
+  if (!setVolume(next)) applyVolume(readVolume());
 }
 
 /** Mute toggle of the default device, as the speaker button in quick settings. */

@@ -3,14 +3,15 @@ import { launch } from "../../../services/windows";
 import { graphql, postJson } from "../../../services/online-http";
 import { remoteJson as getJson } from "../../../services/remote";
 import { numeric, ui, onWhite } from "../../../theme";
-import { Meter, Sparkline, Tile } from "../../ui";
+import { Badge, Meter, Sparkline, Tile, columnValue } from "../../ui";
 import { BrandIcon, type BrandName } from "../../brand-icons";
 import { TITLE_ROW, chartRow, duration, oneRow, remote, type Remote } from "../finance/shared";
 import { defineWidget } from "../../types";
 import type { DockMenuItem } from "../../../menu/dock-menu";
-import { Badge, Title, Trend, changeLine, compact, percentChange, refreshNow, sourceLines, Stat } from "./common";
+import { Title, Trend, changeLine, compact, compactWhole, percentChange, refreshNow, sourceLines, Stat } from "./common";
 
-import { t as tr, language } from "../../../i18n";
+import { t as tr } from "../../../i18n";
+import { formatNumber } from "../../../native/locale-format";
 const DAY_MS = 86_400_000;
 
 const apiKeyOf = (c: { apiKey: string }) => String(c.apiKey || "").trim();
@@ -57,7 +58,8 @@ function MetricTile(props: {
   logo?: BrandName;
   fg?: string;
   title: string;
-  value: string;
+  /** The big number; null while there is none ("—"). */
+  amount: number | null;
   series: readonly number[];
   change: number | null;
   demo: boolean;
@@ -67,15 +69,16 @@ function MetricTile(props: {
   tip: { id: string; lines: () => string[] };
   preview: boolean;
 }) {
+  const value = props.amount === null ? "—" : compact(props.amount);
   return (
-    <Tile icon={props.logo ? <BrandIcon brand={props.logo} /> : <Badge color={props.color} letter={props.letter} fg={props.fg} size={ui.app.icon} />} value={props.value} width={176} onClick={props.onClick} tip={props.tip} preview={props.preview}>
+    <Tile icon={props.logo ? <BrandIcon brand={props.logo} /> : <Badge color={props.color} letter={props.letter} fg={props.fg} size={ui.app.icon} />} value={props.amount === null ? value : columnValue(value, compactWhole(props.amount))} width={176} onClick={props.onClick} tip={props.tip} preview={props.preview}>
       <Column style={{ flex: 1, gap: 2 }}>
         <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
           <Badge color={props.color} letter={props.letter} fg={props.fg} size={14} />
           <Title text={props.title} demo={props.demo} error={props.error} />
           {oneRow() && props.change !== null ? <Trend change={props.change} /> : null}
           <Text size={12} weight={700} color={ui.text} style={numeric}>
-            {props.value}
+            {value}
           </Text>
         </Row>
         <Row style={{ align: "center", gap: 6, height: chartHeight(), display: oneRow() ? "none" : "flex" }}>
@@ -216,7 +219,7 @@ const supabase = defineWidget({
       placeholder: "sbp_…",
       secret: true,
     },
-    { kind: "text", key: "projectRef", label: "Project ref", placeholder: "abcdefghijklmnop" },
+    { kind: "text", key: "projectRef", label: tr("widgets.online.services.projectRef"), placeholder: "abcdefghijklmnop" },
   ],
   setup(ctx) {
     const read = async (token: string, ref: string): Promise<SupabaseData> => {
@@ -281,7 +284,7 @@ const supabase = defineWidget({
     const tip = () => [
       ...(d
         ? [
-            ...(d.requests === null ? [] : [tr("widgets.online.services.requestsInLast24", { p0: d.requests.toLocaleString(language) })]),
+            ...(d.requests === null ? [] : [tr("widgets.online.services.requestsInLast24", { p0: formatNumber(d.requests), count: d.requests })]),
             ok ? tr("widgets.online.services.healthyServicesOf", { healthy: d.healthy, services: d.services }) : tr("widgets.online.services.havingProblems2", { p0: d.down.join(", ") }),
             tr("widgets.online.services.chartRequestsPerHour"),
           ]
@@ -294,8 +297,8 @@ const supabase = defineWidget({
         letter="S"
         logo="supabase"
         fg="#3ecf8e"
-        title={!d || ok ? "Supabase" : tr("widgets.online.services.failing", { p0: d.services - d.healthy })}
-        value={d?.requests == null ? "—" : compact(d.requests)}
+        title={!d || ok ? "Supabase" : tr("widgets.online.services.failing", { p0: d.services - d.healthy, count: d.services - d.healthy })}
+        amount={d?.requests ?? null}
         series={d?.series ?? []}
         change={null}
         demo={state.demo}
@@ -388,14 +391,14 @@ const resend = defineWidget({
     const tip = () => [
       ...(d
         ? [
-            tr("widgets.online.services.emailsSentInLast7", { p0: d.sent.toLocaleString(language) }),
-            tr("widgets.online.services.deliveredLastEventDelivered", { p0: d.delivered.toLocaleString(language), rate }),
+            tr("widgets.online.services.emailsSentInLast7", { p0: formatNumber(d.sent), count: d.sent }),
+            tr("widgets.online.services.deliveredLastEventDelivered", { p0: formatNumber(d.delivered), rate, count: d.delivered }),
           ]
         : []),
       ...sourceLines(state, tr("widgets.online.services.resendApiEmailList"), tr("widgets.online.services.clickToOpenEmails")),
     ];
     return (
-      <Tile icon={<BrandIcon brand="resend" />} value={d ? compact(d.sent) : "—"} width={176} onClick={() => launch("https://resend.com/emails")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
+      <Tile icon={<BrandIcon brand="resend" />} value={d ? columnValue(compact(d.sent), compactWhole(d.sent)) : "—"} width={176} onClick={() => launch("https://resend.com/emails")} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         <Column style={{ flex: 1, gap: 2 }}>
           <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
             <Badge color="#000" letter="R" size={14} />
@@ -487,8 +490,8 @@ const plausible = defineWidget({
     const tip = () => [
       ...(d
         ? [
-            tr("widgets.online.services.uniqueVisitorsInLast", { p0: d.visitors.toLocaleString(language), n }),
-            tr("widgets.online.services.againstPreviousDays", { p0: changeLine(d.change), n, p2: d.previous.toLocaleString(language) }),
+            tr("widgets.online.services.uniqueVisitorsInLast", { p0: formatNumber(d.visitors), n, count: d.visitors }),
+            tr("widgets.online.services.againstPreviousDays", { p0: changeLine(d.change), n, p2: formatNumber(d.previous), count: n }),
             tr("widgets.online.services.chartVisitorsPerDay"),
           ]
         : []),
@@ -502,7 +505,7 @@ const plausible = defineWidget({
         letter="P"
         logo="plausibleanalytics"
         title={String(ctx.config.siteId || "Plausible")}
-        value={d ? compact(d.visitors) : "—"}
+        amount={d ? d.visitors : null}
         series={d?.series ?? []}
         change={d ? d.change : null}
         demo={state.demo}
@@ -576,8 +579,8 @@ const dub = defineWidget({
     const tip = () => [
       ...(d
         ? [
-            tr("widgets.online.services.clicksOnYourLinksIn", { p0: d.clicks.toLocaleString(language), n }),
-            tr("widgets.online.services.againstPreviousDays", { p0: changeLine(d.change), n, p2: d.previous.toLocaleString(language) }),
+            tr("widgets.online.services.clicksOnYourLinksIn", { p0: formatNumber(d.clicks), n, count: d.clicks }),
+            tr("widgets.online.services.againstPreviousDays", { p0: changeLine(d.change), n, p2: formatNumber(d.previous), count: n }),
             tr("widgets.online.services.chartClicksPerDay"),
           ]
         : []),
@@ -589,8 +592,8 @@ const dub = defineWidget({
         preview={preview}
         color="#000"
         letter="D"
-        title={tr("widgets.online.services.dubDays", { n })}
-        value={d ? compact(d.clicks) : "—"}
+        title={tr("widgets.online.services.dubDays", { n, count: n })}
+        amount={d ? d.clicks : null}
         series={d?.series ?? []}
         change={d ? d.change : null}
         demo={state.demo}

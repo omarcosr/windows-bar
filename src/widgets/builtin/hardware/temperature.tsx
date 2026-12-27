@@ -3,12 +3,13 @@ import { system, systemPoller } from "../../../services/system";
 import { gpuThermal, hottestSensor, thermal, zoneThermal, type GpuTemperature, type Hottest } from "../../../services/thermal";
 import { launch } from "../../../services/windows";
 import { numeric, ui } from "../../../theme";
-import { Sparkline, Tile, compactView } from "../../ui";
+import { Sparkline, Tile, compactView, ringSize } from "../../ui";
 import type { DockMenuItem } from "../../../menu/dock-menu";
 import { defineWidget } from "../../types";
-import { Metric, amber } from "./shared";
+import { Metric, amber, loadTone, processorClick, processorClickSetting, processorClickTip, processorHover } from "./shared";
 
-import { t, language } from "../../../i18n";
+import { t } from "../../../i18n";
+import { formatNumber, formatTemperature } from "../../../native/locale-format";
 /** Temperature colour: green, amber from 70 °C (or the driver's warning level), red from 85 °C. */
 const heatTone = (celsius: number, warningC = 0) =>
   celsius >= (warningC > 0 ? Math.min(warningC, 85) : 85) ? ui.danger : celsius >= 70 ? amber() : ui.green;
@@ -60,7 +61,7 @@ function LoadBar(props: { label: string; value: number }) {
         {props.label}
       </Text>
       <View style={{ flex: 1, minWidth: 0, height: 4, radius: 2, background: ui.track }}>
-        <View style={{ width: `${Math.max(4, v)}%`, height: 4, radius: 2, background: ui.blue, transition: { width: { duration: 400, easing: "easeOut" } } }} />
+        <View style={{ width: `${Math.max(4, v)}%`, height: 4, radius: 2, background: loadTone(v), transition: { width: { duration: 400, easing: "easeOut" } } }} />
       </View>
       <Text size={10} weight={700} color={ui.text} style={{ ...numeric, width: 28, textAlign: "right", lineHeight: 1 }}>
         {`${Math.round(v)}%`}
@@ -76,7 +77,8 @@ export const temperature = defineWidget({
   name: t("widgets.hardware.temperature.temperature"),
   description: t("widgets.hardware.temperature.hottestSensorWindowsReports"),
   category: "system",
-  defaultConfig: {},
+  defaultConfig: { click: "panel" },
+  settings: [processorClickSetting],
   setup(ctx) {
     // The gallery shows demo values: no sensor is opened there.
     if (!isPreview(ctx.instanceId)) {
@@ -96,16 +98,18 @@ export const temperature = defineWidget({
     const ram = demo ? 58 : system.ram;
     if (!hot) return <Tile width={64} />;
     const tone = heatTone(hot.celsius);
-    const size = ui.tile.height - 6;
+    const size = ringSize();
+    const anchor = `tip:${ctx.instanceId}`;
     return (
       <Tile
         lead="round"
         gap={8}
-        onClick={taskManager}
+        onClick={processorClick(anchor, ctx.config, "cpu")}
+        panelHover={processorHover(anchor, ctx.config, "cpu")}
         preview={preview}
         tip={{
-          id: `tip:${ctx.instanceId}`,
-          lines: () => [t("widgets.hardware.temperature.hottestSensorCMax", { p0: degrees(hot.celsius), p1: degrees(hot.maxC) }), t("widgets.hardware.temperature.processorMemoryInUse", { cpu, ram }), t("widgets.hardware.temperature.clickTaskManager")],
+          id: anchor,
+          lines: () => [t("widgets.hardware.temperature.hottestSensorCMax", { p0: formatTemperature(hot.celsius), p1: formatTemperature(hot.maxC) }), t("widgets.hardware.temperature.processorMemoryInUse", { cpu, ram }), processorClickTip(ctx.config)],
         }}
       >
         <ArcGauge value={hot.celsius / hot.maxC} color={tone} size={size}>
@@ -133,7 +137,8 @@ export const gpuTemperature = defineWidget({
   name: t("widgets.hardware.temperature.gpuTemperature"),
   description: t("widgets.hardware.temperature.gpuTemperatureAsTask"),
   category: "system",
-  defaultConfig: {},
+  defaultConfig: { click: "panel" },
+  settings: [processorClickSetting],
   setup(ctx) {
     if (!isPreview(ctx.instanceId)) ctx.onDispose(gpuThermal.acquire());
     return {};
@@ -147,15 +152,20 @@ export const gpuTemperature = defineWidget({
     const history = live ? thermal.gpuHistory : demoHistory;
     const tone = heatTone(gpu.celsius, gpu.warningC);
     // The fan is not a heat reading: it goes on the label line, the value keeps the temperature's colour.
-    const fan = gpu.fanRpm !== null ? t("widgets.hardware.temperature.rpm", { p0: gpu.fanRpm.toLocaleString(language) }) : "";
-    const celsius = `${gpu.celsius.toLocaleString(language, { maximumFractionDigits: 0 })} °C`;
+    const fan = gpu.fanRpm !== null ? t("widgets.hardware.temperature.rpm", { p0: formatNumber(gpu.fanRpm) }) : "";
+    const celsius = formatTemperature(gpu.celsius);
+    const anchor = `tip:${ctx.instanceId}`;
     return (
       <Tile
-        onClick={taskManager}
+        icon={<ArcGauge value={gpu.celsius / (gpu.maxC || 100)} color={tone} size={ui.app.icon - 4} />}
+        value={celsius}
+        valueColor={tone}
+        onClick={processorClick(anchor, ctx.config, "cpu")}
+        panelHover={processorHover(anchor, ctx.config, "cpu")}
         preview={preview}
         tip={{
-          id: `tip:${ctx.instanceId}`,
-          lines: () => [`${gpu.name}: ${celsius}${gpu.maxC ? t("widgets.hardware.temperature.maxC", { maxC: gpu.maxC }) : ""}`, gpu.fanRpm !== null ? t("widgets.hardware.temperature.fanRpm", { p0: gpu.fanRpm.toLocaleString(language) }) : "", t("widgets.hardware.temperature.chartLastFewMinutes"), t("widgets.hardware.temperature.clickTaskManager")],
+          id: anchor,
+          lines: () => [`${gpu.name}: ${celsius}${gpu.maxC ? t("widgets.hardware.temperature.maxC", { maxC: formatTemperature(gpu.maxC) }) : ""}`, gpu.fanRpm !== null ? t("widgets.hardware.temperature.fanRpm", { p0: formatNumber(gpu.fanRpm) }) : "", t("widgets.hardware.temperature.chartLastFewMinutes"), processorClickTip(ctx.config)],
         }}
       >
         <Metric label={`GPU${fan}`} value={celsius} color={tone} />

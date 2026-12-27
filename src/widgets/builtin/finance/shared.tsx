@@ -30,12 +30,14 @@ import {
   type Revenue,
 } from "../../../services/finance-providers";
 import { numeric, ui } from "../../../theme";
-import { Sparkline, Tile, compactView } from "../../ui";
+import { BADGE, Badge, DemoTag, Sparkline, Tile, columnValue, compactView } from "../../ui";
+import { compact, compactWhole } from "../online/common";
 import { BrandIcon, type BrandName } from "../../brand-icons";
 import { defineWidget, type WidgetContext, type WidgetSetting } from "../../types";
 import { readsTyping, TYPING } from "../../settings";
 
 import { t, language, formatDecimal } from "../../../i18n";
+import { formatDayMonth, formatTime, formatWeekday } from "../../../native/locale-format";
 /**
  * Below 34 px (a 40–44 px bar) two rows do not fit the tile: the tiles put the change beside the
  * value on one row and leave the chart out (the tip still explains every number).
@@ -55,7 +57,7 @@ export const chartRow = () => Math.max(10, Math.min(22, Math.floor(ui.tile.heigh
  * A two-row tile's brand mark: on the left, centred on both rows (like an app icon beside its two
  * lines), not on the title row, where it sat at the top of the tile. One-row tiles keep it inline.
  */
-export const BIG_BADGE = 22;
+export const BIG_BADGE = BADGE.lead;
 
 /** Two rows: the badge centred on the left and the rows beside it. One row: just the rows. */
 export function BadgeRows(props: { color: string; letter: string; children: Child }) {
@@ -76,7 +78,7 @@ export function TileTitle(props: { text: string; demo: boolean; error: string; p
       <Text size={11} weight={600} color={ui.text} style={{ shrink: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
         {props.text}
       </Text>
-      <Status demo={props.demo} error={props.error} partial={props.partial} />
+      <DemoTag demo={props.demo} error={props.error} partial={props.partial ? t("widgets.finance.shared.partial") : undefined} />
     </Row>
   );
 }
@@ -488,10 +490,7 @@ export const chartSetting = {
 export const asChart = (value: unknown, fallback: ChartKind = "line"): ChartKind =>
   value === "line" || value === "bars" || value === "none" ? value : fallback;
 
-const dayFormat = new Intl.DateTimeFormat(language, { weekday: "short", day: "2-digit", month: "2-digit" });
-const timeFormat = new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit" });
-
-/** "hoje", "ontem" or "seg., 12/05". */
+/** "hoje", "ontem" or "Seg, 12/05". */
 export function dayLabel(ms: number) {
   const d = new Date(ms);
   const today = new Date();
@@ -499,12 +498,12 @@ export function dayLabel(ms: number) {
   const day = new Date(d);
   day.setHours(0, 0, 0, 0);
   const diff = Math.round((today.getTime() - day.getTime()) / 86_400_000);
-  return diff === 0 ? t("widgets.finance.shared.today") : diff === 1 ? t("widgets.finance.shared.yesterday") : dayFormat.format(d);
+  return diff === 0 ? t("widgets.finance.shared.today") : diff === 1 ? t("widgets.finance.shared.yesterday") : `${formatWeekday(d, language)}, ${formatDayMonth(d)}`;
 }
 
-/** "hoje às 14:05", "ontem às 21:00", "seg., 12/05 às 09:30". */
+/** "hoje às 14:05", "ontem às 21:00", "Seg, 12/05 às 09:30". */
 export function momentLabel(ms: number) {
-  return t("widgets.finance.shared.at", { p0: dayLabel(ms), p1: timeFormat.format(new Date(ms)) });
+  return t("widgets.finance.shared.at", { p0: dayLabel(ms), p1: formatTime(new Date(ms)) });
 }
 
 /** "▲ 1,34%" / "▼ 0,25%", as the tile shows it. */
@@ -512,33 +511,9 @@ export function changeText(value: number, digits = 2) {
   return `${value >= 0 ? "▲" : "▼"} ${formatDecimal(Math.abs(value), digits)}%`;
 }
 
-/** Round brand mark with a letter. */
-export function Badge(props: { color: string; letter: string; size?: number }) {
-  const size = props.size ?? 14;
-  return (
-    <View style={{ width: size, height: size, radius: size / 2, background: props.color, align: "center", justify: "center", shrink: 0 }}>
-      <Text size={Math.round(size * 0.62)} weight={800} color="#fff" style={{ lineHeight: 1 }}>
-        {props.letter}
-      </Text>
-    </View>
-  );
-}
-
-/** "demo", the short error or "partial" after a title. */
-export function Status(props: { demo: boolean; error: string; partial?: boolean }) {
-  if (props.error)
-    return (
-      <Text size={10} color={ui.danger} style={{ shrink: 0 }}>
-        {props.error}
-      </Text>
-    );
-  if (props.demo || props.partial)
-    return (
-      <Text size={10} color={ui.faint} style={{ shrink: 0 }}>
-        {props.demo ? "demo" : t("widgets.finance.shared.partial")}
-      </Text>
-    );
-  return null;
+/** An amount in a side-edge column's minimal tile: with its currency where that fits, else the short number. */
+export function columnMoney(amount: number, currency: string) {
+  return columnValue(money(amount, currency, "compact"), compact(amount), compactWhole(amount));
 }
 
 /** "▲ 1,34%" flush right in the room left (`inline`: just its own width, beside the value on one row). */
@@ -666,7 +641,8 @@ export function revenueWidget<C extends { label: string }>(spec: RevenueSpec<C>)
       const c = ctx.config;
       const r = state.data;
       const label = String(c.label || spec.name);
-      const total = (format: MoneyFormat) => (r ? money(periodSum(r.daily, asPeriod(c.period)), r.currency, format) : "—");
+      const sum = r ? periodSum(r.daily, asPeriod(c.period)) : null;
+      const total = (format: MoneyFormat) => (r ? money(sum!, r.currency, format) : "—");
       const change = r && c.compare !== false ? periodChange(r.daily, asPeriod(c.period), asCompareTo(c.compareTo)) : null;
       const partial = !!r && partialRevenue(r.completeFrom, asPeriod(c.period), change !== null && asCompareTo(c.compareTo));
       const tip = () =>
@@ -687,7 +663,7 @@ export function revenueWidget<C extends { label: string }>(spec: RevenueSpec<C>)
         return (
           <Tile
             icon={spec.logo ? <BrandIcon brand={spec.logo} /> : <Badge {...spec.brand} size={ui.app.icon} />}
-            value={total("compact")}
+            value={r ? columnMoney(sum!, r.currency) : "—"}
             onClick={preview ? undefined : chartClick(c.click, spec.dashboard, () => providerSource(spec, ctx))}
             tip={{ id: `tip:${ctx.instanceId}`, lines: tip }}
             preview={preview}
@@ -887,7 +863,7 @@ export function QuoteTile(props: {
         <Row style={{ align: "center", gap: 6, height: TITLE_ROW }}>
           {oneRow() ? <Badge color={props.color} letter={props.letter} /> : null}
           <TileTitle text={props.title} demo={state.demo} error={state.error} />
-          {q && oneRow() && delta ? <Delta value={q.change} digits={1} inline /> : null}
+          {q && oneRow() && delta ? <Delta value={q.change} digits={2} inline /> : null}
           <Text size={12} weight={700} color={ui.text} style={numeric}>
             {value}
           </Text>

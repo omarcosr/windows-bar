@@ -3,7 +3,8 @@ import { cpuUsage, memoryStatus, powerStatus } from "../native/win32";
 import { createPoller } from "./poller";
 import { onShellEvent } from "../native/shell-events";
 
-const HISTORY = 24;
+/** 90 s of samples: the processor panel's charts. */
+const HISTORY = 60;
 
 export const system = store({
   cpu: 0,
@@ -11,6 +12,7 @@ export const system = store({
   ramUsedGb: 0,
   ramTotalGb: 0,
   cpuHistory: [] as number[],
+  ramHistory: [] as number[],
   battery: { hasBattery: false, percent: 0, plugged: false, charging: false },
 });
 
@@ -23,8 +25,8 @@ export const systemPoller = createPoller(1500, () => {
   system.ram = mem.load;
   system.ramUsedGb = mem.used / 1024 ** 3;
   system.ramTotalGb = mem.total / 1024 ** 3;
-  const history = [...system.cpuHistory, cpu].slice(-HISTORY);
-  system.cpuHistory = history;
+  system.cpuHistory = [...system.cpuHistory, cpu].slice(-HISTORY);
+  system.ramHistory = [...system.ramHistory, mem.load].slice(-HISTORY);
 });
 
 function readBattery() {

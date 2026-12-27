@@ -2,7 +2,7 @@ import { Column, Row, Text, View } from "@tarve/core";
 import { HoverTip } from "../../../menu/hover-tip";
 import type { DockMenuItem } from "../../../menu/dock-menu";
 import { acquireScreenTime, formatDuration, kindInfo, kindOf, usageOf, type AppKind, type DayUsage } from "../../../services/launcher-screen-time";
-import { lineBox, numeric, ui } from "../../../theme";
+import { lineBox, numeric, onWhite, ui, veil } from "../../../theme";
 import { Tile } from "../../ui";
 import { FluentGlyph } from "../../../menu/dock-menu";
 import { defineWidget } from "../../types";
@@ -110,7 +110,7 @@ export default defineWidget({
                 style={{
                   width: cell,
                   height: 8,
-                  background: kind ? kindInfo[kind].color : i < now ? "#3a3a40" : ui.track,
+                  background: kind ? kindInfo[kind].color : i < now ? veil(onWhite() ? 0.32 : 0.14) : ui.track,
                   shrink: 0,
                 }}
               />

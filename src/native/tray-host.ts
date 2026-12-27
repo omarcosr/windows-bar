@@ -318,6 +318,74 @@ export function clickThumbButton(hwnd: number, id: number) {
   postMessage(hwnd as unknown as Pointer, 0x0111 /* WM_COMMAND */, BigInt(((0x1800 /* THBN_CLICKED */ << 16) | (id & 0xffff)) >>> 0), 0n);
 }
 
+const NIM_ADD = 0;
+const NIM_MODIFY = 1;
+const NIM_DELETE = 2;
+const NIM_SETFOCUS = 3;
+const NIM_SETVERSION = 4;
+const NIF_GUID = 0x20;
+// SHELLTRAYDATA: the NOTIFYICONDATA at 8, its guidItem at 936.
+const GUID_AT = 8 + 936;
+
+/**
+ * The icons apps added to this tray, by the identity Explorer keeps them by: the GUID when the call
+ * sets NIF_GUID, else hWnd and uID. Explorer holds a GUID icon and one of the same hWnd and uID as
+ * two icons, and finds the GUID one by its GUID only (whatever the hWnd).
+ */
+const held = new Set<string>();
+/**
+ * GUID icons whose NIM_MODIFY is refused now: the first u32 of the GUID the refusal matches, the
+ * ARMED marker sent once it was set, and whether that marker came back (the modifies after it were
+ * refused; those before it had their answer from the table before).
+ */
+const refused = new Map<string, { first: number; marker: number; live: boolean }>();
+/** GUID icons refused since the last TaskbarCreated: an app that keeps modifying gets one refusal per tray start. */
+const spent = new Set<string>();
+/** Ours, sent to this tray's own window once a refusal is set: it queues behind the calls already sent to it. */
+const ARMED = "WindowsBarTrayRefusalArmed";
+let markers = 0;
+
+function lift(key: string) {
+  const refusal = refused.get(key);
+  if (!refusal) return;
+  refused.delete(key);
+  if (![...refused.values()].some((r) => r.first === refusal.first)) host?.setReply(WM_COPYDATA, null, { dwData: 1, when: { offset: GUID_AT, equals: refusal.first } });
+}
+
+/**
+ * Explorer answers NIM_MODIFY of an icon it does not hold with FALSE, and apps that answer
+ * TaskbarCreated by modifying the icon they added before (Windows Security) add it again only then,
+ * with the callback message and version that only NIM_ADD and NIM_SETVERSION carry. The reply table
+ * answers before this runs, so that first modify got TRUE: the icon's next modify is refused, and its
+ * window gets TaskbarCreated to try again. The refusal lifts once a modify that came after it was set
+ * (after its ARMED marker) arrives here, or an add or delete. The table matches one u32 of the data,
+ * which tells a GUID icon, not one named by hWnd and uID: those keep TRUE.
+ */
+function holdIcon(m: NotifyIconMessage, data: Uint8Array) {
+  const byGuid = !!(m.flags & NIF_GUID && m.guid);
+  const key = byGuid ? m.guid : `${m.hwnd}:${m.uid}`;
+  if (m.message === NIM_ADD || m.message === NIM_DELETE) {
+    if (m.message === NIM_ADD) held.add(key);
+    else held.delete(key);
+    lift(key);
+    return;
+  }
+  if (!host || m.message !== NIM_MODIFY || !byGuid || held.has(key)) return;
+  const refusal = refused.get(key);
+  if (refusal) {
+    if (refusal.live) lift(key);
+    return;
+  }
+  if (spent.has(key)) return;
+  spent.add(key);
+  const first = new DataView(data.buffer, data.byteOffset).getUint32(GUID_AT, true);
+  const marker = ++markers;
+  refused.set(key, { first, marker, live: false });
+  host.setReply(WM_COPYDATA, 0, { dwData: 1, when: { offset: GUID_AT, equals: first } });
+  U.SendNotifyMessageW(Number(host.hwnd) as unknown as Pointer, host.messageIds[ARMED]!, BigInt(marker), 0);
+  U.SendNotifyMessageW(m.hwnd as unknown as Pointer, taskbarCreatedMessage(), 0n, 0);
+}
+
 /**
  * Tarve's messageWindow (0.13.5) hosts the tree on a native thread of its own: every WM_COPYDATA and
  * WM_USER message is sent on to Explorer's twin window and its answer returned before the sender
@@ -328,10 +396,21 @@ export function clickThumbButton(hwnd: number, id: number) {
 function onHostMessage(event: MessageWindowEvent) {
   if (event.type !== "message") return;
   try {
+    // A tray started (Explorer's, after a restart, or this one): apps add their icons again.
+    if (event.message === host?.messageIds.TaskbarCreated) {
+      held.clear();
+      spent.clear();
+      return;
+    }
+    if (event.message === host?.messageIds[ARMED]) {
+      for (const refusal of refused.values()) if (refusal.marker === Number(event.wParam)) refusal.live = true;
+      return;
+    }
     if (event.message === WM_COPYDATA) {
       if (event.window.className !== "Shell_TrayWnd" || event.copyData?.dwData !== 1n) return;
       const parsed = parseTrayData(event.copyData.data);
       if (!parsed) return;
+      holdIcon(parsed, event.copyData.data);
       parsed.icon = event.icon;
       if (debug) console.log("[tray]", parsed.message, parsed.hwnd, parsed.uid, parsed.tip);
       handlers?.onNotifyIcon(parsed);
@@ -360,7 +439,7 @@ function openHost(): MessageWindow {
     style: 0x80000000,
     exStyle: 0x88,
     children: tree,
-    messages: [WM_COPYDATA],
+    messages: [WM_COPYDATA, "TaskbarCreated", ARMED],
     // Private (WM_USER) messages only: ITaskbarList's calls to the task band. Registered messages
     // (TaskbarCreated, SHELLHOOK) are broadcasts Explorer gets itself; forwarding them doubled them.
     messageRanges: [[WM_USER, 0xbfff]],
@@ -378,8 +457,12 @@ function openHost(): MessageWindow {
       // The app waits while its shared memory is read (it frees the block once answered).
       waitReplies: THUMBBAR_MESSAGES,
       replyTimeout: 2000,
-    // NIM_* gets 1 at once, as Explorer answers.
-    keyedReplies: [{ message: WM_COPYDATA, dwData: 1, value: 1 }],
+    // NIM_* gets 1 at once, as Explorer answers for an icon it holds. The `when` entries are tried
+    // first, in order: these, then holdIcon's refusals of a NIM_MODIFY (dwMessage 1, at offset 4).
+    keyedReplies: [
+      ...[NIM_ADD, NIM_DELETE, NIM_SETFOCUS, NIM_SETVERSION].map((equals) => ({ message: WM_COPYDATA, dwData: 1, when: { offset: 4, equals }, value: 1 })),
+      { message: WM_COPYDATA, dwData: 1, value: 1 },
+    ],
     icons: [
       // SHELLTRAYDATA: NOTIFYICONDATA at 8, its uFlags at 20 (NIF_ICON 2), its 32-bit hIcon at 28.
       { message: WM_COPYDATA, dwData: 1, offset: 28, when: { offset: 20, mask: 0x2 } },
@@ -427,11 +510,11 @@ export function placeTrayHost(bar: IconBox, notify: IconBox) {
 }
 
 let taskbarCreated = 0;
+const taskbarCreatedMessage = () => (taskbarCreated ||= U.RegisterWindowMessageW(wide("TaskbarCreated")));
 
 /** Asks every app to (re)add its notification icons; they arrive at whichever tray is on top. */
 export function broadcastTaskbarCreated() {
-  taskbarCreated ||= U.RegisterWindowMessageW(wide("TaskbarCreated"));
-  U.SendNotifyMessageW(0xffff as unknown as Pointer, taskbarCreated, 0n, 0);
+  U.SendNotifyMessageW(0xffff as unknown as Pointer, taskbarCreatedMessage(), 0n, 0);
 }
 
 let buttonCreated = 0;
@@ -461,6 +544,9 @@ export function stopTrayHost() {
   host = undefined;
   placed = "";
   handlers = null;
+  held.clear();
+  refused.clear();
+  spent.clear();
 }
 
 process.on("exit", () => {

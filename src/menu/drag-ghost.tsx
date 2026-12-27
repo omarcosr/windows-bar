@@ -1,4 +1,5 @@
-import { Image, View, Window, store, type AppHandle, type ImageRgbaSource } from "@tarve/core";
+import { Image, View, store, type AppHandle, type ImageRgbaSource } from "@tarve/core";
+import { Window } from "../window";
 import { monitorAt } from "./dock-popup";
 import { barTheme } from "./popup";
 import { cursorPos, raiseTopmost, type HWND } from "../native/win32";

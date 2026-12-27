@@ -4,12 +4,13 @@ import { datafastVisitors, deepseekBalance, zaiQuota, type DeepseekBalance, type
 import { resetLabel } from "../../../services/ai-usage";
 import { rowGap, tight } from "../ai/shared";
 import { lineBox, numeric, ui } from "../../../theme";
-import { Meter, Tile } from "../../ui";
+import { Badge, Meter, Tile } from "../../ui";
 import { BrandIcon } from "../../brand-icons";
 import { defineWidget } from "../../types";
-import { Badge, Bars, Delta, TITLE_ROW, TileTitle, chartRow, duration, oneRow, changeText, momentLabel, refreshItem, remote, textOf } from "../finance/shared";
+import { columnMoney, Bars, Delta, TITLE_ROW, TileTitle, chartRow, duration, oneRow, changeText, momentLabel, refreshItem, remote, textOf } from "../finance/shared";
 
-import { t, language, formatDecimal } from "../../../i18n";
+import { t, formatDecimal } from "../../../i18n";
+import { formatMoney, formatNumber } from "../../../native/locale-format";
 const tone = (used: number) => (used >= 90 ? ui.danger : used >= 70 ? ui.amber : ui.green);
 
 function Title(props: { color: string; letter: string; title: string; demo: boolean; error: string; right?: string; value?: { text: string; color: string } }) {
@@ -33,7 +34,7 @@ function Title(props: { color: string; letter: string; title: string; demo: bool
 
 function money(value: number, currency: string) {
   try {
-    return new Intl.NumberFormat(language, { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
+    return formatMoney(value, currency, { maximumFractionDigits: 2 });
   } catch {
     return `${currency} ${formatDecimal(value, 2)}`;
   }
@@ -85,7 +86,7 @@ const deepseek = defineWidget({
       t("widgets.providers2.keyed.clickToOpenUsage"),
     ];
     return (
-      <Tile icon={<BrandIcon brand="deepseek" />} value={total} valueColor={color} width={oneRow() ? 196 : 170} onClick={() => launch(DEEPSEEK_URL)} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
+      <Tile icon={<BrandIcon brand="deepseek" />} value={b ? columnMoney(b.total, b.currency) : "—"} valueColor={color} width={oneRow() ? 196 : 170} onClick={() => launch(DEEPSEEK_URL)} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
         <Column style={{ flex: 1, gap: 2 }}>
           <Title
             color="#4d6bfe"
@@ -97,7 +98,7 @@ const deepseek = defineWidget({
             value={oneRow() ? { text: total, color } : undefined}
           />
           <Row style={{ align: "center", gap: 6, height: chartRow(), display: oneRow() ? "none" : "flex" }}>
-            <Text size={13} weight={700} color={color} style={numeric}>
+            <Text size={13} weight={700} color={color} style={{ ...numeric, lineHeight: 1.15 }}>
               {total}
             </Text>
             <Text size={9} color={ui.faint} style={{ flex: 1 }}>
@@ -188,7 +189,7 @@ const zai = defineWidget({
       const compact = stacked > ui.tile.height - 2;
       const reset = resetLabel(q.tokens?.resetsAt ?? null);
       return (
-        <Tile icon={<Badge color="#2d5bff" letter="Z" size={ui.app.icon} />} value={q.tokens ? `${q.tokens.used}%` : undefined} width={compact ? 228 : 196} lead={compact ? "round" : undefined} onClick={() => launch(zaiUrl(ctx.config.region))} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
+        <Tile icon={<Badge color="#2d5bff" letter="Z" size={ui.app.icon} />} value={q.tokens ? `${q.tokens.used}%` : "—"} width={compact ? 228 : 196} lead={compact ? "round" : undefined} onClick={() => launch(zaiUrl(ctx.config.region))} tip={{ id: `tip:${ctx.instanceId}`, lines: tip }} preview={preview}>
           {compact ? <Badge color="#2d5bff" letter="Z" /> : null}
           <Column style={{ flex: 1, gap: compact ? rowGap(2) : 2 }}>
           {compact ? null : (
@@ -205,7 +206,6 @@ const zai = defineWidget({
 // ---------------------------------------------------------------- DataFast
 
 const datafastDemo = () => [212, 240, 198, 260, 301, 280, 190, 230, 275, 262, 318, 344, 296, 251];
-const compact = new Intl.NumberFormat(language, { notation: "compact", maximumFractionDigits: 1 });
 
 const datafast = defineWidget({
   type: "online-datafast",
@@ -248,12 +248,12 @@ const datafast = defineWidget({
     const days = state.data ?? [];
     const week = days.slice(-7).reduce((a, b) => a + b, 0);
     const before = days.slice(-14, -7).reduce((a, b) => a + b, 0);
-    const shown = state.data ? compact.format(week) : "—";
+    const shown = state.data ? formatNumber(week, { notation: "compact", maximumFractionDigits: 1 }) : "—";
     const tip = () => [
       ...(state.data
         ? [
-            t("widgets.providers2.keyed.visitorsInLast7", { p0: String(ctx.config.label || "DataFast"), p1: week.toLocaleString(language) }),
-            before > 0 ? t("widgets.providers2.keyed.againstPrevious7Days", { p0: changeText(((week - before) / before) * 100, 1), p1: before.toLocaleString(language) }) : t("widgets.providers2.keyed.noDataFromPrevious"),
+            t("widgets.providers2.keyed.visitorsInLast7", { p0: String(ctx.config.label || "DataFast"), p1: formatNumber(week), count: week }),
+            before > 0 ? t("widgets.providers2.keyed.againstPrevious7Days", { p0: changeText(((week - before) / before) * 100, 1), p1: formatNumber(before) }) : t("widgets.providers2.keyed.noDataFromPrevious"),
             t("widgets.providers2.keyed.barsVisitorsPerDay"),
           ]
         : []),

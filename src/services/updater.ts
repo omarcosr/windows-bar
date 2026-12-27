@@ -1,4 +1,4 @@
-import { canInstallUpdate, checkForUpdate, cleanupUpdate, downloadUpdate, installUpdate, store, type Update } from "@tarve/core";
+import { canInstallUpdate, checkForUpdate, cleanupUpdate, confirmUpdate, downloadUpdate, installUpdate, store, type Update } from "@tarve/core";
 import pkg from "../../package.json" with { type: "json" };
 import { config } from "../config";
 import { refreshLoop, remoteGet } from "./remote";
@@ -100,12 +100,32 @@ async function fetchUpdate(update: Update): Promise<void> {
 
 /**
  * Swaps the executable for the downloaded one and starts it; this process exits (its exit handlers
- * give the strip and the Windows taskbar back first).
+ * give the strip and the Windows taskbar back first). A new version that does not reach
+ * `updateStarted` is replaced by this one again; packs come back on their own.
  */
 export function restartToUpdate() {
-  if (downloaded) installUpdate(downloaded, { restart: true });
+  if (!downloaded) return;
+  try {
+    try {
+      installUpdate(downloaded, { restart: true, rollback: true });
+    } catch (error) {
+      // The watchdog of the rollback cannot run everywhere (PowerShell in Constrained Language mode).
+      console.error("[updater] rollback", error);
+      installUpdate(downloaded, { restart: true });
+    }
+  } catch (error) {
+    Object.assign(updater, { status: "error", error: error instanceof Error ? error.message : String(error) });
+  }
 }
 
+/** The dock is up: an update on trial is kept. */
+export function updateStarted() {
+  try {
+    confirmUpdate();
+  } catch (error) {
+    console.error("[updater] confirm", error);
+  }
+}
 
 /** Checks, downloads and installs right away (`WindowsBar.exe --update`); restarts when there is one. */
 export async function updateNow(): Promise<void> {

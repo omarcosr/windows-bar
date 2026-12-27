@@ -1,7 +1,7 @@
 import type { AppHandle } from "@tarve/core";
 import { saveConfig, type WidgetInstance } from "../config";
 import { getWidget } from "./registry";
-import { onClock } from "../services/clock";
+import { clockGroup, onClock, type ClockGroup } from "../services/clock";
 import type { WidgetContext, WidgetDefinition } from "./types";
 
 export interface MountedWidget {
@@ -9,6 +9,8 @@ export interface MountedWidget {
   definition: WidgetDefinition;
   ctx: WidgetContext<Record<string, unknown>>;
   state: object;
+  /** A gallery preview's clocks (the time it shows), resting until it is seen. */
+  clocks?: ClockGroup;
   dispose(): void;
 }
 
@@ -30,8 +32,9 @@ export function mountWidget(instance: WidgetInstance): MountedWidget | undefined
     if (!(key in instance.config)) instance.config[key] = structuredClone(value);
   }
 
-  // A gallery preview is a still picture with sample data: it reads once and never ticks. Ninety
-  // live previews (clocks, pollers, network refreshes) each re-rendering the gallery made it crawl.
+  // A gallery preview is a picture with sample data: it reads once, and only the clocks it
+  // subscribes to on the shared clock move it, while it is seen (clocks). Ninety live previews
+  // (clocks, pollers, network refreshes) each re-rendering the gallery made it crawl.
   const preview = instance.id.startsWith("preview:");
   const disposers: (() => void)[] = [];
   let disposed = false;
@@ -97,20 +100,22 @@ export function mountWidget(instance: WidgetInstance): MountedWidget | undefined
       disposers.push(fn);
     },
   };
+  const [state, clocks] = preview ? clockGroup(() => definition.setup(ctx)) : [definition.setup(ctx), undefined];
   const widget: MountedWidget = {
     instance,
     definition,
     ctx,
-    state: definition.setup(ctx),
+    state,
+    clocks,
     dispose() {
       disposed = true;
       disposers.forEach((fn) => run(fn));
       mounted.delete(instance.id);
     },
   };
-  // Whatever the preview acquired in setup (shared pollers, hosts) is let go at once: its first
-  // reading is already in the state.
-  if (preview) disposers.splice(0).forEach((fn) => run(fn));
+  // Whatever else the preview acquired in setup (shared pollers, hosts) is let go at once: its
+  // first reading is already in the state.
+  if (clocks) for (const fn of disposers.splice(0)) clocks.owns(fn) ? disposers.push(fn) : run(fn);
   mounted.set(instance.id, widget);
   return widget;
 }

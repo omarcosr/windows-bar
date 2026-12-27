@@ -1,7 +1,7 @@
 import { onWhite } from "../../../theme";
 import { Circle, Path, Svg } from "@tarve/core";
 import { forecast, type DayForecast, type HourForecast } from "../../../services/weather-media-forecast";
-import { formatDatePicture, formatTime } from "../../../native/locale-format";
+import { formatTime, formatWeekday } from "../../../native/locale-format";
 import { weatherLabel } from "../../../services/weather";
 
 import { t, language } from "../../../i18n";
@@ -63,10 +63,7 @@ export function forecastData(preview: boolean): Forecast {
 }
 
 /** "seg." -> "Seg": Windows' abbreviated weekday in the UI language. */
-export function weekday(d: Date) {
-  const day = formatDatePicture(d, "ddd", language).replace(/\.$/, "");
-  return day.charAt(0).toUpperCase() + day.slice(1);
-}
+export const weekday = (d: Date) => formatWeekday(d, language);
 
 const CLOUD_UP = "M7 15h10.5a3.6 3.6 0 0 0 .5-7.17A5.2 5.2 0 0 0 8 6.3 4.4 4.4 0 0 0 7 15Z";
 const CLOUD = "M7 19h10.5a3.6 3.6 0 0 0 .5-7.17A5.2 5.2 0 0 0 8 10.3 4.4 4.4 0 0 0 7 19Z";

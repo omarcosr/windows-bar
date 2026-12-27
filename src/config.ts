@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { protect, unprotect } from "./native/dpapi";
 import { writeFileAtomic } from "./runtime/atomic-file";
 import { onExit } from "./services/exit";
+import type { StoredPanels } from "./panels/options";
 // registry.ts imports only types: no cycle with the widget definitions, which import this module and register later.
 import { getWidget } from "./widgets/registry";
 
@@ -22,6 +23,8 @@ export type HoverEffect = "zoom" | "macos" | "wave" | "lift" | "glow" | "highlig
  * "pearl" and "pearlDark" mother-of-pearl (glass/pearl.tsx).
  */
 export type BarMaterial = "default" | "crystal" | "ice" | "smoke" | "light" | "pearl" | "pearlDark";
+
+export type ColorMode = "system" | "light" | "dark";
 
 type GlassOptions = Pick<DockConfig, "glassRefraction" | "glassDispersion" | "glassLight" | "glassFrost">;
 
@@ -91,7 +94,7 @@ export const attentionPresets: Record<Exclude<AttentionStyle, "custom">, Attenti
 };
 
 export interface DockConfig {
-  version: 2;
+  version: 3;
   widgets: WidgetInstance[];
   /** Reserve a strip at the bottom of the screen so maximized windows stop above the dock. */
   reserveSpace: boolean;
@@ -111,7 +114,7 @@ export interface DockConfig {
   hoverSpeed: number;
   /** Colour of the glow effect: Windows' accent colour or a fixed one. */
   glowColor: GlowColor;
-  /** How the widgets, the tray icons and the media buttons answer the pointer. */
+  /** How the widgets and the tray icons answer the pointer. */
   blockHover: BlockHover;
   /** Its colour; "auto" is lighter than what is under it. */
   blockHoverColor: GlowColor | "auto";
@@ -136,6 +139,8 @@ export interface DockConfig {
   /** The bar blurs what is behind it (acrylic, like the taskbar) while Windows' transparency effects are on. */
   acrylic: boolean;
   material: BarMaterial;
+  /** Light or dark: "system" follows Windows' mode (SystemUsesLightTheme), as its taskbar does. Smoke and black pearl stay dark, pearl white. */
+  colorMode: ColorMode;
   /** The "light" bar: the app in front lights its plate and the bar's top edge in its icon's colour. */
   appLight: boolean;
   /** The music lights the bar in its cover's colour. */
@@ -213,13 +218,15 @@ export interface DockConfig {
   autoUpdate: boolean;
   /** UI language; "system" follows the Windows display language. Applies on the next start. */
   language: "pt-BR" | "en-US" | "system";
+  /** The panels' options, only what differs from their defaults; read through src/panels/options.ts, which validates it. */
+  panels: StoredPanels;
 }
 
 export const configDir = appConfigDirectory("windows-bar");
 const configPath = join(configDir, "config.json");
 
 export const defaultConfig = (): DockConfig => ({
-  version: 2,
+  version: 3,
   reserveSpace: true,
   hideNativeTaskbar: false,
   stripFollowsApp: true,
@@ -230,6 +237,7 @@ export const defaultConfig = (): DockConfig => ({
   opacity: 1,
   acrylic: true,
   material: "default",
+  colorMode: "system",
   appLight: true,
   songLight: true,
   pointerLight: true,
@@ -272,6 +280,7 @@ export const defaultConfig = (): DockConfig => ({
   autostart: false,
   autoUpdate: true,
   language: "system",
+  panels: {},
   widgets: [
     { id: "clock-1", type: "clock-weather", config: {} },
     { id: "revenue-1", type: "revenue", config: {} },
@@ -399,6 +408,9 @@ function keepAside(bytes: Buffer): boolean {
   }
 }
 
+/** The config read was written by a version before 3 (or says none): its bar's opacity is kept as it drew it (keepDrawnOpacity). */
+let earlier = false;
+
 function load(): DockConfig {
   let bytes: Buffer;
   try {
@@ -420,7 +432,9 @@ function load(): DockConfig {
     return defaultConfig();
   }
   unseal(parsed.widgets);
-  const loaded: DockConfig = { ...defaultConfig(), ...parsed, version: 2 };
+  const loaded: DockConfig = { ...defaultConfig(), ...parsed, version: 3 };
+  // A hand-edited version that is no number counts as an earlier one.
+  earlier = !(Number(parsed.version) >= 3);
   // Before version 2 the height of a floating dock held its margins: the dock keeps its size.
   // It was never under 32 px: less would turn into 0, the taskbar's height.
   if ((parsed.version ?? 1) < 2 && loaded.barHeight && loaded.mode === "floating" && loaded.reserveSpace && !loaded.autoHide) loaded.barHeight = Math.max(32, loaded.barHeight - 2 * loaded.bottomMargin);
@@ -530,4 +544,27 @@ export function followsAppColor() {
 
 export function newInstanceId(type: string) {
   return `${type}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+}
+
+/**
+ * The bar of glass lies over a picture of its own (glass/glass-window.tsx): the wallpaper made glass, or
+ * glass made for the strip in the app's colour. The dock draws no background of its own there.
+ */
+export const glassOwnPicture = () => glassBar() && reservesSpace() && (pearlBar() || config.glassWallpaper || followsAppColor());
+
+/**
+ * Up to version 2 the bar's opacity was drawn only by the plain bar and by glass lying over apps, no
+ * fainter than a floor (0.94 for the light bar, else 0.7); pearl and glass with a picture of its own
+ * were drawn whole. Every material draws it now: an earlier config's opacity becomes what its bar drew.
+ */
+export function keepDrawnOpacity() {
+  if (!glassBar()) return;
+  const stored = Math.max(0, Math.min(1, Number(config.opacity) || 0));
+  config.opacity = pearlBar() || glassOwnPicture() ? 1 : Math.max(lightBar() ? 0.94 : 0.7, stored);
+}
+
+if (earlier) {
+  keepDrawnOpacity();
+  // Written back with version 3: the next start reads it as its own.
+  saveConfig();
 }

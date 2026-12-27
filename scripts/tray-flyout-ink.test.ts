@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-test("the hidden-icons flyout keeps white tray icons white when the full bar is painted in a light app's colour", () => {
+test("the hidden-icons flyout keeps white tray icons white when the full bar is painted in a light app's colour, and inks them on a light popup", () => {
   const appData = mkdtempSync(join(tmpdir(), "windowsbar-flyout-"));
   try {
     const code = `
@@ -22,18 +22,25 @@ test("the hidden-icons flyout keeps white tray icons white when the full bar is 
       writeFileSync(file, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]));
       const { config } = await import("./src/config.ts");
       const { barTheme } = await import("./src/menu/popup.ts");
+      const { modeShown } = await import("./src/theme.ts");
       const { inkedIcon } = await import("./src/services/picture-color.ts");
       const { overflowSpec } = await import("./src/widgets/builtin/tray.tsx");
       for (let i = 0; i < 200 && !inkedIcon(file); i++) await new Promise((r) => setTimeout(r, 20));
       const icon = { key: "app", hwnd: 0, tip: "App", image: file, hidden: false, exe: "" };
       const shown = () => overflowSpec([icon], []).sections[0][0].icon.image;
       Object.assign(config, { mode: "full", material: "default" });
-      barTheme(true);
+      modeShown.light = false;
+      barTheme("light");
       const paper = shown() === file;
+      // In light mode the flyout is light, whatever colour the bar is painted in.
+      modeShown.light = true;
+      barTheme("dark");
+      const light = shown() !== file;
+      modeShown.light = false;
       config.material = "pearl";
       barTheme();
       const pearl = shown() !== file;
-      console.log(JSON.stringify({ paper, pearl }));
+      console.log(JSON.stringify({ paper, light, pearl }));
       process.exit(0);`;
     const result = Bun.spawnSync([process.execPath, "-e", code], {
       cwd: fileURLToPath(new URL("..", import.meta.url)),
@@ -43,7 +50,7 @@ test("the hidden-icons flyout keeps white tray icons white when the full bar is 
       timeout: 15_000,
     });
     // On the white pearl popup the same icon is drawn in ink: the check above sees the inked one.
-    expect(JSON.parse(new TextDecoder().decode(result.stdout))).toEqual({ paper: true, pearl: true });
+    expect(JSON.parse(new TextDecoder().decode(result.stdout))).toEqual({ paper: true, light: true, pearl: true });
   } finally {
     rmSync(appData, { recursive: true, force: true });
   }

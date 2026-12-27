@@ -1,15 +1,44 @@
-import { Image, Row, Text, View } from "@tarve/core";
+import { Image, Row, Text, View, type Child } from "@tarve/core";
 import { formatBytes, processes, processPoller, type TopProcess } from "../../../services/hardware-perf";
 import { iconFor } from "../../../services/icons";
 import { launch } from "../../../services/windows";
 import { devicePx, numeric, ui } from "../../../theme";
 import { Tile } from "../../ui";
-import type { DockMenuItem } from "../../../menu/dock-menu";
+import { FluentGlyph, type DockMenuItem } from "../../../menu/dock-menu";
 import { defineWidget } from "../../types";
-import { loadTone } from "./shared";
+import { loadTone, processorClick, processorClickSetting as clickSetting, processorClickTip, processorHover } from "./shared";
 
-import { t, language } from "../../../i18n";
+import { t } from "../../../i18n";
+import { formatNumber } from "../../../native/locale-format";
 const taskManager = () => launch("taskmgr.exe");
+
+type TopConfig = { click: string };
+
+/**
+ * The tile, inside a box with an id for the panel to sit above; a click opens the processor panel
+ * on `segment`, or Task Manager as before. `tip`: its lines before the one saying what the click opens.
+ */
+function TopTile(props: { id: string; click: unknown; segment: "cpu" | "memory"; top?: TopProcess; value: string; valueColor?: string; tip: () => string[]; children: Child }) {
+  const anchor = `panel:${props.id}`;
+  const config = { click: props.click };
+  return (
+    <View id={anchor} style={{ shrink: 0 }}>
+      <Tile
+        icon={props.top ? <ProcessIcon item={props.top} /> : <FluentGlyph code={0xe9d9} size={ui.app.icon - 4} color={ui.muted} />}
+        value={props.value}
+        valueColor={props.valueColor}
+        width={256}
+        padding={{ left: 10, right: 10 }}
+        gap={6}
+        onClick={processorClick(anchor, config, props.segment)}
+        panelHover={processorHover(anchor, config, props.segment)}
+        tip={{ id: `tip:${props.id}`, lines: () => [...props.tip(), processorClickTip(config)] }}
+      >
+        {props.children}
+      </Tile>
+    </View>
+  );
+}
 
 const DEMO_CPU: TopProcess[] = [
   { name: "chrome", path: "", count: 14, value: 12.4 },
@@ -58,27 +87,30 @@ const menu = (): DockMenuItem[][] => [
   ],
 ];
 
-const pctText = (v: number) => `${v.toLocaleString(language, { maximumFractionDigits: v < 10 ? 1 : 0, minimumFractionDigits: v < 10 ? 1 : 0 })}%`;
+const pctText = (v: number) => `${formatNumber(v, { maximumFractionDigits: v < 10 ? 1 : 0, minimumFractionDigits: v < 10 ? 1 : 0 })}%`;
 
 export const topCpu = defineWidget({
   type: "hardware-top-cpu",
   name: "Top CPU",
   description: t("widgets.hardware.top.n3ProgramsUsingProcessor"),
   category: "system",
-  defaultConfig: {},
+  defaultConfig: { click: "panel" } as TopConfig,
+  settings: [clickSetting],
   setup(ctx) {
-    ctx.onDispose(processPoller.acquire());
+    // A gallery preview shows the sample, or what the dock already reads: a first reading of every
+    // process held the thread ~16 ms as the preview came into view.
+    if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(processPoller.acquire());
     return {};
   },
   menu,
-  View({ preview }) {
+  View({ ctx, preview }) {
     const list = preview && !processes.ready ? DEMO_CPU : processes.topCpu;
     return (
-      <Tile width={256} padding={{ left: 10, right: 10 }} gap={6} onClick={taskManager}>
+      <TopTile id={ctx.instanceId} click={ctx.config.click} segment="cpu" top={list[0]} value={list[0] ? pctText(list[0].value) : "—"} valueColor={list[0] ? loadTone(list[0].value) : undefined} tip={() => ["Top CPU", ...list.map((p) => `${p.name}: ${pctText(p.value)}`)]}>
         {list.map((p) => (
           <Entry key={p.name} item={p} value={pctText(p.value)} color={loadTone(p.value)} />
         ))}
-      </Tile>
+      </TopTile>
     );
   },
 });
@@ -88,20 +120,21 @@ export const topRam = defineWidget({
   name: "Top RAM",
   description: t("widgets.hardware.top.n3ProgramsWithMost"),
   category: "system",
-  defaultConfig: {},
+  defaultConfig: { click: "panel" } as TopConfig,
+  settings: [clickSetting],
   setup(ctx) {
-    ctx.onDispose(processPoller.acquire());
+    if (!ctx.instanceId.startsWith("preview:")) ctx.onDispose(processPoller.acquire());
     return {};
   },
   menu,
-  View({ preview }) {
+  View({ ctx, preview }) {
     const list = preview && !processes.topRam.length ? DEMO_RAM : processes.topRam;
     return (
-      <Tile width={256} padding={{ left: 10, right: 10 }} gap={6} onClick={taskManager}>
+      <TopTile id={ctx.instanceId} click={ctx.config.click} segment="memory" top={list[0]} value={list[0] ? formatBytes(list[0].value, list[0].value >= 1024 ** 3 ? 1 : 0) : "—"} tip={() => ["Top RAM", ...list.map((p) => `${p.name}: ${formatBytes(p.value, p.value >= 1024 ** 3 ? 1 : 0)}`)]}>
         {list.map((p) => (
           <Entry key={p.name} item={p} value={formatBytes(p.value, p.value >= 1024 ** 3 ? 1 : 0)} color={ui.text} />
         ))}
-      </Tile>
+      </TopTile>
     );
   },
 });

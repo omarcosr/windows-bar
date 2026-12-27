@@ -1,20 +1,17 @@
 import { Column, Row, Text, View, store } from "@tarve/core";
 import { weather, weatherLabel, weatherPoller } from "../../services/weather";
 import { Tile } from "../ui";
-import { openNotificationCenter } from "../../native/desktop";
+import { homeClick, homeClickSetting, homeClickTip, homeHover } from "../../panels/home";
 import { clockTip } from "../../services/clock-tooltip";
 import { launch } from "../../services/windows";
 import { numeric, ui } from "../../theme";
 import { defineWidget } from "../types";
-import { formatDatePicture, formatTime } from "../../native/locale-format";
+import { formatTime, formatWeekday } from "../../native/locale-format";
 import { every, onClock } from "../../services/clock";
 
 import { t, language } from "../../i18n";
 /** "seg." → "Seg": Windows' abbreviated weekday in the UI language, capitalised for the label. */
-const weekday = (d: Date) => {
-  const day = formatDatePicture(d, "ddd", language).replace(/\.$/, "");
-  return day.charAt(0).toUpperCase() + day.slice(1);
-};
+const weekday = (d: Date) => formatWeekday(d, language);
 
 export default defineWidget({
   type: "clock-weather",
@@ -22,9 +19,10 @@ export default defineWidget({
   description: t("widgets.clockWeather.timeDayAndTemperature"),
   category: "clock",
   // The time follows Windows' regional format, the weekday the UI language.
-  defaultConfig: { showWeather: true },
+  defaultConfig: { showWeather: true, click: "panel" },
   settings: [
     { kind: "toggle", key: "showWeather", label: t("widgets.clockWeather.showTemperature"), description: t("widgets.clockWeather.circleWithCurrentTemperature") },
+    homeClickSetting,
   ],
   setup(ctx) {
     const state = store({ now: new Date() });
@@ -52,16 +50,18 @@ export default defineWidget({
     const tip = () => [
       ...clockTip(),
       weather.ready ? `${weather.city ? `${weather.city}: ` : ""}${weather.temperature}° · ${weatherLabel(weather.code)}` : "",
+      homeClickTip(ctx.config),
     ];
     // The gallery's sample until the dock's own fetch has a reading.
     const temperature = weather.ready ? `${weather.temperature}°` : preview ? "24°" : "–";
     return (
-      // A clock: a click opens the calendar and notifications, as the taskbar clock does.
+      // A clock: a click opens the Home panel (or the notification center), as the taskbar clock opens its flyout.
       <Tile
         background="#000"
         padding={0}
         gap={0}
-        onClick={openNotificationCenter}
+        onClick={homeClick(ctx.config, `tip:${ctx.instanceId}`)}
+        panelHover={homeHover(ctx.config, `tip:${ctx.instanceId}`)}
         preview={preview}
         tip={{ id: `tip:${ctx.instanceId}`, lines: tip }}
         // At least 66 px, wider for a 12-hour time ("10:09 PM" at 16 px is 71 px).
@@ -72,10 +72,10 @@ export default defineWidget({
             {formatTime(now)}
           </Text>
         </Row>
-        <Row style={{ flex: 1, align: "center", justify: "between", padding: { left: 6, right: 5 } }}>
+        <Row style={{ flex: 1, align: "center", justify: "between", gap: 4, padding: { left: 6, right: 5 } }}>
           {compact ? (
             // The Windows-height bar (48 px) has room for one line: "Ter 17".
-            <Text size={10} weight={700} color="#fff" style={{ ...numeric, lineHeight: 1 }}>
+            <Text size={10} weight={700} color="#fff" style={{ ...numeric, lineHeight: 1, shrink: 0 }}>
               {`${weekday(now)} ${now.getDate()}`}
             </Text>
           ) : (

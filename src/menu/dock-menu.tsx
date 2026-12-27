@@ -6,21 +6,25 @@ import {
   Row,
   Text,
   View,
-  Window,store,
+  store,
   type AppHandle,
   type IconName,
   type ImageSource,
   type SvgNode,
 } from "@tarve/core";
+import { Window } from "../window";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { createDockPopup } from "./dock-popup";
 import { raiseDragGhost } from "./drag-ghost";
-import { barTheme, popupFrame, popupHover, popupSurface } from "./popup";
-import { cursorPos, foregroundWindow, isWindowVisible, popupMenuVisible, windowPid, type HWND } from "../native/win32";
+import { popupTheme, popupFrame, popupHover, popupSurface } from "./popup";
+import { corner, space, textSize, textWidth } from "./look";
+import { registerSurface, surfaceOpened } from "./on-screen";
+import { menuChose, onInput, onPress } from "./hover-blocks";
+import { cursorPos, foregroundWindow, isWindowVisible, mouseButtonDown, popupMenuVisible, windowPid, type HWND } from "../native/win32";
 import { isDoubleClick } from "../native/tray-host";
 import { releaseTrayIcon } from "../services/taskbar-host";
-import { ui, veil, onWhite } from "../theme";
+import { legible, MARK_CONTRAST, ui, veil, onWhite } from "../theme";
 import { onShellEvent, watchMenuPopups } from "../native/shell-events";
 
 export interface DockMenuItem {
@@ -67,16 +71,23 @@ export interface DockMenuSpec {
   gridIconSize?: number;
   /** Names a live menu, so its owner can refresh it while open (updateDockMenu). */
   id?: string;
+  /**
+   * A click on the dock that dismisses it only dismisses it, whatever button it lands on, as the
+   * taskbar's empty-area menu (DismissShield): the bar's own menu. A button's or widget's menu lets
+   * that click act, as a jump list does.
+   */
+  dismissOnly?: boolean;
 }
 
 const MENU_TITLE = "WindowsBar Menu";
 const PANEL_WIDTH = 288;
+/** A command's row, at normal density; it grows with its text. */
 const ROW_HEIGHT = 36;
 /** The node holding the menu's content: its box is the window's size. */
 const PANEL_ID = "menu-panel";
 
-/** `scale`: the menu's monitor's, which the grid's icons are drawn at. */
-const menu = store({ spec: null as DockMenuSpec | null, scale: 1 });
+/** `scale`: the menu's monitor's, which the grid's icons are drawn at; `shielded`: the last press began on DismissShield. */
+const menu = store({ spec: null as DockMenuSpec | null, scale: 1, shielded: false });
 
 /** Beside the dock where the pointer was, on the monitor under it. */
 const popup = createDockPopup(PANEL_ID, { fallback: 80 });
@@ -168,7 +179,7 @@ function ItemIcon(props: { icon: DockMenuItem["icon"]; color: string; size?: num
 
 function MenuRow(props: { item: DockMenuItem }) {
   const { item } = props;
-  const color = item.danger ? (onWhite() ? ui.danger : "#ff8a80") : ui.text;
+  const color = item.danger ? legible(onWhite() ? ui.danger : "#ff8a80") : ui.text;
   const trailing = item.trailing;
   if (trailing) {
     // The jump list's pin button: beside the row, not inside it, so its click is its own.
@@ -181,10 +192,10 @@ function MenuRow(props: { item: DockMenuItem }) {
           onClick={trailing.onSelect}
           style={{
             width: 30,
-            height: ROW_HEIGHT,
+            minHeight: space(ROW_HEIGHT),
             align: "center",
             justify: "center",
-            radius: 9,
+            radius: corner(9),
             cursor: "pointer",
             ...popupHover(),
           }}
@@ -200,12 +211,14 @@ function MenuRow(props: { item: DockMenuItem }) {
       // still hand the foreground to the app the action opens.
       onClick={() => {
         item.onSelect();
+        menuChose();
         closeDockMenu();
       }}
       onContextMenu={
         item.onContextMenu
           ? () => {
               item.onContextMenu!();
+              menuChose();
               closeDockMenu();
             }
           : undefined
@@ -214,16 +227,16 @@ function MenuRow(props: { item: DockMenuItem }) {
         direction: "row",
         align: "center",
         gap: 12,
-        height: ROW_HEIGHT,
+        minHeight: space(ROW_HEIGHT),
         padding: { left: 11, right: 14 },
-        radius: 9,
+        radius: corner(9),
         cursor: "pointer",
         ...popupHover(),
         ...(item.danger ? { hover: { background: "linear-gradient(180deg, rgba(255,105,97,0.2), rgba(255,105,97,0.12))" } } : {}),
       }}
     >
-      <ItemIcon icon={item.icon} color={item.danger ? color : veil(0.78)} />
-      <Text size={13} color={color} style={{ grow: 1, minWidth: 0, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+      <ItemIcon icon={item.icon} color={item.danger ? color : legible(veil(0.78), MARK_CONTRAST)} />
+      <Text size={textSize(13)} color={color} style={{ grow: 1, minWidth: 0, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
         {item.label}
       </Text>
     </Pressable>
@@ -255,6 +268,7 @@ function GridCell(props: { item: DockMenuItem; iconSize: number; index: number }
   const { item } = props;
   return (
     <Pressable
+      aria-label={item.label}
       onClick={() => {
         const click = { item, at: performance.now(), ...cursorPos() };
         const double = lastGridClick.item === item && isDoubleClick(lastGridClick, click);
@@ -271,26 +285,27 @@ function GridCell(props: { item: DockMenuItem; iconSize: number; index: number }
       style={{
         width: GRID.cell,
         height: GRID.cell,
-        radius: 9,
+        radius: corner(9, GRID.cell / 2),
         align: "center",
         justify: "center",
         cursor: "pointer",
         ...popupHover(),
       }}
     >
-      <ItemIcon icon={item.icon} color={onWhite() ? ui.text : "#c7c7cc"} size={props.iconSize} />
+      <ItemIcon icon={item.icon} color={legible(onWhite() ? ui.text : "#c7c7cc", MARK_CONTRAST)} size={props.iconSize} />
     </Pressable>
   );
 }
 
-function GridPanel(props: { items: DockMenuItem[]; iconSize?: number }) {
+export function GridPanel(props: { items: DockMenuItem[]; iconSize?: number }) {
   const iconSize = Math.round((props.iconSize ?? 20) * menu.scale) / menu.scale;
+  const { padding, gap } = gridSpace();
   const rows: DockMenuItem[][] = [];
   for (let i = 0; i < props.items.length; i += GRID.columns) rows.push(props.items.slice(i, i + GRID.columns));
   return (
-    <Column style={popupSurface({ padding: GRID.padding, gap: GRID.gap })}>
+    <Column style={popupSurface({ padding, gap })}>
       {rows.map((row, i) => (
-        <Row key={i} style={{ gap: GRID.gap }}>
+        <Row key={i} style={{ gap }}>
           {row.map((item, j) => (
             <GridCell key={j} item={item} iconSize={iconSize} index={i * GRID.columns + j} />
           ))}
@@ -302,10 +317,11 @@ function GridPanel(props: { items: DockMenuItem[]; iconSize?: number }) {
 
 function MenuView() {
   const spec = menu.spec;
+  const width = textWidth(PANEL_WIDTH);
   return (
     <Window
       title={MENU_TITLE}
-      width={PANEL_WIDTH}
+      width={width}
       height={420}
       frameless
       resizable={false}
@@ -314,10 +330,10 @@ function MenuView() {
       backdrop="transparent"
       visible={false}
       chrome="none"
-      theme={barTheme()}
+      theme={popupTheme()}
       style={popupFrame}
     >
-      <View style={{ width: PANEL_WIDTH, shrink: 0, align: "start", justify: "start" }}>
+      <View style={{ width, shrink: 0, align: "start", justify: "start" }}>
         <View id={PANEL_ID} onSize={popup.resized} style={{ shrink: 0 }}>
           {spec?.grid ? (
             <GridPanel items={spec.sections.flat()} iconSize={spec.gridIconSize} />
@@ -325,16 +341,16 @@ function MenuView() {
             <Column
               style={popupSurface({
                 // A bare list of commands is as wide as its longest one, like Windows' own menus.
-                ...(spec.title ? { width: PANEL_WIDTH } : { minWidth: 200, maxWidth: PANEL_WIDTH }),
-                padding: 5,
+                ...(spec.title ? { width } : { minWidth: textWidth(200), maxWidth: width }),
+                padding: space(5),
               })}
             >
               {spec.title ? (
-                <Row style={{ align: "center", gap: 12, padding: { left: 11, right: 11, top: 8, bottom: 8 } }}>
+                <Row style={{ align: "center", gap: 12, padding: { left: 11, right: 11, top: space(8), bottom: space(8) } }}>
                   {spec.image ? <Image src={spec.image} width={28} height={28} fit="contain" style={{ radius: 0 }} /> : null}
                   <Column style={{ flex: 1, gap: 1, minWidth: 0 }}>
                     <Text
-                      size={13}
+                      size={textSize(13)}
                       weight={650}
                       color={ui.text}
                       style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}
@@ -342,7 +358,7 @@ function MenuView() {
                       {spec.title}
                     </Text>
                     {spec.subtitle ? (
-                      <Text size={11} color={ui.muted}>
+                      <Text size={textSize(11)} color={ui.muted}>
                         {spec.subtitle}
                       </Text>
                     ) : null}
@@ -355,10 +371,10 @@ function MenuView() {
                 .map(({ section, title }, index) => (
                   <Column key={index} style={{ gap: 0 }}>
                     {spec.title || index > 0 ? (
-                      <View style={{ height: 1, margin: { left: 11, right: 11, top: 5, bottom: 5 }, background: veil(0.09) }} />
+                      <View style={{ height: 1, margin: { left: 11, right: 11, top: space(5), bottom: space(5) }, background: veil(0.09) }} />
                     ) : null}
                     {title ? (
-                      <Text size={11} weight={600} color={ui.muted} style={{ padding: { left: 11, right: 11, top: 4, bottom: 4 } }}>
+                      <Text size={textSize(11)} weight={600} color={ui.muted} style={{ padding: { left: 11, right: 11, top: space(4), bottom: space(4) } }}>
                         {title}
                       </Text>
                     ) : null}
@@ -375,8 +391,9 @@ function MenuView() {
   );
 }
 
-/** GridPanel's layout: padding, cell size and gap, five cells per row (logical px). */
-const GRID = { padding: 9, cell: 40, gap: 4, columns: 5 };
+/** GridPanel's layout: cell size and five cells per row (logical px); its padding and gap at the look's density (gridSpace). */
+const GRID = { cell: 40, columns: 5 };
+const gridSpace = () => ({ padding: space(9), gap: space(4) });
 
 /**
  * The physical screen box of item `index` of open grid menu `id` (a hidden-icons flyout icon), for
@@ -386,12 +403,13 @@ export function gridCellRect(id: string, index: number) {
   const bounds = popup.bounds;
   if (!popup.shown || !bounds || !menu.spec?.grid || menu.spec.id !== id || index < 0) return null;
   const { scale } = menu;
-  const step = GRID.cell + GRID.gap;
+  const { padding, gap } = gridSpace();
+  const step = GRID.cell + gap;
   const col = index % GRID.columns;
   const row = Math.floor(index / GRID.columns);
   return {
-    x: Math.round(bounds.x + (GRID.padding + col * step) * scale),
-    y: Math.round(bounds.y + (GRID.padding + row * step) * scale),
+    x: Math.round(bounds.x + (padding + col * step) * scale),
+    y: Math.round(bounds.y + (padding + row * step) * scale),
     width: Math.round(GRID.cell * scale),
     height: Math.round(GRID.cell * scale),
   };
@@ -414,9 +432,11 @@ export async function initDockMenu(app: AppHandle) {
     if (event.type === "pointer" && event.phase === "up" && event.button === 2) releaseTrayIcon();
   });
   // Light dismiss: the menu is activated when it opens, so a click anywhere else (another app,
-  // the desktop, the dock itself) takes the focus from it. An open still pending ignores the blur
-  // of the menu it replaces. A press on the dock button that opened
-  // it leaves it open: that click's toggleDockMenu puts it away, as the taskbar's flyouts do.
+  // the desktop, the dock itself) takes the focus from it, and that click goes on to what it lands
+  // on, as with the taskbar's jump lists: another button activates, the clock opens its flyout. A
+  // press on the dock button that opened it with toggleDockMenu leaves it open: that click puts it
+  // away. The bar's own menu (dismissOnly) lets no click on the dock through (DismissShield). An
+  // open still pending ignores the blur of the menu it replaces.
   handle.onFocusChange((focused, change) => {
     if (focused || pending || hold) return;
     if (change.to === "main" && menuAnchor && DockWindow.pressedOn(menuAnchor, change.pointerTarget)) return;
@@ -531,9 +551,11 @@ export function showDockMenu(spec: DockMenuSpec, options: { activate?: boolean; 
     // focus after the drop. The dragged icon's copy stays above it.
     if (options.activate === false) {
       popup.show({ activate: false });
+      surfaceOpened(spec.grid ? "hidden" : "menu");
       return void raiseDragGhost();
     }
     popup.show();
+    surfaceOpened(spec.grid ? "hidden" : "menu");
   })();
 }
 
@@ -562,6 +584,53 @@ export function activateDockMenu(id: string) {
 export function menuOpen() {
   return !!menu.spec;
 }
+
+/**
+ * Over the whole dock while a dismissOnly menu (the bar's own) is up, and through the press that
+ * dismisses it: as with the taskbar's empty-area menu, that press only dismisses the menu, whatever
+ * button or widget it lands on. Only a press that began here does: Tarve asks for the context menu
+ * while the right button or the finger is still down, so the press that opened the menu ends here
+ * too. Past the menu it stays only while a button is held as the system reads it (a release outside
+ * the dock, in a window that took the focus or on the secure desktop reaches no event of ours),
+ * checked again on whatever reaches the dock's windows next and on each render.
+ */
+export function DismissShield() {
+  const pressing = menu.shielded && mouseButtonDown();
+  if (menu.shielded && !pressing) queueMicrotask(settleShield);
+  if (!menu.spec?.dismissOnly && !pressing) return null;
+  return (
+    <Pressable
+      aria-hidden
+      focusable={false}
+      onPointerDown={() => {
+        menu.shielded = true;
+        if (menu.spec?.dismissOnly) closeDockMenu();
+      }}
+      onPointerUp={settleShield}
+      onPointerCancel={settleShield}
+      onPointerMove={settleShield}
+      onPointerLeave={settleShield}
+      onWheel={settleShield}
+      onContextMenu={() => {}}
+      style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, zIndex: 10000, radius: 0, cursor: "default" }}
+    />
+  );
+}
+
+/** The press the shield holds is over once no button is held, as the system reads it. */
+function settleShield() {
+  if (menu.shielded && !mouseButtonDown()) menu.shielded = false;
+}
+// A press anywhere is another press: the one the shield held is over. The shield's own press marks
+// it again (the dock's events come before its nodes').
+onPress(() => {
+  if (menu.shielded) menu.shielded = false;
+});
+onInput(settleShield);
+
+// Coming counts too: nothing opens on hover under a menu about to show.
+registerSurface("menu", { shown: () => !!menu.spec && !menu.spec.grid, clicked: () => true, close: closeDockMenu });
+registerSurface("hidden", { shown: () => !!menu.spec?.grid, clicked: () => true, close: closeDockMenu });
 
 /** The dock node (id) whose press opened the menu that is open, for the light dismiss. */
 let menuAnchor: string | null = null;

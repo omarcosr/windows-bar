@@ -1,7 +1,8 @@
 import { Row, Text, View } from "@tarve/core";
 import { openQuickSettings } from "../../native/desktop";
-import { DockWindow } from "../../native/dock-window";
-import { stepVolume, wheelNotchDelta } from "../../native/status";
+import { panelHover } from "../../menu/panel";
+import { toggleQuick } from "../../panels/quick";
+import { batteryGlyph } from "../../panels/quick-logic";
 import { launch } from "../../services/windows";
 import { status, statusPoller } from "../../services/status";
 import { ui, veil } from "../../theme";
@@ -9,6 +10,7 @@ import { Tile } from "../ui";
 import { HoverTip } from "../../menu/hover-tip";
 import { defineWidget } from "../types";
 import { Plug } from "./hardware/shared";
+import { volumeWheel } from "./actions/shared";
 
 import { t } from "../../i18n";
 /*
@@ -53,19 +55,13 @@ function VolumeGlyph() {
   return <Glyph code={v === 0 ? 0xe992 : v <= 33 ? 0xe993 : v <= 66 ? 0xe994 : 0xe995} under={0xe995} />;
 }
 
-/** Battery0-10 (E850-E859, E83F) and BatteryCharging0-10 (E85A-E862, E83E, EA93) in 10 % steps. */
-const BATTERY = [0xe850, 0xe851, 0xe852, 0xe853, 0xe854, 0xe855, 0xe856, 0xe857, 0xe858, 0xe859, 0xe83f];
-const CHARGING = [0xe85a, 0xe85b, 0xe85c, 0xe85d, 0xe85e, 0xe85f, 0xe860, 0xe861, 0xe862, 0xe83e, 0xea93];
-
 function BatteryGlyph() {
-  const step = Math.round(Math.max(0, Math.min(100, status.battery)) / 10);
-  if (status.charging) return <Glyph code={CHARGING[step]!} />;
-  if (!status.plugged) return <Glyph code={BATTERY[step]!} />;
+  if (status.charging || !status.plugged) return <Glyph code={batteryGlyph(status.battery, status.charging)} />;
   // On mains without charging (full, or held at a charge limit) Windows 11 draws a plug over the battery's
   // top edge, a glyph of its tray's private font (SysBatt Fluent Icons) that Segoe Fluent Icons lacks.
   return (
     <View style={{ position: "relative", width: SIZE, height: SIZE }}>
-      <Glyph code={BATTERY[step]!} />
+      <Glyph code={batteryGlyph(status.battery, false)} />
       <View style={{ position: "absolute", left: 4.5, top: 0 }}>
         <Plug size={7} color={ui.text} />
       </View>
@@ -97,39 +93,28 @@ function batteryTip() {
 /** The speaker's dock node, where the wheel changes the volume. */
 const volumeId = (instanceId: string) => `tray-volume:${instanceId}`;
 
-/** Network, volume and battery in one block, as Windows groups them; a click opens Quick Settings. */
+/** Network, volume and battery in one block, as Windows groups them; a click opens quick settings (the dock's panel or Windows' own). */
 export default defineWidget({
   type: "tray-status",
   sideForm: "full",
   name: t("widgets.trayStatus.networkVolumeAndBattery"),
   description: t("widgets.trayStatus.connectionVolumeAndBattery"),
   category: "system",
-  defaultConfig: {},
+  defaultConfig: { click: "panel" },
+  settings: [
+    {
+      kind: "choice",
+      key: "click",
+      label: t("widgets.trayStatus.onClick"),
+      options: [
+        { value: "panel", label: t("widgets.trayStatus.openPanel") },
+        { value: "windows", label: t("widgets.trayStatus.openWindowsQuickSettings") },
+      ],
+    },
+  ],
   setup(ctx) {
     ctx.onDispose(statusPoller.acquire());
-    // The wheel over the speaker steps the volume, one step a notch, as on the Windows 11 taskbar.
-    // Partial notches (fine-grained wheels) add up until a whole one, as WHEEL_DELTA does.
-    let notches = 0;
-    let off: (() => void) | null = null;
-    let disposed = false;
-    // The app handle is set right after the first render.
-    queueMicrotask(() => {
-      if (disposed) return;
-      off = ctx.app.onEvent((event) => {
-        if (event.type !== "pointer" || event.phase !== "wheel" || !event.deltaY) return;
-        const dock = DockWindow.handle();
-        if (!dock || !DockWindow.pointerOn(volumeId(ctx.instanceId))) return;
-        const delta = event.deltaY / wheelNotchDelta();
-        if (Math.sign(delta) !== Math.sign(notches)) notches = 0;
-        notches += delta;
-        // Wheel up (negative deltaY) raises the volume.
-        for (; Math.abs(notches) >= 1; notches -= Math.sign(notches)) stepVolume(dock, notches < 0);
-      });
-    });
-    ctx.onDispose(() => {
-      disposed = true;
-      off?.();
-    });
+    volumeWheel(ctx, volumeId(ctx.instanceId));
     return {};
   },
   menu() {
@@ -145,24 +130,33 @@ export default defineWidget({
   View({ ctx, preview }) {
     // Each icon has its own tip, as on the taskbar.
     const id = (part: string) => `tip:${ctx.instanceId}:${part}`;
+    const anchor = `panel:${ctx.instanceId}`;
+    const click = () => (ctx.config.click === "windows" ? openQuickSettings() : toggleQuick(anchor));
     return (
-      <Tile padding={{ left: 12, right: 12 }} onClick={openQuickSettings} side="full">
-        <Row style={{ align: "center", gap: 10 }}>
-          <HoverTip id={id("net")} tip={networkTip} disabled={preview} side="full">
-            <NetworkGlyph />
-          </HoverTip>
-          <HoverTip id={id("volume")} tip={volumeTip} disabled={preview} side="full">
-            <View id={preview ? undefined : volumeId(ctx.instanceId)}>
-              <VolumeGlyph />
-            </View>
-          </HoverTip>
-          {status.hasBattery ? (
-            <HoverTip id={id("battery")} tip={batteryTip} disabled={preview} side="full">
-              <BatteryGlyph />
+      <View id={preview ? undefined : anchor} style={{ shrink: 0 }}>
+        <Tile
+          padding={{ left: 12, right: 12 }}
+          onClick={preview ? undefined : click}
+          panelHover={ctx.config.click === "windows" ? undefined : panelHover("quick", anchor, () => toggleQuick(anchor))}
+          side="full"
+        >
+          <Row style={{ align: "center", gap: 10 }}>
+            <HoverTip id={id("net")} tip={networkTip} disabled={preview} side="full">
+              <NetworkGlyph />
             </HoverTip>
-          ) : null}
-        </Row>
-      </Tile>
+            <HoverTip id={id("volume")} tip={volumeTip} disabled={preview} side="full">
+              <View id={preview ? undefined : volumeId(ctx.instanceId)}>
+                <VolumeGlyph />
+              </View>
+            </HoverTip>
+            {status.hasBattery ? (
+              <HoverTip id={id("battery")} tip={batteryTip} disabled={preview} side="full">
+                <BatteryGlyph />
+              </HoverTip>
+            ) : null}
+          </Row>
+        </Tile>
+      </View>
     );
   },
 });

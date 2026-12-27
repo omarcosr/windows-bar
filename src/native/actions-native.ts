@@ -18,6 +18,7 @@ const ole32 = dlopen("ole32.dll", {
 const user32 = dlopen("user32.dll", {
   GetDesktopWindow: { args: [], returns: "ptr" },
   MonitorFromPoint: { args: ["i64", "u32"], returns: "ptr" },
+  GetMonitorInfoW: { args: ["ptr", "ptr"], returns: "i32" },
 });
 const kernel32 = dlopen("kernel32.dll", {
   GetSystemPowerStatus: { args: ["ptr"], returns: "i32" },
@@ -126,6 +127,19 @@ const ddcWorker = worker(
       "windows-bar",
     ).symbols,
 );
+/** The display configuration: it waits for the display driver, as a mode change in progress holds it. */
+const displayWorker = worker(
+  () =>
+    openPluginLibrary(
+      "user32.dll",
+      {
+        GetDisplayConfigBufferSizes: { args: ["u32", "buffer", "buffer"], returns: "i32", async: true },
+        QueryDisplayConfig: { args: ["u32", "buffer", "buffer", "buffer", "buffer", "ptr"], returns: "i32", async: true },
+        DisplayConfigGetDeviceInfo: { args: ["buffer"], returns: "i32", async: true },
+      },
+      "windows-bar",
+    ).symbols,
+);
 
 /** AC power: the panel IOCTL keeps one level for AC and one for battery. */
 function onAc() {
@@ -179,10 +193,58 @@ async function setPanel(level: number): Promise<boolean> {
   );
 }
 
-/** DDC/CI monitors of the primary display (PHYSICAL_MONITOR: HANDLE + WCHAR[128], packed). */
-async function withDdc<T>(fn: (handles: bigint[]) => Promise<T>): Promise<T | null> {
-  const monitor = user32.symbols.MonitorFromPoint(0, 1 /* MONITOR_DEFAULTTOPRIMARY */);
+/** A NUL-terminated UTF-16 string of at most `chars` characters at `offset` in `bytes`. */
+function wideIn(bytes: Uint8Array, offset: number, chars: number): string {
+  const text = Buffer.from(bytes.buffer, bytes.byteOffset + offset, chars * 2).toString("utf16le");
+  const end = text.indexOf("\0");
+  return end < 0 ? text : text.slice(0, end);
+}
+
+/** DISPLAYCONFIG_OUTPUT_TECHNOLOGY of a built-in panel: LVDS, embedded DisplayPort, embedded UDI, internal. */
+const BUILT_IN_OUTPUTS = new Set([6, 11, 13, 0x80000000]);
+
+/**
+ * The display the bar is on (the primary one: the dock stands in for the main taskbar, DockWindow.layout)
+ * and how its brightness is set: the panel IOCTL when the display shows on the built-in panel, else
+ * DDC/CI. Only active display paths count: a closed lid's panel still answers the IOCTL (with 0).
+ */
+async function barDisplay(): Promise<{ source: BrightnessSource; monitor: Pointer } | null> {
+  const monitor = user32.symbols.MonitorFromPoint(0, 1 /* MONITOR_DEFAULTTOPRIMARY */) as Pointer | null;
   if (!monitor) return null;
+  const info = new Uint8Array(104); // MONITORINFOEXW
+  new DataView(info.buffer).setUint32(0, info.length, true);
+  if (!user32.symbols.GetMonitorInfoW(monitor, info)) return null;
+  const device = wideIn(info, 40, 32);
+  const W = displayWorker();
+  const pathCount = new Uint32Array(1);
+  const modeCount = new Uint32Array(1);
+  let paths: Uint8Array;
+  let status: number;
+  do {
+    if (await W.GetDisplayConfigBufferSizes(2 /* QDC_ONLY_ACTIVE_PATHS */, pathCount, modeCount)) return null;
+    paths = new Uint8Array(pathCount[0]! * 72); // DISPLAYCONFIG_PATH_INFO
+    status = await W.QueryDisplayConfig(2, pathCount, paths, modeCount, new Uint8Array(modeCount[0]! * 64), null);
+  } while (status === 122 /* ERROR_INSUFFICIENT_BUFFER: the paths changed in between */);
+  if (status) return null;
+  const view = new DataView(paths.buffer);
+  let shown = false;
+  let builtIn = false;
+  for (let i = 0; i < pathCount[0]!; i++) {
+    // DISPLAYCONFIG_SOURCE_DEVICE_NAME: header (type, size, source adapter LUID + id), GDI device name.
+    const name = new Uint8Array(84);
+    const header = new DataView(name.buffer);
+    header.setUint32(0, 1 /* DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME */, true);
+    header.setUint32(4, name.length, true);
+    name.set(paths.subarray(i * 72, i * 72 + 12), 8);
+    if ((await W.DisplayConfigGetDeviceInfo(name)) || wideIn(name, 20, 32) !== device) continue;
+    shown = true;
+    if (BUILT_IN_OUTPUTS.has(view.getUint32(i * 72 + 36, true))) builtIn = true;
+  }
+  return shown ? { source: builtIn ? "panel" : "ddc", monitor } : null;
+}
+
+/** The DDC/CI monitors showing `monitor` (PHYSICAL_MONITOR: HANDLE + WCHAR[128], packed). */
+async function withDdc<T>(monitor: Pointer, fn: (handles: bigint[]) => Promise<T>): Promise<T | null> {
   const D = ddcWorker();
   const count = new Uint32Array(1);
   if (!(await D.GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, count)) || !count[0]) return null;
@@ -196,15 +258,21 @@ async function withDdc<T>(fn: (handles: bigint[]) => Promise<T>): Promise<T | nu
   }
 }
 
+/** DDC/CI (VESA): the monitor takes no command for 50 ms after a set; one sent sooner fails (measured: a read or set right after a set). */
+const DDC_SET_PAUSE_MS = 50;
+let ddcSetAt = -Infinity;
+
 async function ddcRange(handle: bigint) {
+  const wait = ddcSetAt + DDC_SET_PAUSE_MS - performance.now();
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
   const v = new Uint32Array(3);
   const at = (i: number) => new Uint8Array(v.buffer, i * 4, 4);
   if (!(await ddcWorker().GetMonitorBrightness(handle, at(0), at(1), at(2))) || v[2]! <= v[0]!) return null;
   return { min: v[0]!, current: v[1]!, max: v[2]! };
 }
 
-function readDdc(): Promise<number | null> {
-  return withDdc(async (handles) => {
+function readDdc(monitor: Pointer): Promise<number | null> {
+  return withDdc(monitor, async (handles) => {
     for (const handle of handles) {
       const range = await ddcRange(handle);
       if (range) return Math.round(((range.current - range.min) / (range.max - range.min)) * 100);
@@ -213,13 +281,15 @@ function readDdc(): Promise<number | null> {
   });
 }
 
-async function setDdc(level: number): Promise<boolean> {
+async function setDdc(monitor: Pointer, level: number): Promise<boolean> {
   return (
-    (await withDdc(async (handles) => {
+    (await withDdc(monitor, async (handles) => {
       let ok = false;
       for (const handle of handles) {
         const range = await ddcRange(handle);
-        if (range && (await ddcWorker().SetMonitorBrightness(handle, Math.round(range.min + (level / 100) * (range.max - range.min))))) ok = true;
+        if (!range) continue;
+        if (await ddcWorker().SetMonitorBrightness(handle, Math.round(range.min + (level / 100) * (range.max - range.min)))) ok = true;
+        ddcSetAt = performance.now();
       }
       return ok;
     })) ?? false
@@ -238,13 +308,13 @@ function inTurn<T>(work: () => Promise<T>, fallback: T): Promise<T> {
   return next;
 }
 
-/** Brightness (0..100) of the built-in panel, else of the primary DDC/CI monitor; null when neither answers. */
+/** Brightness (0..100) of the display the bar is on; null when it has no brightness control or does not answer. */
 export function readBrightness(): Promise<Brightness | null> {
   return inTurn(async (): Promise<Brightness | null> => {
-    const panel = await readPanel();
-    if (panel !== null) return { source: "panel", level: panel };
-    const ddc = await readDdc();
-    return ddc === null ? null : { source: "ddc", level: ddc };
+    const display = await barDisplay();
+    if (!display) return null;
+    const level = display.source === "panel" ? await readPanel() : await readDdc(display.monitor);
+    return level === null ? null : { source: display.source, level };
   }, null);
 }
 
@@ -265,9 +335,12 @@ export function setBrightness(source: BrightnessSource, level: number): Promise<
   const request: SetRequest = {
     source,
     level: value,
-    done: inTurn(() => {
+    done: inTurn(async () => {
       waitingSet = null;
-      return request.source === "panel" ? setPanel(request.level) : setDdc(request.level);
+      // The bar moved to a display with another control since `source` was read: never set the wrong screen.
+      const display = await barDisplay();
+      if (display?.source !== request.source) return false;
+      return display.source === "panel" ? setPanel(request.level) : setDdc(display.monitor, request.level);
     }, false),
   };
   waitingSet = request;
@@ -285,10 +358,6 @@ function regDword(name: string): number | null {
   return advapi32.symbols.RegGetValueW(HKCU, PERSONALIZE, Buffer.from(`${name}\0`, "utf16le"), 0x10 /* RRF_RT_REG_DWORD */, null, new Uint8Array(data.buffer), new Uint8Array(size.buffer)) === 0 ? data[0]! : null;
 }
 
-/** Settings > Personalization > Colors "Transparency effects": off makes the taskbar solid. */
-export function readTransparency(): boolean {
-  return (regDword("EnableTransparency") ?? 1) !== 0;
-}
 
 /** Whether apps and Windows (taskbar, Start) use the light theme. */
 export function readTheme(): { appsLight: boolean; systemLight: boolean } {
@@ -349,13 +418,33 @@ export function toggleTouchKeyboard(): boolean {
 
 // ---------- Recycle Bin ----------
 
-/** Items and bytes in the Recycle Bin of every drive (SHQueryRecycleBinW, as Explorer). */
-export function recycleBinInfo(): { items: number; bytes: number } | null {
-  const info = new Uint8Array(24); // SHQUERYRBINFO: cbSize, then two 8-aligned __int64
+export type RecycleBinInfo = { items: number; bytes: number } | null;
+
+/** SHQUERYRBINFO: cbSize, then two 8-aligned __int64. */
+function recycleQuery() {
+  const info = new Uint8Array(24);
+  new DataView(info.buffer).setUint32(0, 24, true);
+  return info;
+}
+function recycleAnswer(hr: number, info: Uint8Array): RecycleBinInfo {
+  if (hr !== 0) return null;
   const view = new DataView(info.buffer);
-  view.setUint32(0, 24, true);
-  if (shell32.symbols.SHQueryRecycleBinW(null, info) !== 0) return null;
   return { bytes: Number(view.getBigInt64(8, true)), items: Number(view.getBigInt64(16, true)) };
+}
+
+/** Items and bytes in the Recycle Bin of every drive (SHQueryRecycleBinW, as Explorer). */
+export function recycleBinInfo(): RecycleBinInfo {
+  const info = recycleQuery();
+  return recycleAnswer(shell32.symbols.SHQueryRecycleBinW(null, info), info);
+}
+
+/** SHQueryRecycleBinW walks every item in the bin (25-140 ms seen): on an async FFI worker. */
+const recycleWorker = worker(() => openPluginLibrary("shell32.dll", { SHQueryRecycleBinW: { args: ["ptr", "buffer"], returns: "i32", async: true } }, "windows-bar").symbols);
+
+/** recycleBinInfo without holding the JS thread. */
+export async function recycleBinInfoAsync(): Promise<RecycleBinInfo> {
+  const info = recycleQuery();
+  return recycleAnswer(Number(await recycleWorker().SHQueryRecycleBinW(null, info)), info);
 }
 
 /** Roots of the fixed drives ("C:\\"), the ones that keep a Recycle Bin folder. */

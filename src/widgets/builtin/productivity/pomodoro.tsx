@@ -165,7 +165,6 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
     const a = actions.get(toRaw(state));
     const left = preview && !state.running ? 17 * 60_000 + 42_000 : state.running ? state.endsAt - state.now : state.left;
     const progress = state.total ? 1 - left / state.total : 0;
-    const size = Math.min(30, ui.tile.control);
     const round = (state.round % 100) + (state.phase === "focus" ? 1 : 0);
       const tip = () => [
         t("widgets.productivity.pomodoro.roundOf", { p0: PHASE_LABEL[state.phase], round, rounds: ctx.config.rounds }),
@@ -176,7 +175,7 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       return (
         <HoverTip id={`tip:${ctx.instanceId}`} tip={tip} disabled={preview}>
           <Tile onClick={a?.toggle} background={flashBackground(state)} padding={{ left: 8, right: 8 }} style={{ minWidth: ui.tile.height >= 46 ? 160 : 150 }}>
-            <Ring value={progress} size={size} color={phaseColor(state.phase)} label={String(round)} />
+            <Ring value={progress} color={phaseColor(state.phase)} label={String(round)} />
             <Stack label={state.running || state.left !== state.total ? PHASE_LABEL[state.phase] : t("widgets.productivity.pomodoro.ready", { p0: PHASE_LABEL[state.phase] })} value={clock(left)} />
           <RoundButton size={button} onClick={() => a?.skip()}>
             {glyphs.next(Math.round(button / 2))}

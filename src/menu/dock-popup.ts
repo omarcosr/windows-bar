@@ -1,5 +1,7 @@
 import type { AppHandle, ScreenInfo, SizeEvent } from "@tarve/core";
 import { DockWindow } from "../native/dock-window";
+import { windowRect } from "../native/win32";
+import { dockEdge } from "../services/taskbar-prefs";
 import { createPopup } from "./popup";
 
 /** Logical px between the dock and a popup beside it. */
@@ -11,6 +13,14 @@ interface Rect {
   width: number;
   height: number;
 }
+
+/** The side of a box its content lies against (flex `justify`): its start, middle or end. */
+export type Lean = "start" | "center" | "end";
+const LEANS: readonly [Lean, number][] = [
+  ["start", 0],
+  ["center", 0.5],
+  ["end", 1],
+];
 
 /**
  * The monitor point `p` is on (the primary one when it is on none or unknown): its scale and the
@@ -27,7 +37,8 @@ export function monitorAt(screens: ScreenInfo[], p: { x: number; y: number } | n
 /**
  * A popup window the size of its surface (node `surface`), on the monitor under the pointer (or the
  * point it was opened at), beside the dock: centred on `center` (along the dock, physical px), or
- * on that point, unless `at` places it elsewhere. It follows its surface's size while shown.
+ * on that point, unless `at` places it elsewhere. It follows its surface's size while shown, unless
+ * it keeps a room (`extent`).
  */
 export function createDockPopup(
   surface: string,
@@ -37,34 +48,131 @@ export function createDockPopup(
     fallback?: number;
     center?: (area: Rect) => number | null;
     at?: (width: number, height: number, gap: number, area: Rect) => { x: number; y: number } | null;
+    /** Fades in and out whatever config.fadePopups says, unless the look moves nothing (createPopup). */
+    fade?: boolean;
+    /**
+     * How far its surface ever reaches from the dock (logical px), across a bottom or top one, or
+     * along a side one: its window then keeps that room as wide as the surface, from the opening on,
+     * and never moves or resizes while the surface grows or shrinks in it (Windows would show the
+     * frame drawn before at the window's new place for a frame). `fit` tells it what the surface takes
+     * of it; the rest lets the pointer through.
+     */
+    extent?: () => number;
+    /**
+     * With an `extent`: where the surface's frame goes in the room (logical px): from its start across
+     * the dock (`x`), and from the room's top beside a side dock (`y`, else 0); and the side of the
+     * frame the surface lies against while its height moves (`lean`), the one that stays still on screen.
+     */
+    shifted?: (offset: { x: number; y: number; lean: Lean }) => void;
   } = {},
 ) {
-  const popup = createPopup();
+  const popup = createPopup({ fade: options.fade });
   let handle: AppHandle | undefined;
   /** The surface's border box, logical px. */
   let size = { width: 0, height: 0 };
   let scale = 1;
   let area: Rect = { x: 0, y: 0, width: 1920, height: 1080 };
   let pointer = 0;
+  /** Where along the dock it was last centred (physical px). */
+  let along = 0;
   /** Counts the surface's size events: one during a measure is at least as new as its answer. */
   let sizes = 0;
   let shown = false;
   let bounds: Rect | null = null;
   /** The last placement sent, so a re-render that changes nothing does not move the window again. */
   let placed = "";
+  /** What the surface takes of the room (`fit`, logical px): its height at rest, the span its frame keeps until then, and its height now; null: not told yet. */
+  let taken: { rest: number; span: number; now: number } | null = null;
+  let offset: { x: number; y: number; lean: Lean } = { x: 0, y: 0, lean: "end" };
+  /**
+   * Beside a side dock, how the surface lies in the room since it was told its height: the share of
+   * its height above the point of it that stays still while its height moves (`lean`), where that
+   * point is (`at`, physical px from the room's top), and its height at rest then (physical px).
+   */
+  let lie: { lean: number; at: number; rest: number } | null = null;
+
+  const clamp = (v: number, low: number, high: number) => Math.max(low, Math.min(high, v));
+
+  /**
+   * Beside a side dock: the top of a frame `span` high in the room (physical px) and the side of it
+   * the surface lies against. Told its height, the surface lies centred on its tile as far as the
+   * room allows. As its height at rest changes, of its top, middle and bottom the one that stays
+   * still is the one that brings it nearest that place with the frame inside the room: it is never
+   * cut or shifted on its way, and rests there or near.
+   */
+  const beside = (span: number): { top: number; lean: Lean } => {
+    const room = bounds!.height;
+    const tile = along - bounds!.y;
+    const ideal = (height: number) => clamp(tile - height / 2, 0, Math.max(0, room - height));
+    if (!taken) return { top: ideal(span), lean: "center" };
+    const rest = taken.rest * scale;
+    if (!lie) lie = { lean: 0.5, at: ideal(rest) + rest / 2, rest };
+    else if (lie.rest !== rest) {
+      const now = taken.now * scale;
+      const top = lie.at - now * lie.lean;
+      const inside = (k: number) => top + (now - span) * k >= -0.5 && top + now * k + span * (1 - k) <= room + 0.5;
+      const off = (k: number) => Math.abs(top + (now - rest) * k - ideal(rest)) + (inside(k) ? 0 : room);
+      const lean = LEANS.reduce((best, [, k]) => (off(k) < off(best) ? k : best), lie.lean);
+      lie = { lean, at: top + now * lean, rest };
+    }
+    const { lean, at } = lie;
+    return { top: clamp(at - span * lean, 0, Math.max(0, room - span)), lean: LEANS.find(([, k]) => k === lean)![0] };
+  };
+
+  /**
+   * The surface where `taken` puts it in the room: centred on its tile across a bottom or top dock,
+   * against the bar's side of the room (its end above a bottom dock, its start below a top one);
+   * beside a side dock against the bar, where `beside` puts it. Only that part of the room shows and
+   * takes the pointer.
+   */
+  const fitted = () => {
+    if (!bounds || !options.extent) return;
+    const edge = dockEdge();
+    // Another panel mounts before it shows: its tile's, already.
+    along = options.center?.(area) ?? pointer;
+    const width = size.width * scale;
+    // Before it tells, the surface's size as measured for the opening.
+    const span = (taken?.span ?? size.height) * scale;
+    if (!span || !width) return popup.shape(null);
+    const across = edge === "bottom" || edge === "top";
+    let left: number;
+    let top: number;
+    let lean: Lean;
+    if (across) {
+      left = clamp(along - bounds.x - width / 2, 0, Math.max(0, bounds.width - width));
+      top = edge === "top" ? 0 : bounds.height - span;
+      lean = edge === "top" ? "start" : "end";
+    } else {
+      left = edge === "left" ? 0 : Math.max(0, bounds.width - width);
+      ({ top, lean } = beside(span));
+    }
+    const shift = { x: left / scale, y: across ? 0 : top / scale, lean };
+    if (shift.x !== offset.x || shift.y !== offset.y || shift.lean !== offset.lean) options.shifted?.((offset = shift));
+    // Until it tells, the whole depth: nothing of a content not yet measured is cut.
+    popup.shape(taken ? { left, top, right: left + width, bottom: top + span } : { left, top: 0, right: left + width, bottom: bounds.height });
+  };
 
   const place = () => {
     if (!handle || !size.width) return;
-    const width = Math.ceil(size.width * scale);
-    const height = Math.ceil(size.height * scale);
     const gap = Math.round(GAP * scale);
-    const { x, y } =
-      options.at?.(width, height, gap, area) ?? DockWindow.placePopup(width, height, gap, area, options.center?.(area) ?? pointer, options.fallback);
+    const width = Math.ceil(size.width * scale);
+    let height = Math.ceil(size.height * scale);
+    if (options.extent) {
+      const edge = dockEdge();
+      const reach = Math.ceil(options.extent() * scale);
+      height = edge === "bottom" || edge === "top" ? reach : Math.min(reach, area.height - 2 * gap);
+    }
+    along = options.center?.(area) ?? pointer;
+    const { x, y } = options.at?.(width, height, gap, area) ?? DockWindow.placePopup(width, height, gap, area, along, options.fallback);
     const key = `${x},${y},${width},${height},${scale}`;
-    if (key === placed) return;
+    if (key === placed) return fitted();
     placed = key;
+    // Another room (another tile, monitor or edge): the surface lies on its tile there anew.
+    if (bounds?.x !== x || bounds.y !== y || bounds.width !== width || bounds.height !== height) lie = null;
     bounds = { x, y, width, height };
-    popup.place(bounds, scale);
+    // The room changes as it opens (hidden), and while shown only with its surface's width: hidden then until drawn at its new size.
+    popup.place(bounds, scale, !!options.extent);
+    fitted();
   };
 
   return {
@@ -74,6 +182,10 @@ export function createDockPopup(
     },
     get shown() {
       return shown;
+    },
+    /** On screen: shown, or fading out after a close. */
+    get visible() {
+      return popup.visible;
     },
     get scale() {
       return scale;
@@ -111,6 +223,21 @@ export function createDockPopup(
       if (box && sizes === seen) size = { width: box.borderWidth, height: box.borderHeight };
       return true;
     },
+    /**
+     * The longest surface (logical px) that fits beside the dock on the monitor `locate` found, with
+     * the gap to the dock and to the screen's far edge: above a bottom dock, below a top one, the
+     * whole height beside a side one.
+     */
+    room() {
+      const gap = 2 * GAP * scale;
+      const hwnd = DockWindow.handle();
+      const dock = hwnd ? windowRect(hwnd) : null;
+      const edge = dockEdge();
+      let px = area.height - gap;
+      if (edge === "bottom") px = (dock ? dock.top : area.y + area.height - (options.fallback ?? 56) * scale) - area.y - gap;
+      else if (edge === "top") px = area.y + area.height - (dock ? dock.bottom : area.y + (options.fallback ?? 56) * scale) - gap;
+      return Math.max(0, Math.floor(px / scale));
+    },
     /** The surface's onSize. */
     resized({ borderBox }: SizeEvent) {
       sizes++;
@@ -118,15 +245,48 @@ export function createDockPopup(
       if (shown) place();
     },
     place,
-    show(how?: { activate?: boolean }) {
+    /**
+     * With an `extent`: what the surface takes of the room (logical px; null: not known yet): its
+     * height at `rest`, the `span` its frame keeps until then, which covers it now and wherever it
+     * moves to (only that part takes the pointer, from before the move starts), and its height `now`.
+     * Null: another content (an opening, another panel), which lies on its tile anew.
+     */
+    fit(take: { rest: number; span: number; now: number } | null) {
+      if (!take) lie = null;
+      taken = take;
+      fitted();
+    },
+    /** `visible`: called once its content is on screen, with how long the window takes from then to its place (createPopup). */
+    show(how?: { activate?: boolean }, visible?: (settleMs: number) => void) {
       shown = true;
       place();
-      popup.show(how);
+      popup.show(how, visible);
+    },
+    /**
+     * With an `extent`: another content of `width` (logical px) is about to take the surface: where it
+     * goes is set before it is drawn (its tile's), and the room's whole depth there shows until it
+     * tells the span it takes (`fit`).
+     */
+    expect(width: number) {
+      size = { width, height: size.height };
+      taken = null;
+      lie = null;
+      fitted();
     },
     hide() {
       shown = false;
       placed = "";
       popup.hide();
+    },
+    /** A close fading out stops where it is (createPopup.hold). */
+    hold: () => popup.hold(),
+    /** It takes the presses on its surface, without activating, and lets the rest through (`on`), or is as before (createPopup.absorb). */
+    absorb: (on: boolean) => popup.absorb(on),
+    /** Lets it go at once and fades it out (createPopup.close, its frames from `clock`); `done` once it is hidden. */
+    close(done?: () => void, clock?: AppHandle) {
+      shown = false;
+      placed = "";
+      popup.close(done, clock);
     },
     /** Whether the pointer is on its surface while shown. */
     pointerOver: () => shown && popup.pointerOver(),

@@ -5,15 +5,18 @@ import {
   ABS_ALWAYSONTOP,
   ABS_AUTOHIDE,
   cursorPos,
+  enableWindow,
   explorerTray,
   fullscreenAppActive,
   isWindowVisible,
   setTaskbarState,
+  setTaskbarStateAsync,
   showWindow,
   showWindowAsync,
   showWindowOffThread,
   foregroundWindow,
   exePathOf,
+  taskbarStateAsync,
   windowClass,
   windowPid,
   SW_HIDE,
@@ -22,7 +25,8 @@ import {
   type HWND,
 } from "./win32";
 import { join } from "node:path";
-import { existsSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
+import { dropTaskbarState, readTaskbarState, writeTaskbarState } from "./taskbar-snapshot";
 import { configDir } from "../config";
 import { exitApp, onExit } from "../services/exit";
 import { onShellEvent, type ShellEvent } from "./shell-events";
@@ -88,25 +92,72 @@ export interface DockWindowOptions {
   edge: TaskbarEdge;
 }
 
-/** Explorer's taskbar while the dock hides it, and the state to give back (null until the snapshot is read). */
+/** Explorer's taskbar while the dock hides it, and the state to give it back. */
 interface HiddenTaskbar {
   hwnd: HWND;
+  /**
+   * Its state from before (ABS_* bits), once known and handed over: kept in the snapshot or told the
+   * watchdog (#hideTaskbar). Null until then, and Windows' taskbar is not hidden while it is.
+   */
   state: number | null;
-  /** Given back by #restoreTaskbarNow: the calls still queued for it do nothing. */
+  /** Given back (#restoreTaskbar, #restoreTaskbarNow): the calls still queued for it do nothing. */
   restored: boolean;
 }
 
-/** The taskbar state before the dock first hid it, kept until it is given back (the watchdog reads it too). */
+/**
+ * The taskbar state from before the dock hid it (taskbar-snapshot.ts), kept until it is given back
+ * and seen to hold. The next dock and the watchdog read it too; the watchdog drops it after the
+ * dock's exit.
+ */
 const SNAPSHOT = join(configDir, "taskbar-state.json");
 
-function readSnapshot(): number {
-  const state = Number(readFileSync(SNAPSHOT, "utf8"));
-  if (!Number.isInteger(state) || state < 0 || state > 3) throw new Error("Invalid taskbar state snapshot");
-  return state;
-}
+/**
+ * How long Explorer's taskbar must hold the state given back before it counts as taken (#settle):
+ * Explorer may hide it once more a moment after auto-hide goes off, later on a busy machine.
+ */
+const SETTLE_MS = 1000;
+/** How long a restore tries before it gives up (the watchdog goes on after an exit). */
+const SETTLE_LIMIT_MS = 4000;
+/**
+ * How long a quit keeps the dock drawn for Windows' taskbar to come back on screen beneath or beside
+ * it (close(), the exit handler), so the edge is never left with neither: Explorer shows it ~270 ms
+ * after the restore (measured). One slower, or not running, is not waited for: the dock goes, and
+ * the taskbar comes when Explorer gets to it.
+ */
+const CLOSE_WAIT_MS = 1000;
+/**
+ * How long Windows' taskbar stays shown with no watchdog alive before one is tried again: what keeps
+ * one from starting passes within seconds (Explorer restarting, an older watchdog still restoring,
+ * which a launch waits 10 s for, see watchdog/src/main.rs).
+ */
+const HIDE_RETRY_MS = 10_000;
+/**
+ * How long a watchdog must stay alive to count as running. One that ends sooner failed as one that
+ * cannot start, and the next is tried after HIDE_RETRY_MS; one that ran longer (ended in Task Manager,
+ * a crash) is replaced at once. Either way, one start every 10 s at most.
+ */
+const WATCHDOG_ALIVE_MS = 10_000;
+
+/**
+ * The built exe, which the watchdog starts again when it crashed after running a minute: a quicker
+ * crash would only come again. `bun src/main.tsx` and `tarve dev` are not started again.
+ */
+const RELAUNCH = /\\bun(\.exe)?$/i.test(process.execPath) ? undefined : { exe: process.execPath, afterMs: 60_000 };
 
 /** ABS_* bits, as the snapshot and the watchdog keep the state, the way app.setTaskbarState takes them. */
 const stateOf = (bits: number) => ({ autoHide: !!(bits & ABS_AUTOHIDE), alwaysOnTop: !!(bits & ABS_ALWAYSONTOP) });
+
+/** Explorer's taskbar `hwnd` shows: visible and, unless `state` auto-hides it (it then slides off), inside its monitor. */
+function taskbarShown(hwnd: HWND, state: number) {
+  if (!isWindowVisible(hwnd)) return false;
+  if (state & ABS_AUTOHIDE) return true;
+  const r = windowRect(hwnd);
+  const m = monitorOf(hwnd).monitor;
+  return r.right > r.left && r.bottom > r.top && r.left >= m.left && r.top >= m.top && r.right <= m.right && r.bottom <= m.bottom;
+}
+
+/** A request to Explorer that the dock's own close turned away (DockWindow.close): its operation ends there, unlogged. */
+const TURNED_AWAY = new Error("Turned away by the dock's close");
 
 /** A popup's room: the work area of the dock's screen, physical px. */
 interface Area {
@@ -152,7 +203,19 @@ export class DockWindow {
   #offAppBar: () => void;
   #lostChecks = 0;
   #redock: ReturnType<typeof setTimeout> | undefined;
-  #watchdog = false;
+  /** The watchdog's start, under way or done (#armWatchdog); null until one is tried, and after one failed or ended. */
+  #watchdog: Promise<typeof import("./watchdog") | null> | null = null;
+  /** native/watchdog.ts once loaded: whatever watchdog runs, it tells it the taskbar was given back. */
+  #watchdogs: typeof import("./watchdog") | null = null;
+  /** The pid of the watchdog started last, and when it was armed (performance.now). */
+  #watchdogPid = 0;
+  #watchdogArmedAt = 0;
+  /** In a run of watchdogs that could not start or ended right after, logged once (#watchdogFailed). */
+  #watchdogFailing = false;
+  /** A watchdog is armed: after the exit it checks the taskbar again and drops the snapshot. */
+  #armed = false;
+  /** The next try to hide the taskbar, left shown with no watchdog (#showWithoutWatchdog). */
+  #hideRetry: ReturnType<typeof setTimeout> | undefined;
   #disposed = false;
 
   private constructor(app: AppHandle, hwnd: HWND, options: DockWindowOptions) {
@@ -175,15 +238,19 @@ export class DockWindow {
       if (change === "fullscreenOpen" || change === "fullscreenClose") this.checkFullscreen();
     });
     if (DockWindow.#hidesTaskbar(options)) this.#hideTaskbar();
-    // Exiting without dispose() and settleTaskbar() first leaves no time for the queued calls.
+    // The watchdog also starts the dock again after a crash; a hide starts it otherwise. Not queued:
+    // the AppBar waits for nothing it does.
+    if (!this.#taskbar) void this.#armWatchdog();
+    // Exiting without dispose() and settleTaskbar() first leaves no time for the queued calls (an
+    // update's restart exits so): given back now, the window held until the taskbar is on screen.
     onExit(() => {
       this.dispose();
-      this.#restoreTaskbarNow();
+      this.#restoreTaskbarNow(true);
     });
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
       process.once(signal, () => {
         this.dispose();
-        // Explorer hides its taskbar again a moment after the restore (see settleTaskbar).
+        // The restore dispose() queued, once it holds (see #settle).
         void this.settleTaskbar().finally(() => exitApp(0));
       });
     }
@@ -497,7 +564,8 @@ export class DockWindow {
   }
 
   #appBar(edge: TaskbarEdge | null, options?: { size: number; overlap: number }) {
-    this.#place(() => this.#app.appBar(edge, options), true);
+    // Disposed, the strip was let go at once (#unreserve): a docking still queued must not take it again.
+    this.#place(() => (edge === null || !this.#disposed) && this.#app.appBar(edge, options), true);
   }
 
   #setBounds(bounds: { x: number; y: number; width: number; height: number; physical: true }) {
@@ -517,12 +585,18 @@ export class DockWindow {
 
   #reservedEdge: TaskbarEdge = "bottom";
 
+  /**
+   * Lets go of the strip. Disposed (a quit, an exit, an update's restart), at once, ahead of any
+   * taskbar call still queued: the exit's hold waits for Windows' taskbar, and both strips stayed
+   * reserved meanwhile.
+   */
   #unreserve() {
-    if (this.#reserved <= 0) return;
+    if (this.#reserved <= 0 && !(this.#disposed && this.#placesQueued)) return;
     this.#reserved = -1;
     this.#dockPending = false;
     clearTimeout(this.#redock);
-    this.#appBar(null);
+    if (this.#disposed) this.#app.appBar(null);
+    else this.#appBar(null);
   }
 
   /** Runs `op` after the operations queued before it (see #explorer); a failure is logged. */
@@ -530,7 +604,7 @@ export class DockWindow {
     this.#queued++;
     this.#explorer = this.#explorer
       .then(op)
-      .catch((error) => console.error("[dock] taskbar", error))
+      .catch((error) => void (error !== TURNED_AWAY && console.error("[dock] taskbar", error)))
       .finally(() => {
         this.#queued--;
       });
@@ -540,74 +614,237 @@ export class DockWindow {
     if (this.#taskbar) return;
     const tray = explorerTray();
     if (!tray) return;
-    // Exclusive creation preserves the first clean snapshot across crashes/restarts: one already
-    // there is the state to give back.
-    const taskbar: HiddenTaskbar = { hwnd: tray, state: existsSync(SNAPSHOT) ? readSnapshot() : null, restored: false };
+    clearTimeout(this.#hideRetry);
+    const taskbar: HiddenTaskbar = { hwnd: tray, state: null, restored: false };
     this.#taskbar = taskbar;
     this.#unrestored.add(taskbar);
     this.#enqueue(async () => {
-      const current = taskbar.state === null ? await this.#taskbarState() : null;
-      if (taskbar.restored) return;
-      try {
-        // Written here also when it was read above: a restore queued before this hide removes it.
-        writeFileSync(SNAPSHOT, String(taskbar.state ?? current), { flag: "wx" });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      // Armed first: from then on no older dock's watchdog gives the taskbar back or touches the
+      // snapshot, which this reads and writes next.
+      const watchdog = await this.#armWatchdog();
+      // Given back since: the restore queued after this finds nothing changed.
+      if (this.#taskbar !== taskbar) return;
+      if (!watchdog) return this.#showWithoutWatchdog();
+      const state = await this.#stateFound(taskbar);
+      if (this.#taskbar !== taskbar) return;
+      // Handed over before anything changes: on disk for the next dock, and in the watchdog's memory,
+      // which a full disk cannot keep it from.
+      const kept = writeTaskbarState(SNAPSHOT, state);
+      if (!watchdog.taskbarHidden(state) && !kept) {
+        // Or it would give back a state it does not know after the exit.
+        watchdog.taskbarRestored();
+        console.error("[dock] Windows' taskbar is left shown: neither the disk nor the watchdog took its state");
+        this.#taskbar = null;
+        this.#unrestored.delete(taskbar);
+        void this.layout();
+        return;
       }
-      taskbar.state = readSnapshot();
-      await this.#startWatchdog();
-      if (!taskbar.restored) await this.#setTaskbarState(stateOf(this.#hiddenState(taskbar)));
+      taskbar.state = state;
+      await this.#setTaskbarState(stateOf(this.#hiddenState(state)));
       // Async: a plain ShowWindow on Explorer's window waits for its busy thread (up to ~300 ms).
-      if (!taskbar.restored) showWindowAsync(taskbar.hwnd, SW_HIDE);
+      if (this.#taskbar === taskbar) showWindowAsync(taskbar.hwnd, SW_HIDE);
     });
   }
 
   /**
-   * A helper outside this process and its job that brings the taskbar back when the dock dies,
-   * even when it is killed, crashes or its job ends (native/watchdog.ts). Awaited before the
-   * taskbar is hidden: armed, it keeps an older dock's watchdog from restoring the taskbar after
-   * that. A failed start is logged, and tried again the next time the taskbar is hidden.
+   * No watchdog is alive to give Windows' taskbar back should the dock end (a kill, a crash): it is
+   * shown, and another is tried every HIDE_RETRY_MS (#retryHide).
    */
-  async #startWatchdog() {
-    if (this.#watchdog) return;
+  #showWithoutWatchdog() {
+    this.#restoreTaskbar();
+    void this.layout();
+    clearTimeout(this.#hideRetry);
+    this.#hideRetry = setTimeout(() => void this.#retryHide(), HIDE_RETRY_MS);
+  }
+
+  /**
+   * Starts a watchdog again for the taskbar left shown with none, and hides the taskbar once it has
+   * stayed alive WATCHDOG_ALIVE_MS: hidden at once, a watchdog that always ends right after it starts
+   * would have it hidden and shown again at every try.
+   */
+  async #retryHide() {
+    if (this.#disposed || !DockWindow.#hidesTaskbar(this.#options)) return;
+    const watchdog = await this.#armWatchdog();
+    // Hidden since by a change of settings.
+    if (this.#disposed || this.#taskbar) return;
+    if (!watchdog) return this.#showWithoutWatchdog();
+    clearTimeout(this.#hideRetry);
+    // Ended before then, it clears this and tries again later (#watchdogEnded).
+    this.#hideRetry = setTimeout(
+      () => {
+        this.#watchdogFailing = false;
+        if (!this.#disposed && DockWindow.#hidesTaskbar(this.#options)) this.#hideTaskbar();
+      },
+      WATCHDOG_ALIVE_MS - (performance.now() - this.#watchdogArmedAt),
+    );
+  }
+
+  /**
+   * The state to give Windows' taskbar back. Hidden, a dock before this one hid it and nothing gave
+   * it back yet: the snapshot that dock left or, unknown, shown without auto-hide. Shown, it may be
+   * Explorer showing it in a dock's state (after a power cut, a kill then the Start key, Explorer
+   * back while the watchdog waits): a snapshot not given back yet wins while the taskbar auto-hides
+   * as a dock keeps it (#hiddenState). Otherwise it is its own: the user changed it since, or no
+   * dock hid it.
+   */
+  async #stateFound(taskbar: HiddenTaskbar) {
+    taskbar.hwnd = explorerTray() ?? taskbar.hwnd;
+    const kept = readTaskbarState(SNAPSHOT);
+    if (!isWindowVisible(taskbar.hwnd)) return kept ?? 0;
+    const own = await this.#taskbarState();
+    return kept !== null && (own & ABS_AUTOHIDE) === (this.#hiddenState(kept) & ABS_AUTOHIDE) ? kept : own;
+  }
+
+  /**
+   * A helper outside this process and its job that gives the taskbar back after the dock ends,
+   * however it ends (an exit, a kill, a crash, its job ending), and starts the dock again after a
+   * crash (native/watchdog.ts). Resolves with it once it is armed: from then on no older dock's
+   * watchdog gives the taskbar back. A failed start is logged (#watchdogFailed) and resolves null;
+   * it is tried again the next time the taskbar is to be hidden. One that ends while the dock runs
+   * is started again (#watchdogEnded).
+   */
+  async #armWatchdog() {
+    const start = (this.#watchdog ??= this.#launchWatchdog());
+    const watchdog = await start;
+    if (watchdog) this.#armed = true;
+    else if (this.#watchdog === start) this.#watchdog = null;
+    return watchdog;
+  }
+
+  async #launchWatchdog() {
     try {
       // Left by the PowerShell watchdog of earlier versions.
       rmSync(join(configDir, "restore-taskbar.ps1"), { force: true });
-      // Loaded here: the helper is a build output, needed only once the dock hides the taskbar.
-      const { startWatchdog } = await import("./watchdog");
-      await startWatchdog(join(configDir, "watchdog"), this.#hwnd, SNAPSHOT);
-      this.#watchdog = true;
+      // Loaded here: the helper is a build output, and without it only the watchdog fails.
+      const watchdog = (this.#watchdogs = await import("./watchdog"));
+      const pid = await watchdog.startWatchdog(join(configDir, "watchdog"), this.#hwnd, SNAPSHOT, RELAUNCH);
+      this.#watchdogPid = pid;
+      this.#watchdogArmedAt = performance.now();
+      watchdog.watchdogEnded(pid).then(
+        () => this.#watchdogEnded(pid),
+        (error: unknown) => console.error("[dock] watchdog", error),
+      );
+      return watchdog;
     } catch (error) {
-      console.error("[dock] watchdog", error);
+      this.#watchdogFailed(error);
+      return null;
     }
   }
 
+  /**
+   * The armed watchdog ended while the dock runs. After a run (ended in Task Manager, a crash),
+   * another is started at once. Ended right after it started, it failed as one that cannot start,
+   * and another would end as fast: Windows' taskbar is shown until one stays alive
+   * (#showWithoutWatchdog).
+   */
+  #watchdogEnded(pid: number) {
+    if (this.#disposed || pid !== this.#watchdogPid) return;
+    this.#watchdog = null;
+    this.#armed = false;
+    if (performance.now() - this.#watchdogArmedAt < WATCHDOG_ALIVE_MS) {
+      this.#watchdogFailed(new Error("The watchdog ended right after it started"));
+      if (DockWindow.#hidesTaskbar(this.#options)) this.#showWithoutWatchdog();
+      return;
+    }
+    this.#watchdogFailing = false;
+    console.error("[dock] the watchdog ended: another is started");
+    void this.#armWatchdog().then((watchdog) => {
+      if (!watchdog && this.#taskbar && !this.#disposed) this.#showWithoutWatchdog();
+    });
+  }
+
+  /** A watchdog could not start, or ended right after: logged once for a run of them, until one stays alive. */
+  #watchdogFailed(error: unknown) {
+    if (!this.#watchdogFailing) console.error("[dock] watchdog", error);
+    this.#watchdogFailing = true;
+  }
+
+  /**
+   * Gives the taskbar back after every call queued before it and, once it holds (#settle), lets the
+   * watchdog know and drops the snapshot. Quitting, with a watchdog armed, both stay: the watchdog
+   * checks the taskbar again once this process has ended, when nothing here can hide it any more
+   * (nor a call Tarve still runs, see #setTurnedAway), and drops the snapshot then.
+   */
   #restoreTaskbar() {
     const taskbar = this.#taskbar;
     if (!taskbar) return;
     this.#taskbar = null;
     this.#enqueue(async () => {
-      if (taskbar.restored) return;
-      // Null: the hide ended before changing anything (see #hideTaskbar).
-      if (taskbar.state !== null) {
-        // Disposed, the dock is quitting: its window may have closed, and Tarve answers no request then.
-        if (this.#disposed) setTaskbarState(taskbar.state);
-        else await this.#setTaskbarState(stateOf(taskbar.state));
-        // A plain ShowWindow, on a worker: the snapshot goes once the taskbar is back.
-        await showWindowOffThread(taskbar.hwnd, SW_SHOWNA);
-        this.#restored = taskbar.hwnd;
-        rmSync(SNAPSHOT, { force: true });
+      try {
+        if (taskbar.restored) return;
+        // Null: the hide ended before changing anything (see #hideTaskbar).
+        if (taskbar.state !== null && (await this.#settle(taskbar)) && !this.#setTurnedAway && !(this.#disposed && this.#armed)) {
+          // Or the watchdog would give this state back after the exit, over one the user chose since.
+          this.#watchdogs?.taskbarRestored();
+          dropTaskbarState(SNAPSHOT);
+        }
+        taskbar.restored = true;
+        this.#unrestored.delete(taskbar);
+      } finally {
+        // Ended without seeing it on screen: a quit waits no longer.
+        this.#onScreen?.();
       }
-      taskbar.restored = true;
-      this.#unrestored.delete(taskbar);
     });
   }
 
   /**
-   * Gives the taskbar back before returning, with blocking calls: the session or the process ends
-   * right after, with no time for the queued ones.
+   * Gives `taskbar` its state back and shows it, until it holds them SETTLE_MS in a row: visible, on
+   * its monitor unless it auto-hides, and with that auto-hide as Explorer answers. Explorer hides its
+   * taskbar once more a moment after auto-hide goes off (measured: within 150 ms), later on a busy
+   * machine. True once it held, false after SETTLE_LIMIT_MS.
    */
-  #restoreTaskbarNow() {
+  async #settle(taskbar: HiddenTaskbar) {
+    const state = taskbar.state!;
+    const until = performance.now() + SETTLE_LIMIT_MS;
+    let since = -1;
+    while (performance.now() < until) {
+      const tray = explorerTray();
+      const autoHide = tray ? await this.#readTaskbarState() : null;
+      if (tray && autoHide !== null && (autoHide & ABS_AUTOHIDE) === (state & ABS_AUTOHIDE) && taskbarShown(tray, state)) {
+        if (since < 0) {
+          since = performance.now();
+          this.#onScreen?.();
+        } else if (performance.now() - since >= SETTLE_MS) return true;
+      } else {
+        since = -1;
+        if (tray) {
+          taskbar.hwnd = tray;
+          if (autoHide !== null && (autoHide & ABS_AUTOHIDE) !== (state & ABS_AUTOHIDE)) await this.#writeTaskbarState(state);
+          // A plain ShowWindow, on a worker.
+          if (!isWindowVisible(tray)) await showWindowOffThread(tray, SW_SHOWNA);
+        }
+        // Explorer is not running: no taskbar to wait for.
+        else this.#onScreen?.();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  }
+
+  /**
+   * Explorer's taskbar state as ABS_* bits; null when Explorer does not answer. Disposed, the dock
+   * is quitting: its window may have closed, and Tarve answers no request then.
+   */
+  async #readTaskbarState(): Promise<number | null> {
+    if (this.#disposed) return taskbarStateAsync();
+    const state = await this.#app.taskbarState().catch((error: unknown) => this.#turnedAway(error));
+    return state.error ? null : (state.autoHide ? ABS_AUTOHIDE : 0) | (state.alwaysOnTop ? ABS_ALWAYSONTOP : 0);
+  }
+
+  async #writeTaskbarState(state: number) {
+    if (this.#disposed) await setTaskbarStateAsync(state);
+    else await this.#setTaskbarState(stateOf(state));
+  }
+
+  /**
+   * Gives the taskbar back before returning, with blocking calls: the session or the process ends
+   * right after, with no time for the queued ones nor to see this hold. An exit (`untilShown`) holds
+   * the process, and the dock's window drawn with it, until the taskbar is on screen or CLOSE_WAIT_MS
+   * passed (see close()); a session end does not wait for it. The snapshot stays: the watchdog gives
+   * the taskbar back once more after the exit and drops it then; with none, the next dock gives this
+   * state back.
+   */
+  #restoreTaskbarNow(untilShown = false) {
     this.#taskbar = null;
     const pending = [...this.#unrestored];
     this.#unrestored.clear();
@@ -617,29 +854,19 @@ export class DockWindow {
     if (!last || last.state === null) return;
     setTaskbarState(last.state);
     showWindow(last.hwnd, SW_SHOWNA);
-    this.#restored = last.hwnd;
-    // A call still running on a worker may reach Explorer after these: the snapshot stays for the
-    // watchdog, which gives the taskbar back once more after the exit.
-    if (!this.#queued) rmSync(SNAPSHOT, { force: true });
+    if (!untilShown) return;
+    for (const until = performance.now() + CLOSE_WAIT_MS; performance.now() < until; Bun.sleepSync(10)) {
+      const tray = explorerTray();
+      if (!tray || taskbarShown(tray, last.state)) return;
+    }
   }
 
-  /** Explorer's taskbar, just shown again by #restoreTaskbar. */
-  #restored: HWND | null = null;
-
   /**
-   * After quitting: Explorer hides its taskbar once more a moment after ABM_SETSTATE turns
-   * auto-hide off (measured: hidden again within 150 ms, then left hidden), so the restore is
-   * repeated until it holds. Call after dispose(), before the process exits.
+   * Done once the restore dispose() queued has ended, after the calls before it: the taskbar held
+   * (#settle), or the watchdog goes on after the exit. Call after dispose(), before the process exits.
    */
-  async settleTaskbar(ms = 900) {
-    // The restore dispose() queued, after the calls before it.
+  async settleTaskbar() {
     await this.#explorer;
-    const tray = this.#restored;
-    if (!tray) return;
-    for (let waited = 0; waited < ms; waited += 50) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      if (!isWindowVisible(tray)) await showWindowOffThread(tray, SW_SHOWNA);
-    }
   }
 
   /**
@@ -725,26 +952,46 @@ export class DockWindow {
   }
 
   /**
-   * The state the hidden taskbar is kept in: auto-hide at the bottom, so the dock's own AppBar
-   * takes the strip; elsewhere Windows ignores auto-hide (Settings says so too), so there it stays
-   * in the user's state without auto-hide and keeps its strip, which the dock covers.
+   * The state the hidden taskbar is kept in, whose state from before is `state`: auto-hide at the
+   * bottom, so the dock's own AppBar takes the strip; elsewhere Windows ignores auto-hide (Settings
+   * says so too), so there it stays in the user's state without auto-hide and keeps its strip, which
+   * the dock covers.
    */
-  #hiddenState(taskbar: HiddenTaskbar) {
-    const state = taskbar.state ?? 0;
+  #hiddenState(state: number) {
     return this.#options.edge === "bottom" ? ABS_AUTOHIDE : state & ~ABS_AUTOHIDE;
   }
 
   /** Explorer's taskbar state as ABS_* bits; with no answer from the shell, both off (as SHAppBarMessage's 0). */
   async #taskbarState() {
-    const state = await this.#app.taskbarState();
+    const state = await this.#app.taskbarState().catch((error: unknown) => this.#turnedAway(error));
     if (state.error) console.error("[dock] taskbar state", state.error);
     return (state.autoHide ? ABS_AUTOHIDE : 0) | (state.alwaysOnTop ? ABS_ALWAYSONTOP : 0);
   }
 
+  /**
+   * An app.setTaskbarState the app's close turned away ("Native window closed"). Tarve runs it on a
+   * native thread of its own, which the close does not stop: it may still reach Explorer after the
+   * restore, so the snapshot stays for the watchdog, which gives the taskbar back after the exit.
+   */
+  #setTurnedAway = false;
+
   /** Sets Explorer's taskbar state; Tarve leaves it alone when it already is so. */
   async #setTaskbarState(state: { autoHide: boolean; alwaysOnTop?: boolean }) {
-    const answer = await this.#app.setTaskbarState(state);
+    const answer = await this.#app.setTaskbarState(state).catch((error: unknown) => {
+      this.#setTurnedAway = true;
+      return this.#turnedAway(error);
+    });
     if (answer.error) console.error("[dock] taskbar state", answer.error);
+  }
+
+  /** close() was called: what Tarve turns away from then on, the close did. */
+  #closing = false;
+  /** A quit waiting for Windows' taskbar to show (close()): called once it is on screen, or the restore ended. */
+  #onScreen: (() => void) | undefined;
+
+  /** A request Tarve turned away: expected once the dock closes its app itself, a failure otherwise. */
+  #turnedAway(error: unknown): never {
+    throw this.#closing ? TURNED_AWAY : error;
   }
 
   /** Explorer shows the taskbar again on its own (Start menu, notifications, Explorer restart). */
@@ -759,16 +1006,20 @@ export class DockWindow {
     const request = (this.#rehideQueued = { taskbar, force });
     this.#enqueue(async () => {
       if (this.#rehideQueued === request) this.#rehideQueued = null;
-      // Given back since: the restore queued after this one does the rest.
-      if (this.#taskbar !== taskbar) return;
+      // Given back since: the restore queued after this one does the rest. Hidden only with its state
+      // handed over (#hideTaskbar).
+      const state = taskbar.state;
+      if (this.#taskbar !== taskbar || state === null) return;
       const tray = explorerTray();
       if (tray && tray !== taskbar.hwnd) taskbar.hwnd = tray;
       if (!tray || !(request.force || isWindowVisible(tray))) return;
-      await this.#startWatchdog();
+      const watchdog = await this.#armWatchdog();
+      if (!watchdog) return this.#showWithoutWatchdog();
+      watchdog.taskbarHidden(state);
       // ABM_SETSTATE makes Explorer lay its taskbar out again, which shows it once more: only the
       // auto-hide bit is given, which Tarve sets only when it differs, or the two keep answering
       // each other (26 rounds in 30 s while the widgets window opened).
-      await this.#setTaskbarState({ autoHide: !!(this.#hiddenState(taskbar) & ABS_AUTOHIDE) });
+      await this.#setTaskbarState({ autoHide: !!(this.#hiddenState(state) & ABS_AUTOHIDE) });
       // Async: a plain ShowWindow on Explorer's window waits for its busy thread (up to ~300 ms).
       if (this.#taskbar === taskbar) showWindowAsync(tray, SW_HIDE);
     });
@@ -805,12 +1056,38 @@ export class DockWindow {
     this.#offAppBar();
     clearTimeout(this.#redock);
     clearTimeout(this.#dockSettle);
+    clearTimeout(this.#hideRetry);
     try {
       this.#unreserve();
     } catch {
       // The window is already gone, and its AppBar with it.
     }
     this.#restoreTaskbar();
+  }
+
+  /**
+   * Quits: lets go of the strip and gives the taskbar back (dispose), then closes the app. Closed
+   * first, the window takes its AppBar with it, and the work area that moves then had the dock ask
+   * Explorer to hide its taskbar again just as the close turned every unanswered request away.
+   * Closed only once Windows' taskbar is on screen (#onScreen) or CLOSE_WAIT_MS passed, or the edge
+   * is left with neither: the window, an AppBar no more, stays drawn while the taskbar takes the
+   * strip beneath or beside it.
+   */
+  close() {
+    this.#closing = true;
+    // Still drawn while it waits, but quit: a click must not launch an app or open a menu.
+    enableWindow(this.#hwnd, false);
+    // Changed by this dock: the restore dispose() queues brings it back.
+    const hidden = [...this.#unrestored].some((taskbar) => taskbar.state !== null);
+    this.dispose();
+    if (!hidden) return this.#app.close();
+    const close = () => {
+      clearTimeout(wait);
+      this.#onScreen = undefined;
+      this.#app.close();
+    };
+    const wait = setTimeout(close, CLOSE_WAIT_MS);
+    this.#onScreen = close;
   }
 
     /** The first of `ids` whose dock node holds the point (window coordinates, logical px), or null. */

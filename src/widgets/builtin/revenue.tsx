@@ -1,12 +1,13 @@
 import { Text, View } from "@tarve/core";
 import { launch } from "../../services/windows";
 import { numeric, ui } from "../../theme";
-import { Lines, Sparkline, Tile } from "../ui";
+import { BADGE, Badge, DemoTag, Lines, Sparkline, Tile } from "../ui";
 import { defineWidget } from "../types";
 import { refreshNow } from "./online/common";
-import { remote, textOf } from "./finance/shared";
+import { columnMoney, remote, textOf } from "./finance/shared";
 
-import { t, language } from "../../i18n";
+import { t } from "../../i18n";
+import { formatMoney } from "../../native/locale-format";
 const DAY = 86_400;
 const DEMO = [62, 70, 66, 74, 71, 80, 77, 84, 82, 90, 86, 95, 99, 94, 104, 101, 110, 108, 118, 115, 124, 131, 127, 138];
 
@@ -57,7 +58,7 @@ async function netRevenue(key: string, span: number) {
 }
 
 function money(amount: number, currency: string) {
-  return new Intl.NumberFormat(language, { style: "currency", currency: currency.toUpperCase(), maximumFractionDigits: 0 }).format(amount);
+  return formatMoney(amount, currency, { maximumFractionDigits: 0 });
 }
 
 export default defineWidget({
@@ -124,15 +125,17 @@ export default defineWidget({
     return (
       <Tile
         lead="round"
+        icon={<Badge color="#635bff" letter="S" size={ui.app.icon} />}
+        value={d ? columnMoney(d.total, d.currency) : "—"}
         preview={preview}
         onClick={() => launch("https://dashboard.stripe.com")}
         tip={{
           id: `tip:${ctx.instanceId}`,
           lines: () => [
-            t("widgets.revenue.netRevenueForLastDays", { p0: label, span, p2: state.demo ? t("widgets.revenue.sample") : "" }),
+            t("widgets.revenue.netRevenueForLastDays", { p0: label, span, count: span, p2: state.demo ? t("widgets.revenue.sample") : "" }),
             ...(d
               ? [
-                  t("widgets.revenue.nowDaysBefore", { p0: money(d.total, d.currency), span, p2: money(d.previous, d.currency) }),
+                  t("widgets.revenue.nowDaysBefore", { p0: money(d.total, d.currency), span, count: span, p2: money(d.previous, d.currency) }),
                   t("widgets.revenue.change2", { p0: up ? "+" : "−", p1: Math.abs(d.change), p2: money(Math.abs(d.total - d.previous), d.currency) }),
                 ]
               : []),
@@ -140,15 +143,11 @@ export default defineWidget({
           ],
         }}
       >
-        <View style={{ width: 16, height: 16, radius: 8, background: "#635bff", align: "center", justify: "center", shrink: 0 }}>
-          <Text size={10} weight={800} color="#fff" style={{ lineHeight: 1 }}>
-            S
-          </Text>
-        </View>
-        <Lines label={state.demo ? `${label} · demo` : `${label} · ${span} d`} value={d ? money(d.total, d.currency) : "—"} />
+        <Badge color="#635bff" letter="S" size={BADGE.lead} />
+        <Lines label={`${label} · ${span} d`} tag={<DemoTag demo={state.demo} />} value={d ? money(d.total, d.currency) : "—"} />
         <Sparkline values={d?.series ?? []} width={52} height={spark} color={up ? ui.green : ui.danger} />
         {mode === "none" || !d ? null : (
-          <Lines align="end" valueFirst value={`${up ? "▲" : "▼"} ${delta}`} valueColor={up ? ui.green : ui.danger} label={t("widgets.revenue.vsPrevD", { span })} />
+          <Lines align="end" valueFirst value={`${up ? "▲" : "▼"} ${delta}`} valueColor={up ? ui.green : ui.danger} label={t("widgets.revenue.vsPrevD", { span, count: span })} />
         )}
       </Tile>
     );

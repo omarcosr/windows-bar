@@ -1,9 +1,9 @@
 import { Text, toRaw } from "@tarve/core";
 import { HoverTip } from "../../../menu/hover-tip";
 import { ui } from "../../../theme";
-import { RoundButton, Tile } from "../../ui";
+import { RoundButton, Tile, menuClick, ringSize } from "../../ui";
 import { defineWidget, type WidgetContext } from "../../types";
-import { showDockMenu, type DockMenuItem } from "../../../menu/dock-menu";
+import type { DockMenuItem, DockMenuSpec } from "../../../menu/dock-menu";
 import { openWidgetSettings } from "../../../dock/widget-menu";
 import { Ring, Stack, buttonSize } from "./shared";
 import { formatTasks, parseTasks, type Task } from "./tasks";
@@ -58,19 +58,23 @@ function taskItems(ctx: WidgetContext<Config>, reopen: () => void): DockMenuItem
   return [open, done].filter((s) => s.length);
 }
 
-function showList(ctx: WidgetContext<Config>) {
-  const tasks = parseTasks(String(ctx.config.tasks ?? ""));
-  const left = tasks.filter((t) => !t.done).length;
-  showDockMenu({
-    title: String(ctx.config.title || tr("widgets.productivity.todos.tasks")),
-    subtitle: tasks.length ? tr("widgets.productivity.todos.ofDoneClickTo", { p0: tasks.length - left, length: tasks.length }) : tr("widgets.productivity.todos.noTasks"),
-    sections: [
-      ...taskItems(ctx, () => setTimeout(() => showList(ctx), 0)),
-      [
-        { label: tr("widgets.productivity.todos.addOrEditTasks"), icon: "plus", onSelect: () => openWidgetSettings(ctx.instanceId) },
-        ...(tasks.length - left ? [{ label: tr("widgets.productivity.todos.clearCompleted"), icon: "x" as const, onSelect: () => clearDone(ctx) }] : []),
+/** The list, opened from node `anchor`; a second click there puts it away. Ticking a task opens it again. */
+function showList(ctx: WidgetContext<Config>, anchor: string) {
+  return menuClick(anchor, (): DockMenuSpec & { id: string } => {
+    const tasks = parseTasks(String(ctx.config.tasks ?? ""));
+    const left = tasks.filter((t) => !t.done).length;
+    return {
+      id: `todos:${ctx.instanceId}`,
+      title: String(ctx.config.title || tr("widgets.productivity.todos.tasks")),
+      subtitle: tasks.length ? tr("widgets.productivity.todos.ofDoneClickTo", { p0: tasks.length - left, length: tasks.length }) : tr("widgets.productivity.todos.noTasks"),
+      sections: [
+        ...taskItems(ctx, () => setTimeout(showList(ctx, anchor), 0)),
+        [
+          { label: tr("widgets.productivity.todos.addOrEditTasks"), icon: "plus", onSelect: () => openWidgetSettings(ctx.instanceId) },
+          ...(tasks.length - left ? [{ label: tr("widgets.productivity.todos.clearCompleted"), icon: "x" as const, onSelect: () => clearDone(ctx) }] : []),
+        ],
       ],
-    ],
+    };
   });
 }
 
@@ -110,7 +114,6 @@ export default defineWidget<Config, object>({
     const done = tasks.filter((t) => t.done).length;
     const next = tasks.find((t) => !t.done);
     const empty = !tasks.length;
-    const size = Math.min(26, ui.tile.control);
     const b = buttonSize();
       const tip = () => {
         const open = tasks.filter((t) => !t.done);
@@ -124,8 +127,8 @@ export default defineWidget<Config, object>({
       };
       return (
         <HoverTip id={`tip:${ctx.instanceId}`} tip={tip} disabled={preview}>
-          <Tile width={176} onClick={preview ? undefined : () => (empty ? openWidgetSettings(ctx.instanceId) : showList(ctx))}>
-          <Ring value={tasks.length ? done / tasks.length : 0} size={size} color={next || empty ? ui.blue : ui.green} label={empty ? "" : String(tasks.length - done)} />
+          <Tile width={150 + ringSize()} onClick={preview ? undefined : empty ? () => openWidgetSettings(ctx.instanceId) : showList(ctx, `tip:${ctx.instanceId}`)}>
+          <Ring value={tasks.length ? done / tasks.length : 0} color={next || empty ? ui.blue : ui.green} label={empty ? "" : String(tasks.length - done)} />
             <Stack
               label={empty ? String(ctx.config.title || tr("widgets.productivity.todos.tasks")) : `${String(ctx.config.title || tr("widgets.productivity.todos.tasks"))} · ${done}/${tasks.length}`}
               value={empty ? tr("widgets.productivity.todos.addTasks") : next ? next.text : tr("widgets.productivity.todos.allDone")}

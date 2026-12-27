@@ -11,12 +11,14 @@ const user32 = dlopen("user32.dll", {
   GetShellWindow: { args: [], returns: "ptr" },
   EnumWindows: { args: ["function", "ptr"], returns: "i32" },
   IsWindowVisible: { args: ["ptr"], returns: "i32" },
+  EnableWindow: { args: ["ptr", "i32"], returns: "i32" },
   IsIconic: { args: ["ptr"], returns: "i32" },
   IsZoomed: { args: ["ptr"], returns: "i32" },
   GetWindowTextLengthW: { args: ["ptr"], returns: "i32" },
   GetWindowTextW: { args: ["ptr", "ptr", "i32"], returns: "i32" },
   InternalGetWindowText: { args: ["ptr", "ptr", "i32"], returns: "i32" },
   GetSystemMetrics: { args: ["i32"], returns: "i32" },
+  GetSystemMetricsForDpi: { args: ["i32", "u32"], returns: "i32" },
   GetWindow: { args: ["ptr", "u32"], returns: "ptr" },
   GetWindowLongPtrW: { args: ["ptr", "i32"], returns: "i64" },
   SetWindowLongPtrW: { args: ["ptr", "i32", "i64"], returns: "i64" },
@@ -34,12 +36,15 @@ const user32 = dlopen("user32.dll", {
   ShowWindowAsync: { args: ["ptr", "i32"], returns: "i32" },
   PostMessageW: { args: ["ptr", "u32", "u64", "i64"], returns: "i32" },
   MonitorFromWindow: { args: ["ptr", "u32"], returns: "ptr" },
+  MonitorFromRect: { args: ["ptr", "u32"], returns: "ptr" },
   GetMonitorInfoW: { args: ["ptr", "ptr"], returns: "i32" },
   keybd_event: { args: ["u8", "u8", "u32", "u64"], returns: "void" },
   SwitchToThisWindow: { args: ["ptr", "i32"], returns: "void" },
   SystemParametersInfoW: { args: ["u32", "u32", "ptr", "u32"], returns: "i32" },
   GetAsyncKeyState: { args: ["i32"], returns: "i16" },
   GetDpiForWindow: { args: ["ptr"], returns: "u32" },
+  ScreenToClient: { args: ["ptr", "ptr"], returns: "i32" },
+  SetWindowRgn: { args: ["ptr", "ptr", "i32"], returns: "i32" },
 });
 
 const kernel32 = dlopen("kernel32.dll", {
@@ -52,6 +57,7 @@ const kernel32 = dlopen("kernel32.dll", {
   GetSystemPowerStatus: { args: ["ptr"], returns: "i32" },
   GetApplicationUserModelId: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
   TerminateProcess: { args: ["ptr", "u32"], returns: "i32" },
+  GetExitCodeProcess: { args: ["ptr", "ptr"], returns: "i32" },
 });
 
 const dwmapi = dlopen("dwmapi.dll", {
@@ -67,6 +73,7 @@ const gdi32 = dlopen("gdi32.dll", {
   DeleteObject: { args: ["ptr"], returns: "i32" },
   DeleteDC: { args: ["ptr"], returns: "i32" },
   GetDeviceCaps: { args: ["ptr", "i32"], returns: "i32" },
+  CreateRectRgn: { args: ["i32", "i32", "i32", "i32"], returns: "ptr" },
 });
 
 const shell32 = dlopen("shell32.dll", {
@@ -168,12 +175,42 @@ export function cursorPos(): { x: number; y: number } {
   return { x: p[0]!, y: p[1]! };
 }
 
+/** The rectangle a second click must fall in to make a double click (SM_CXDOUBLECLK × SM_CYDOUBLECLK), logical px: its size at 96 DPI, the same at every scale. */
+export function doubleClickBox(): { width: number; height: number } {
+  return { width: U.GetSystemMetricsForDpi(36 /* SM_CXDOUBLECLK */, 96), height: U.GetSystemMetricsForDpi(37 /* SM_CYDOUBLECLK */, 96) };
+}
+
 /** The top-level window under a physical screen point. */
 export function topWindowAt(x: number, y: number): HWND | null {
   // POINT passed by value: x in the low 32 bits, y in the high ones.
   const packed = (BigInt(Math.round(y) >>> 0) << 32n) | BigInt(Math.round(x) >>> 0);
   const h = U.WindowFromPoint(packed) as HWND | null;
   return h ? (U.GetAncestor(h, 2 /* GA_ROOT */) as HWND | null) : null;
+}
+
+/** Posts a move with no button held to a client point (physical px, negative off its left or top). */
+export function postMouseMove(hwnd: HWND, x: number, y: number) {
+  U.PostMessageW(hwnd, 0x0200 /* WM_MOUSEMOVE */, 0, (((y & 0xffff) << 16) | (x & 0xffff)) >>> 0);
+}
+
+/** A physical screen point in `hwnd`'s client px. */
+export function clientPoint(hwnd: HWND, x: number, y: number): { x: number; y: number } {
+  const p = new Int32Array([x, y]);
+  U.ScreenToClient(hwnd, new Uint8Array(p.buffer));
+  return { x: p[0]!, y: p[1]! };
+}
+
+/** Posts a wheel turn of `delta` (120 a notch, positive away from the user or to the right) at a physical screen point. */
+export function postWheel(hwnd: HWND, x: number, y: number, delta: number, horizontal = false) {
+  const message = horizontal ? 0x020e /* WM_MOUSEHWHEEL */ : 0x020a; /* WM_MOUSEWHEEL */
+  U.PostMessageW(hwnd, message, ((delta & 0xffff) << 16) >>> 0, (((y & 0xffff) << 16) | (x & 0xffff)) >>> 0);
+}
+
+const wheelLinesBuf = new Uint32Array(1);
+/** Lines a wheel notch scrolls (Settings > Mouse), as Tarve reads it: 1–30, 3 when unset or a page. */
+export function wheelScrollLines(): number {
+  const ok = U.SystemParametersInfoW(0x68 /* SPI_GETWHEELSCROLLLINES */, 0, wheelLinesBuf, 0);
+  return ok && wheelLinesBuf[0]! > 0 ? Math.min(30, wheelLinesBuf[0]!) : 3;
 }
 
 export function windowClass(hwnd: HWND): string {
@@ -293,6 +330,11 @@ export function isWindowVisible(hwnd: HWND) {
   return !!U.IsWindowVisible(hwnd);
 }
 
+/** Off, the window takes no pointer, keys, drops or hover, and passes nothing to what is beneath; it is drawn as before. */
+export function enableWindow(hwnd: HWND, on: boolean) {
+  U.EnableWindow(hwnd, on ? 1 : 0);
+}
+
 // ---------- Taskbar state (ABM_GETSTATE/ABM_SETSTATE; the dock window uses app.taskbarState/setTaskbarState) ----------
 
 const ABM_GETSTATE = 4;
@@ -323,11 +365,16 @@ export async function taskbarStateAsync(): Promise<number> {
   return Number(await shellWorker().SHAppBarMessage(ABM_GETSTATE, appBarData()));
 }
 
+/** setTaskbarState on the shell32 worker. */
+export async function setTaskbarStateAsync(state: number) {
+  await shellWorker().SHAppBarMessage(ABM_SETSTATE, appBarData(state));
+}
+
 const frameBuf = new Int32Array(4);
 
 /**
  * True while a full-screen app, game, video or presentation owns the screen `dock` is on: the
- * window in front is on that screen, is not a maximized window with a title bar, and its visible
+ * window in front is on that screen, is not a maximized window with its frame, and its visible
  * frame covers the whole monitor. Only that window decides, as for the taskbar of each monitor.
  * The shell's global answers (SHQueryUserNotificationState, ABN_FULLSCREENAPP) name no monitor
  * and stay set while a full-screen app runs anywhere (another screen, behind other windows).
@@ -345,10 +392,12 @@ export function fullscreenAppActive(dock?: HWND | null): boolean {
   const { monitor } = monitorOf(dock ?? fg);
   const { monitor: own } = monitorOf(fg);
   if (own.left !== monitor.left || own.top !== monitor.top) return false; // another screen
-  // A maximized window with a title bar fills the work area, not the screen (with the taskbar on
-  // auto-hide they are the same). Borderless maximized windows (many games, players) are full screen.
-  const WS_CAPTION = 0xc00000;
-  if (U.IsZoomed(fg) && (Number(U.GetWindowLongPtrW(fg, -16 /* GWL_STYLE */)) & WS_CAPTION) === WS_CAPTION) return false;
+  // A maximized window that keeps its frame fills the work area, not the screen (without a reserved
+  // strip they are the same); one that draws its own title bar has no WS_CAPTION, only the resizing
+  // frame. Full screen takes the frame off, also of a browser that stays maximized behind its video.
+  const FRAME = 0xc00000 /* WS_CAPTION */;
+  const style = Number(U.GetWindowLongPtrW(fg, -16 /* GWL_STYLE */));
+  if (U.IsZoomed(fg) && ((style & FRAME) === FRAME || style & 0x40000 /* WS_THICKFRAME */)) return false;
   if (dwmapi.symbols.DwmGetWindowAttribute(fg, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, new Uint8Array(frameBuf.buffer), 16) !== 0) {
     U.GetWindowRect(fg, new Uint8Array(frameBuf.buffer));
   }
@@ -394,6 +443,34 @@ export async function showWindowOffThread(hwnd: HWND, cmd: number) {
 /** SetWindowPos on the user32 worker: for another thread's window it waits for that thread. */
 export function setWindowPosOffThread(hwnd: HWND, after: number, x: number, y: number, cx: number, cy: number, flags: number): Promise<number> {
   return userWorker().SetWindowPos(hwnd, after, x, y, cx, cy, flags);
+}
+
+/** WS_CAPTION, WS_SYSMENU, WS_THICKFRAME, WS_MINIMIZEBOX, WS_MAXIMIZEBOX. */
+const FRAME_STYLES = 0x00cf0000n;
+
+/**
+ * The part of frameless window `hwnd` (window px; null: all of it) that shows and takes the pointer,
+ * which goes through the rest to what is below (SetWindowRgn). For another thread's window it waits
+ * for that thread.
+ */
+export function setWindowShape(hwnd: HWND, shape: { left: number; top: number; right: number; bottom: number } | null) {
+  // DWM draws no frame for a window with a region: Windows painted the classic caption of the frame
+  // styles winit keeps over the content (measured on screen). A style change puts them back (winit
+  // on show and hide): the region goes first (createPopup's hide).
+  const style = BigInt(U.GetWindowLongPtrW(hwnd, -16 /* GWL_STYLE */));
+  if (shape && style & FRAME_STYLES) U.SetWindowLongPtrW(hwnd, -16, style & ~FRAME_STYLES);
+  U.SetWindowRgn(hwnd, shape ? gdi32.symbols.CreateRectRgn(shape.left, shape.top, shape.right, shape.bottom) : null, 0);
+}
+
+/**
+ * A click on window `hwnd` does not activate it (WS_EX_NOACTIVATE, `on`), or does again. Only its
+ * extended styles change: Tarve's own setters set every style again (winit), which brings back the
+ * frame styles setWindowShape took off.
+ */
+export function setNoActivate(hwnd: HWND, on: boolean) {
+  const ex = BigInt(U.GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+  const next = on ? ex | BigInt(WS_EX_NOACTIVATE) : ex & ~BigInt(WS_EX_NOACTIVATE);
+  if (next !== ex) U.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
 }
 
 // ---------- Top-level windows ----------
@@ -616,6 +693,83 @@ export function isMinimized(hwnd: HWND): boolean {
   return !!U.IsIconic(hwnd);
 }
 
+type Box = [left: number, top: number, right: number, bottom: number];
+
+/** What of `boxes` `cut` leaves. */
+function minus(boxes: Box[], cut: Box): Box[] {
+  const left: Box[] = [];
+  for (const [l, t, r, b] of boxes) {
+    if (cut[0] >= r || cut[2] <= l || cut[1] >= b || cut[3] <= t) {
+      left.push([l, t, r, b]);
+      continue;
+    }
+    const [top, bottom] = [Math.max(t, cut[1]), Math.min(b, cut[3])];
+    if (cut[1] > t) left.push([l, t, r, cut[1]]);
+    if (cut[3] < b) left.push([l, cut[3], r, b]);
+    if (cut[0] > l) left.push([l, top, cut[0], bottom]);
+    if (cut[2] < r) left.push([cut[2], top, r, bottom]);
+  }
+  return left;
+}
+
+/** The frame a window draws (DWM's bounds, without the invisible resize borders), physical px. */
+function frameBox(hwnd: HWND): Box {
+  const r = new Int32Array(4);
+  if (dwmapi.symbols.DwmGetWindowAttribute(hwnd, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, new Uint8Array(r.buffer), 16) !== 0) U.GetWindowRect(hwnd, new Uint8Array(r.buffer));
+  return [r[0]!, r[1]!, r[2]!, r[3]!];
+}
+
+/** The monitors under `frame`: none for the parts of it in gaps between them or off them. */
+function screensUnder(frame: Box): Box[] {
+  const screens: Box[] = [];
+  const rect = new Int32Array(4);
+  const info = new Uint8Array(40);
+  const view = new DataView(info.buffer);
+  view.setUint32(0, 40, true);
+  for (const pieces = [frame]; pieces.length; ) {
+    rect.set(pieces.pop()!);
+    // The monitor with the most of the piece; null once it lies on none.
+    const monitor = U.MonitorFromRect(new Uint8Array(rect.buffer), 0 /* MONITOR_DEFAULTTONULL */);
+    if (!monitor || !U.GetMonitorInfoW(monitor, info)) continue;
+    const { left, top, right, bottom } = readRect(view, 4);
+    screens.push([left, top, right, bottom]);
+    pieces.push(...minus([[rect[0]!, rect[1]!, rect[2]!, rect[3]!]], [left, top, right, bottom]));
+  }
+  return screens;
+}
+
+/**
+ * Whether nobody can see `hwnd`: hidden, minimized, cloaked, off every screen, or under opaque
+ * windows above it (Tarve's own test for animated images, `window_occlusion::unseen`, which it does
+ * not report). Windows that may let it show through count as none: click-through, layered, and tool
+ * windows other than the taskbar.
+ */
+export function windowUnseen(hwnd: HWND): boolean {
+  if (!U.IsWindowVisible(hwnd) || U.IsIconic(hwnd) || isCloaked(hwnd)) return true;
+  const covers: Box[] = [];
+  for (let above = U.GetWindow(hwnd, 3 /* GW_HWNDPREV */) as HWND | null; above; above = U.GetWindow(above, 3) as HWND | null) {
+    if (!U.IsWindowVisible(above) || U.IsIconic(above) || isCloaked(above)) continue;
+    const ex = Number(U.GetWindowLongPtrW(above, GWL_EXSTYLE));
+    if (ex & (0x20 /* WS_EX_TRANSPARENT */ | 0x80000 /* WS_EX_LAYERED */)) continue;
+    if (ex & WS_EX_TOOLWINDOW && windowClass(above) !== "Shell_TrayWnd") continue;
+    covers.push(frameBox(above));
+  }
+  const frame = frameBox(hwnd);
+  return unseenIn(frame, screensUnder(frame), covers);
+}
+
+/** Whether nothing of `frame` on `screens` is left once `covers` are over it. */
+export function unseenIn(frame: Box, screens: Box[], covers: Box[]): boolean {
+  const [l, t, r, b] = frame;
+  let shown: Box[] = [];
+  for (const [x0, y0, x1, y1] of screens) {
+    const part: Box = [Math.max(l, x0), Math.max(t, y0), Math.min(r, x1), Math.min(b, y1)];
+    if (part[0] < part[2] && part[1] < part[3]) shown.push(part);
+  }
+  for (const cover of covers) if (shown.length) shown = minus(shown, cover);
+  return !shown.length;
+}
+
 export function foregroundWindow(): HWND | null {
   return U.GetForegroundWindow() as HWND | null;
 }
@@ -713,6 +867,48 @@ export function terminateProcess(pid: number): boolean {
   if (!handle) return false;
   try {
     return !!K.TerminateProcess(handle, 1);
+  } finally {
+    K.CloseHandle(handle);
+  }
+}
+
+export type EndVerdict = "end" | "gone" | "keep";
+
+const exitCode = new Uint32Array(1);
+const STILL_ACTIVE = 259;
+
+/** What `handle` reads of its process (creation time, image path), judged; "gone" once it has exited (its object outlives it while handles remain). */
+function judged(handle: Parameters<typeof K.CloseHandle>[0], verdict: (actual: { created: bigint; image: string }) => EndVerdict): EndVerdict {
+  if (!K.GetExitCodeProcess(handle, new Uint8Array(exitCode.buffer)) || exitCode[0] !== STILL_ACTIVE) return "gone";
+  const created = K.GetProcessTimes(handle, timeBytes[0], timeBytes[1], timeBytes[2], timeBytes[3]) ? timeBufs[0]![0]! : 0n;
+  const size = new Uint32Array([textBuf.length]);
+  const image = K.QueryFullProcessImageNameW(handle, 0, textBytes, new Uint8Array(size.buffer)) ? Buffer.from(textBuf.buffer, 0, size[0]! * 2).toString("utf16le") : "";
+  return verdict({ created, image });
+}
+
+/**
+ * terminateProcess for a pid known from earlier (a process sample): `verdict` judges what this one
+ * handle reads of the process under the pid now, and the end goes through that same handle. The
+ * pid may belong to another process by now, and read through another handle it could change
+ * before the end. "gone": the process judged is no more; "refused": kept, or Windows refuses (an
+ * elevated app from a normal dock).
+ */
+export function terminateProcessIf(pid: number, verdict: (actual: { created: bigint; image: string }) => EndVerdict): "ended" | "gone" | "refused" {
+  const handle = K.OpenProcess(0x1 /* PROCESS_TERMINATE */ | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+  if (!handle) {
+    // No right to end it, or no process: reading it tells which.
+    const query = K.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+    if (!query) return "gone";
+    try {
+      return judged(query, verdict) === "gone" ? "gone" : "refused";
+    } finally {
+      K.CloseHandle(query);
+    }
+  }
+  try {
+    const v = judged(handle, verdict);
+    if (v !== "end") return v === "gone" ? "gone" : "refused";
+    return K.TerminateProcess(handle, 1) ? "ended" : "refused";
   } finally {
     K.CloseHandle(handle);
   }
@@ -821,10 +1017,12 @@ const powerBuf = new Uint8Array(12);
  * SYSTEM_POWER_STATUS: `plugged` is ACLineStatus 1 (on mains), `charging` BatteryFlag's bit 8, clear
  * on mains once the battery is full or held at a charge limit. BatteryFlag 255 is "unknown", 128 "no battery".
  */
-export function powerStatus(): { hasBattery: boolean; percent: number; plugged: boolean; charging: boolean } {
+export function powerStatus(): { hasBattery: boolean; percent: number; plugged: boolean; charging: boolean; secondsLeft: number | null } {
   K.GetSystemPowerStatus(powerBuf);
   const flag = powerBuf[1]!;
   const percent = powerBuf[2]!;
   const hasBattery = flag !== 128 && flag !== 255 && percent !== 255;
-  return { hasBattery, percent, plugged: powerBuf[0] === 1, charging: hasBattery && (flag & 8) !== 0 };
+  // BatteryLifeTime: -1 while Windows does not know it (on mains, or still estimating).
+  const life = new DataView(powerBuf.buffer).getUint32(4, true);
+  return { hasBattery, percent, plugged: powerBuf[0] === 1, charging: hasBattery && (flag & 8) !== 0, secondsLeft: hasBattery && life !== 0xffffffff ? life : null };
 }

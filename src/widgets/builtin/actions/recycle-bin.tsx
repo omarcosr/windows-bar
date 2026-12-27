@@ -1,6 +1,8 @@
-import { Column, Image, Text, type ImageRgbaSource } from "@tarve/core";
+import { Column, Image, Text, View, type ImageRgbaSource } from "@tarve/core";
+import type { Pixels } from "../../../native/shell-core";
 import { shellIconPixels, systemScale } from "../../../native/shell-icon";
 import { actions, emptyRecycle, formatBytes, recyclePoller } from "../../../services/actions-state";
+import { Answers } from "../../../services/shell-worker";
 import { launch } from "../../../services/windows";
 import { devicePx, numeric, ui } from "../../../theme";
 import { HoverTip } from "../../../menu/hover-tip";
@@ -10,23 +12,37 @@ import { fluent, G, Glyph } from "./shared";
 
 import { t, language } from "../../../i18n";
 const FOLDER = "shell:RecycleBinFolder";
-const icons = new Map<string, ImageRgbaSource | null>();
 
-/** The Recycle Bin's own shell icon (empty or full, as the desktop shows it) at the drawn pixel size. */
-function binIcon(size: number, full: boolean) {
-  const px = Math.round(size * systemScale());
+/** The Recycle Bin's own shell icon (empty or full, as the desktop shows it) by `${px}|${full}`, read on the shell worker. */
+const binIcons = new Answers<Pixels | null>((key) => ({ op: "icon", px: Number(key.slice(0, key.indexOf("|"))), path: FOLDER }));
+const images = new Map<string, ImageRgbaSource | null>();
+
+/**
+ * The bin's icon at `px` for its state: undefined while the worker reads it, unless `here` reads it
+ * on this thread. The shell's icon reflects the bin's state itself; the key only reads it again when
+ * the state flips.
+ */
+function binIcon(px: number, full: boolean, here: boolean): ImageRgbaSource | null | undefined {
   const key = `${px}|${full}`;
-  if (!icons.has(key)) {
-    let pixels = null;
+  if (images.has(key)) return images.get(key)!;
+  let pixels: Pixels | null | undefined;
+  if (!here) pixels = binIcons.get(key);
+  else {
     try {
       pixels = shellIconPixels(FOLDER, px);
     } catch {
       pixels = null;
     }
-    icons.set(key, pixels ? { ...pixels, cacheKey: `actions-recycle:${key}` } : null);
   }
-  return icons.get(key) ?? null;
+  if (pixels === undefined) return undefined;
+  const image = pixels ? { ...pixels, cacheKey: `actions-recycle:${key}` } : null;
+  images.set(key, image);
+  return image;
 }
+
+type Shown = { items: number; bytes: number; icon: ImageRgbaSource | null };
+/** What each tile shows: a new count and size wait for the icon of their state, so the three change together. */
+const shown = new Map<string, Shown>();
 
 const count = (n: number) => t("widgets.actions.recycleBin.items", { count: n });
 
@@ -38,7 +54,11 @@ export default defineWidget({
   defaultConfig: { showDetails: true },
   settings: [{ kind: "toggle", key: "showDetails", label: t("widgets.actions.recycleBin.showCountAndSize") }],
   setup(ctx) {
-    ctx.onDispose(recyclePoller.acquire());
+    const preview = ctx.instanceId.startsWith("preview:");
+    shown.delete(ctx.instanceId);
+    // The bar's tile reads the bin at once when it was never read: its first frame shows the bin as it is.
+    ctx.onDispose(recyclePoller.acquire(!preview));
+    ctx.onDispose(() => shown.delete(ctx.instanceId));
     return {};
   },
   menu() {
@@ -49,16 +69,26 @@ export default defineWidget({
   },
   View({ ctx, preview }) {
     const demo = preview && actions.recycleItems === 0;
-    const items = demo ? 12 : actions.recycleItems;
-    const bytes = demo ? 48_300_000 : actions.recycleBytes;
     const size = devicePx(Math.min(28, ui.tile.height - 14), true);
-    // The shell's icon reflects the bin's state itself; the key only forces a re-read when it flips.
-    const icon = binIcon(size, items > 0);
+    const want = { items: demo ? 12 : actions.recycleItems, bytes: demo ? 48_300_000 : actions.recycleBytes };
+    const last = shown.get(ctx.instanceId);
+    // A preview waits for the bin's read (its sample stands in for an empty bin only); the bar's tile at
+    // start reads its icon here, as it read the bin.
+    const icon = preview && !actions.recycleRead ? undefined : binIcon(Math.round(size * systemScale()), want.items > 0, !preview && !last);
+    const state = icon === undefined ? last : { ...want, icon };
+    if (!state) return <View />;
+    if (state !== last) shown.set(ctx.instanceId, state);
+    const { items, bytes } = state;
     const lines = ui.tile.lines;
     return (
       <HoverTip id={`tip:${ctx.instanceId}:bin`} tip={() => [t("widgets.actions.recycleBin.recycleBin"), actions.recycleItems ? `${count(actions.recycleItems)} · ${formatBytes(actions.recycleBytes)}` : t("widgets.actions.recycleBin.empty")]} disabled={preview}>
-        <Tile padding={{ left: 8, right: ctx.config.showDetails ? 12 : 8 }} onClick={preview ? undefined : () => launch(FOLDER)}>
-          {icon ? <Image src={icon} width={size} height={size} fit="contain" style={{ radius: 0 }} /> : <Glyph code={G.recycle} />}
+        <Tile
+          icon={state.icon ? <Image src={state.icon} width={size} height={size} fit="contain" style={{ radius: 0 }} /> : <Glyph code={G.recycle} />}
+          value={ctx.config.showDetails ? String(items) : undefined}
+          padding={{ left: 8, right: ctx.config.showDetails ? 12 : 8 }}
+          onClick={preview ? undefined : () => launch(FOLDER)}
+        >
+          {state.icon ? <Image src={state.icon} width={size} height={size} fit="contain" style={{ radius: 0 }} /> : <Glyph code={G.recycle} />}
           {ctx.config.showDetails ? (
             <Column style={{ gap: lines.gap }}>
               <Text size={lines.primary} weight={600} color={ui.text} style={{ ...numeric, lineHeight: lines.lineHeight }}>

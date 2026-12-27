@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { dodoRevenue, gumroadRevenue, invalidate, lemonRevenue, paddleRevenue, shopifyRevenue, stripeRevenue } from "../src/services/finance-providers";
+import { dodoRevenue, gumroadRevenue, invalidate, lemonRevenue, paddleRevenue, priceIn, shopifyRevenue, stripeRevenue } from "../src/services/finance-providers";
+import { currencyDigits, formatNumber } from "../src/native/locale-format";
 
 const NOW = new Date(2026, 4, 20, 15, 0, 0);
 /** A local time `daysAgo` days before NOW; with the default 31 days, today is daily[30]. */
@@ -414,4 +415,11 @@ test("Gumroad sends its token in the Authorization header, never in the URL", as
   }
   expect(r.daily[30]).toBeCloseTo(100 * 9 + 4.5, 9);
   expect(r.gross![30]).toBeCloseTo(100 * 10 + 5, 9);
+});
+
+test("a price in a currency written without decimals shows none, as Intl's own data says", () => {
+  expect(["JPY", "KRW", "CLP", "BRL", "USD"].map(currencyDigits)).toEqual([0, 0, 0, 2, 2]);
+  const digitsOf = (text: string) => text.match(/[.,](\d+)\D*$/)?.[1]?.length ?? 0;
+  for (const code of ["JPY", "KRW", "CLP"]) expect(digitsOf(priceIn(123.45, code))).toBe(0);
+  expect(priceIn(123.45, "BRL")).toContain(formatNumber(123.45, { minimumFractionDigits: 2 }));
 });

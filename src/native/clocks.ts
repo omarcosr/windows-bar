@@ -9,7 +9,6 @@ import { dlopen } from "./ffi";
 
 const advapi32 = dlopen("advapi32.dll", {
   RegGetValueW: { args: ["u64", "ptr", "ptr", "u32", "ptr", "ptr", "ptr"], returns: "i32" },
-  EnumDynamicTimeZoneInformation: { args: ["u32", "ptr"], returns: "u32" },
 });
 const kernel32 = dlopen("kernel32.dll", {
   SystemTimeToTzSpecificLocalTimeEx: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
@@ -40,34 +39,30 @@ function readDword(sub: string, value: string): number | null {
   return dword[0]!;
 }
 
-const zones = new Map<string, Uint8Array | null>();
+const zones = new Map<string, Uint8Array>();
 
-/** The system's DYNAMIC_TIME_ZONE_INFORMATION for a Windows zone name, cached. */
-function zoneInfo(key: string): Uint8Array | null {
-  if (zones.has(key)) return zones.get(key)!;
-  let found: Uint8Array | null = null;
-  for (let i = 0; ; i++) {
-    const info = new Uint8Array(DTZI_SIZE);
-    if (advapi32.symbols.EnumDynamicTimeZoneInformation(i, info) !== 0) break;
-    const name = Buffer.from(info.buffer, KEY_NAME_OFFSET, 256).toString("utf16le").replace(/\0.*$/s, "");
-    if (name.toLowerCase() === key.toLowerCase()) {
-      found = info;
-      break;
-    }
+/**
+ * A zone named by its key alone: SystemTimeToTzSpecificLocalTimeEx reads its rules from the zone's
+ * registry key, for the year of each instant (Dynamic DST), and fails for a key Windows does not
+ * know. Nothing enumerates the ~140 zones (EnumDynamicTimeZoneInformation: 50-80 ms on the JS thread).
+ */
+function zone(key: string): Uint8Array {
+  let dynamic = zones.get(key);
+  if (!dynamic) {
+    dynamic = new Uint8Array(DTZI_SIZE);
+    dynamic.set(Buffer.from(key, "utf16le").subarray(0, 254), KEY_NAME_OFFSET);
+    zones.set(key, dynamic);
   }
-  zones.set(key, found);
-  return found;
+  return dynamic;
 }
 
 const utcTime = new Uint16Array(8);
 const localTime = new Uint16Array(8);
 
-/** Minutes the zone is ahead of UTC at `at`, or null if Windows does not know the zone. */
-function zoneOffset(key: string, at: Date): number | null {
-  const info = zoneInfo(key);
-  if (!info) return null;
+/** Minutes a Windows zone ("Tokyo Standard Time") is ahead of UTC at `at`, or null if Windows does not know the zone. */
+export function zoneOffset(key: string, at: Date): number | null {
   utcTime.set([at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDay(), at.getUTCDate(), at.getUTCHours(), at.getUTCMinutes(), 0, 0]);
-  if (!kernel32.symbols.SystemTimeToTzSpecificLocalTimeEx(info, new Uint8Array(utcTime.buffer), new Uint8Array(localTime.buffer))) return null;
+  if (!kernel32.symbols.SystemTimeToTzSpecificLocalTimeEx(zone(key), new Uint8Array(utcTime.buffer), new Uint8Array(localTime.buffer))) return null;
   const [y, mo, , d, h, mi] = localTime;
   const local = Date.UTC(y!, mo! - 1, d!, h!, mi!);
   const utc = Date.UTC(utcTime[0]!, utcTime[1]! - 1, utcTime[3]!, utcTime[4]!, utcTime[5]!);

@@ -1,9 +1,12 @@
 
-import { Image, Pressable, Row, Text, View, Window, peekWindow, setWindowPeek, store, windowThumbnail, type AppHandle, type ScreenInfo, type WindowThumbnail } from "@tarve/core";
+import { Image, Pressable, Row, Text, View, peekWindow, setWindowPeek, store, windowThumbnail, type AppHandle, type ScreenInfo, type WindowThumbnail } from "@tarve/core";
+import { Window } from "../window";
 import { config } from "../config";
-import { FluentGlyph, menuOpen } from "./dock-menu";
+import { FluentGlyph } from "./dock-menu";
+import { mayOpenOnHover, registerSurface, surfaceOpened } from "./on-screen";
 import { monitorAt } from "./dock-popup";
-import { barTheme, MARGIN, createPopup, popupFrame, popupHover, popupSurface } from "./popup";
+import { popupTheme, MARGIN, createPopup, popupFrame, popupHover, popupSurface } from "./popup";
+import { corner, space, textSize, textWidth } from "./look";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { onShellEvent } from "../native/shell-events";
@@ -26,11 +29,9 @@ import { thumbBars, thumbButtonImage, type ThumbBar, type ThumbButton } from "..
 import { clickThumbButton, windowAlive } from "../native/tray-host";
 
 const TITLE = "WindowsBar Preview";
-// Fixed geometry: DWM paints each live thumbnail into a rectangle we compute from these.
+// Fixed geometry: DWM paints each live thumbnail into a rectangle we compute from these and spacing().
 const BORDER = 1;
-const PAD = 8;
-const GAP = 8;
-const CARD_PAD = 6;
+/** A card's title row: its text fits up to the look's largest (130 %). */
 const HEADER = 24;
 /** Thumbnails share one height and take their window's shape, as on the taskbar. */
 const THUMB_H = 126;
@@ -38,10 +39,13 @@ const THUMB_W = 224;
 /** Narrow (portrait) windows still leave room for a readable title. */
 const THUMB_MIN_W = 150;
 const THUMB_MAX_W = 300;
-const CARD_H = CARD_PAD + HEADER + CARD_PAD + THUMB_H + CARD_PAD;
-/** Too many windows for one row of thumbnails: a list of titles instead, as the taskbar does. */
-const ROW_H = 36;
-const LIST_W = 320;
+
+/**
+ * The preview's padding, gap between cards and their own padding at the look's density, and with
+ * too many windows for one row of thumbnails a list of titles instead, as the taskbar does: its
+ * rows' height and width. The view and layout() take the same.
+ */
+const spacing = () => ({ pad: space(8), gap: space(8), card: space(6), row: space(36), list: textWidth(320) });
 
 /** The thumbnail toolbar's row under the picture, and one button of it. */
 const BAR_H = 32;
@@ -49,7 +53,8 @@ const BAR_BUTTON_W = 34;
 const BAR_BUTTON_H = 28;
 
 function cardHeight() {
-  return CARD_H + (preview.bar ? BAR_H : 0);
+  const { card } = spacing();
+  return card + HEADER + card + THUMB_H + card + (preview.bar ? BAR_H : 0);
 }
 
 /** The buttons an app shows under its window's thumbnail (THBF_HIDDEN ones left out). */
@@ -103,7 +108,7 @@ function ThumbBarRow(props: { hwnd: HWND }) {
                 style={{
                   width: BAR_BUTTON_W,
                   height: BAR_BUTTON_H,
-                  radius: 7,
+                  radius: corner(7),
                   align: "center",
                   justify: "center",
                   opacity: b.flags & 0x1 ? 0.4 : 1,
@@ -256,7 +261,7 @@ function CloseButton(props: { hwnd: HWND }) {
         // Windows 11's thumbnail close button: a small square with the ChromeClose glyph, red on hover.
         width: 24,
         height: 24,
-        radius: 7,
+        radius: corner(7, 12),
         align: "center",
         justify: "center",
         opacity: 0,
@@ -344,6 +349,7 @@ function dragOverCard(target: HWND, hovered: boolean) {
 
 function Card(props: { hwnd: HWND; title: string; exe: string; width: number }) {
   const icon = iconFor(props.exe, 16);
+  const { card } = spacing();
   return (
     <Pressable
       onHover={(hovered) => hoverWindow(props.hwnd, hovered)}
@@ -352,11 +358,11 @@ function Card(props: { hwnd: HWND; title: string; exe: string; width: number }) 
       onFileDragEnter={() => dragOverCard(props.hwnd, true)}
       onFileDragLeave={() => dragOverCard(props.hwnd, false)}
       style={{
-        width: props.width + CARD_PAD * 2,
+        width: props.width + card * 2,
         height: cardHeight(),
-        padding: CARD_PAD,
-        gap: CARD_PAD,
-        radius: 9,
+        padding: card,
+        gap: card,
+        radius: corner(9),
         cursor: "pointer",
         group: true,
         ...popupHover(),
@@ -364,7 +370,7 @@ function Card(props: { hwnd: HWND; title: string; exe: string; width: number }) 
     >
       <Row style={{ height: HEADER, align: "center", gap: 8 }}>
         {icon ? <Image src={icon} width={16} height={16} fit="contain" style={{ radius: 0 }} /> : null}
-        <Text size={12} color={ui.text} style={{ flex: 1, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+        <Text size={textSize(12)} color={ui.text} style={{ flex: 1, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
           {tipText(props.hwnd) || props.title}
         </Text>
         <CloseButton hwnd={props.hwnd} />
@@ -382,6 +388,7 @@ function Card(props: { hwnd: HWND; title: string; exe: string; width: number }) 
 
 function ListRow(props: { hwnd: HWND; title: string; exe: string }) {
   const icon = iconFor(props.exe, 16);
+  const { row, list } = spacing();
   return (
     <Pressable
       onHover={(hovered) => hoverWindow(props.hwnd, hovered)}
@@ -390,20 +397,20 @@ function ListRow(props: { hwnd: HWND; title: string; exe: string }) {
       onFileDragEnter={() => dragOverCard(props.hwnd, true)}
       onFileDragLeave={() => dragOverCard(props.hwnd, false)}
       style={{
-        width: LIST_W,
-        height: ROW_H,
+        width: list,
+        height: row,
         padding: { left: 10, right: 7 },
         direction: "row",
         align: "center",
         gap: 10,
-        radius: 9,
+        radius: corner(9),
         cursor: "pointer",
         group: true,
         ...popupHover(),
       }}
     >
       {icon ? <Image src={icon} width={16} height={16} fit="contain" style={{ radius: 0 }} /> : null}
-      <Text size={12} color={ui.text} style={{ flex: 1, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+      <Text size={textSize(12)} color={ui.text} style={{ flex: 1, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
         {props.title}
       </Text>
       <CloseButton hwnd={props.hwnd} />
@@ -414,11 +421,12 @@ function ListRow(props: { hwnd: HWND; title: string; exe: string }) {
 function PreviewView() {
   const app = desktop.apps.find((a) => a.key === preview.key);
   const windows = windowsOf(preview.key, preview.only);
+  const { pad, gap, card } = spacing();
   return (
     <Window
       title={TITLE}
-      width={(BORDER + PAD) * 2 + (THUMB_W + CARD_PAD * 2) * 4 + GAP * 3}
-      height={cardHeight() + (BORDER + PAD) * 2}
+      width={(BORDER + pad) * 2 + (THUMB_W + card * 2) * 4 + gap * 3}
+      height={cardHeight() + (BORDER + pad) * 2}
       frameless
       resizable={false}
       skipTaskbar
@@ -427,7 +435,7 @@ function PreviewView() {
       backdrop="transparent"
       visible={false}
       chrome="none"
-      theme={barTheme()}
+      theme={popupTheme()}
       style={popupFrame}
     >
       <View
@@ -437,8 +445,8 @@ function PreviewView() {
         style={popupSurface({
           alignSelf: "start",
           direction: preview.list ? "column" : "row",
-          gap: preview.list ? 2 : GAP,
-          padding: PAD,
+          gap: preview.list ? 2 : gap,
+          padding: pad,
         })}
       >
         {app
@@ -508,6 +516,7 @@ function layout() {
   const { scale } = preview;
   const gap = Math.round(8 * scale);
   const room = area.width / scale - 16;
+  const s = spacing();
 
   const sources = windows.map((w) => w.hwnd);
   const bar = sources.some((s) => visibleButtons(thumbBars[String(s)]).length > 0);
@@ -541,7 +550,7 @@ function layout() {
     const natural = shape && shape.width && shape.height ? (THUMB_H * shape.width) / shape.height : THUMB_W;
     return Math.round(Math.max(THUMB_MIN_W, Math.min(THUMB_MAX_W, natural)));
   });
-  const rowWidth = (BORDER + PAD) * 2 + widths.reduce((sum, w) => sum + w + CARD_PAD * 2, 0) + GAP * (widths.length - 1);
+  const rowWidth = (BORDER + s.pad) * 2 + widths.reduce((sum, w) => sum + w + s.card * 2, 0) + s.gap * (widths.length - 1);
   const list = rowWidth > room;
   if (preview.list !== list) preview.list = list;
   if (!list && widths.join() !== preview.widths.join()) preview.widths = widths;
@@ -549,9 +558,9 @@ function layout() {
   // shows the previous app's cards at the new place.
   handle?.flush();
 
-  const width = Math.ceil((list ? (BORDER + PAD) * 2 + LIST_W : rowWidth) * scale);
+  const width = Math.ceil((list ? (BORDER + s.pad) * 2 + s.list : rowWidth) * scale);
   const height = Math.ceil(
-    (list ? (BORDER + PAD) * 2 + windows.length * ROW_H + 2 * (windows.length - 1) : cardHeight() + (BORDER + PAD) * 2) * scale,
+    (list ? (BORDER + s.pad) * 2 + windows.length * s.row + 2 * (windows.length - 1) : cardHeight() + (BORDER + s.pad) * 2) * scale,
   );
   // Centred on the app's icon (anchorX, see centerOf), as the taskbar does, wherever on the icon the pointer was.
   const { x, y } = DockWindow.placePopup(width, height, gap, area, anchorX, 80);
@@ -562,7 +571,7 @@ function layout() {
       popup.place({ x, y, width, height }, scale);
     }
 
-    let left = (MARGIN + BORDER + PAD + CARD_PAD) * scale;
+    let left = (MARGIN + BORDER + s.pad + s.card) * scale;
     sources.forEach((source, i) => {
       const t = thumbs.find((t) => t.source === source);
       const shape = shapes.get(source);
@@ -573,7 +582,7 @@ function layout() {
         const w = (shape.width || boxW) * fit;
         const h = (shape.height || boxH) * fit;
         const x0 = left + (boxW - w) / 2;
-        const y0 = (MARGIN + BORDER + PAD + CARD_PAD + HEADER + CARD_PAD) * scale + (boxH - h) / 2;
+        const y0 = (MARGIN + BORDER + s.pad + s.card + HEADER + s.card) * scale + (boxH - h) / 2;
         const c = shape.crop;
         const rect = { x: Math.round(x0), y: Math.round(y0), width: Math.round(x0 + w) - Math.round(x0), height: Math.round(y0 + h) - Math.round(y0) };
         ifAlive(source, () =>
@@ -584,7 +593,7 @@ function layout() {
           }),
         );
       }
-      left += boxW + (CARD_PAD * 2 + GAP) * scale;
+      left += boxW + (s.card * 2 + s.gap) * scale;
     });
     clearRetired();
   };
@@ -685,6 +694,7 @@ function reveal() {
   if (!preview.key || !handle) return;
   // activation="never": shown without taking the foreground, as the taskbar shows its thumbnails.
   popup.show();
+  surfaceOpened("preview");
   if (shown) return;
   shown = true;
   surfaceChanged();
@@ -749,7 +759,7 @@ export function hoverApp(key: string, hovered: boolean, only = 0) {
   const delay = Math.max(0, Number(config.previewDelay ?? 400));
   const wait = shown ? Math.min(220, delay) : delay;
   const due = performance.now() + wait;
-  const still = () => hoveredKey === anchor && !pinned && !menuOpen();
+  const still = () => hoveredKey === anchor && !pinned && mayOpenOnHover("preview");
   const open = async () => {
     // The pointer may have only crossed this icon on its way up to the open preview.
     if (!still() || !handle) return;
@@ -771,6 +781,7 @@ export function hoverApp(key: string, hovered: boolean, only = 0) {
 export function previewOpen() {
   return shown;
 }
+registerSurface("preview", { shown: previewOpen, clicked: () => pinned, close: () => hidePreview(true) });
 
 export function hidePreview(now = false) {
   clearTimeout(showTimer);

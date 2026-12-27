@@ -40,6 +40,12 @@ function Small(props: { children: string; color?: string; size?: number; weight?
 
 const deg = (n: number | undefined, unit: unknown) => (n === undefined ? "–" : `${temp(n, unit)}°`);
 
+/** A side-edge column's minimal tile: the sky now and its temperature. */
+const columnSky = (f: ReturnType<typeof forecastData>, unit: unknown) => ({
+  icon: <WeatherIcon code={f.code} isDay={f.isDay} size={ui.app.icon - 4} />,
+  value: f.ready ? `${temp(f.temperature, unit)}°` : "—",
+});
+
 /** The tooltip wrapper of every weather tile (off in the gallery preview). */
 function Tip(props: { id: string; preview: boolean; tip: () => string[]; children: Child }) {
   return (
@@ -68,7 +74,7 @@ const weatherNow = defineWidget({
     const head = lineBox(lines.primary + 3, 1.1) + lineBox(10, 1.15) <= ui.tile.height - 2 ? 1.1 : 1;
     return (
       <Tip id={ctx.instanceId} preview={preview} tip={() => weatherTip(f, u, today ? [tr("widgets.weatherMedia.weather.todayHighLow", { p0: temp(today.max, u), p1: temp(today.min, u) })] : [])}>
-        <Tile onClick={preview ? undefined : openWeather} padding={{ left: 8, right: 12 }} gap={6}>
+        <Tile {...columnSky(f, u)} onClick={preview ? undefined : openWeather} padding={{ left: 8, right: 12 }} gap={6}>
           <WeatherIcon code={f.code} isDay={f.isDay} size={icon} />
           <Column style={{ gap: 0, minWidth: 0, justify: "center" }}>
             <Text size={lines.primary + 3} weight={700} color={ui.text} style={{ ...numeric, lineHeight: head }}>
@@ -110,7 +116,7 @@ const weatherDetails = defineWidget({
       ].filter(Boolean));
     return (
       <Tip id={ctx.instanceId} preview={preview} tip={tip}>
-        <Tile onClick={preview ? undefined : openWeather} padding={{ left: 10, right: 12 }} gap={12}>
+        <Tile icon={columnSky(f, u).icon} value={today ? `${today.rainChance}%` : "—"} onClick={preview ? undefined : openWeather} padding={{ left: 10, right: 12 }} gap={12}>
           {cell(tr("widgets.weatherMedia.weather.wind"), f.ready ? `${u === "f" ? Math.round(f.wind / 1.609) : f.wind} ${compass(f.windDirection)}` : "–")}
           {cell(tr("widgets.weatherMedia.weather.rain"), today ? `${today.rainChance}%` : "–")}
           {cell(tr("widgets.weatherMedia.weather.day"), today ? `${temp(today.min, u)}–${temp(today.max, u)}°` : "–")}
@@ -155,7 +161,7 @@ const weatherForecast = defineWidget({
       );
     return (
       <Tip id={ctx.instanceId} preview={preview} tip={tip}>
-        <Tile onClick={preview ? undefined : openWeather} gap={4} padding={{ left: 8, right: 8 }}>
+        <Tile {...columnSky(f, u)} onClick={preview ? undefined : openWeather} gap={4} padding={{ left: 8, right: 8 }}>
           {list.length ? (
             list.map((d, i) => (
               // Cells of at least 44 px, wider for their row ("24° 18°" is 47 px), so the min
@@ -197,7 +203,7 @@ const weatherStatus = defineWidget({
     const u = ctx.config.unit;
     return (
       <Tip id={ctx.instanceId} preview={preview} tip={() => weatherTip(f, u)}>
-        <Tile onClick={preview ? undefined : openWeather} gap={7} padding={{ left: 8, right: 12 }} style={{ maxWidth: 220 }}>
+        <Tile {...columnSky(f, u)} onClick={preview ? undefined : openWeather} gap={7} padding={{ left: 8, right: 12 }} style={{ maxWidth: 220 }}>
           <WeatherIcon code={f.code} isDay={f.isDay} size={Math.round(ui.tile.control * 0.85)} />
           {/* grow, not flex: 1: with a 0 basis a tile sized by its content leaves the text no room. */}
           <Column style={{ grow: 1, gap: lines.gap, minWidth: 0, justify: "center" }}>
@@ -232,12 +238,12 @@ const weatherHourly = defineWidget({
     const tip = () => weatherTip(f, u, hours.map((h) => tr("widgets.weatherMedia.weather.rain3", { p0: hourLabel(h.time), p1: deg(h.temperature, u), p2: weatherLabel(h.code), rainChance: h.rainChance })));
     return (
       <Tip id={ctx.instanceId} preview={preview} tip={tip}>
-        <Tile onClick={preview ? undefined : openWeather} gap={2} padding={{ left: 8, right: 8 }}>
+        <Tile {...columnSky(f, u)} onClick={preview ? undefined : openWeather} gap={2} padding={{ left: 8, right: 8 }}>
           {hours.length ? (
             hours.map((h, i) => (
               <Column style={{ minWidth: 34, align: "center", gap: 1, justify: "center" }}>
                 <Small size={9} weight={i === 0 ? 700 : 500} color={i === 0 ? ui.text : ui.muted}>
-                  {i === 0 ? tr("widgets.weatherMedia.weather.now") : `${new Date(h.time).getHours()}h`}
+                  {i === 0 ? tr("widgets.weatherMedia.weather.now") : hourLabel(h.time)}
                 </Small>
                 <Row style={{ align: "center", gap: 2 }}>
                   <WeatherIcon code={h.code} size={12} />
@@ -293,7 +299,13 @@ const weatherSun = defineWidget({
           weatherTip(f, ctx.config.unit, today ? [tr("widgets.weatherMedia.weather.sunriseSunset", { p0: formatTime(new Date(today.sunrise)), p1: formatTime(new Date(today.sunset)) }), tr("widgets.weatherMedia.weather.ofDaylight", { p0: Math.round(Math.max(0, Math.min(1, progress)) * 100) })] : [])
         }
       >
-      <Tile onClick={preview ? undefined : openWeather} gap={8} padding={{ left: 10, right: 12 }}>
+      <Tile
+        icon={<WeatherIcon code={0} isDay size={ui.app.icon - 4} />}
+        value={today ? formatTime(new Date(state.now < today.sunrise || state.now > today.sunset ? today.sunrise : today.sunset)) : "—"}
+        onClick={preview ? undefined : openWeather}
+        gap={8}
+        padding={{ left: 10, right: 12 }}
+      >
         <Svg width={w} height={h} viewBox={[0, 0, w, h]}>
           <Path d={`M1 ${cy}H${w - 1}`} fill="none" stroke={ui.faint} stroke-width={1} />
           <Path d={arc} fill="none" stroke={ui.track} stroke-width={1.6} stroke-dasharray="2 2.5" />

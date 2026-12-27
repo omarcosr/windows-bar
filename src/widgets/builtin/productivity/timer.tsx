@@ -4,7 +4,7 @@ import { HoverTip } from "../../../menu/hover-tip";
 import { RoundButton, Tile, glyphs } from "../../ui";
 import { defineWidget } from "../../types";
 import type { DockMenuItem } from "../../../menu/dock-menu";
-import { FLASH_MS, Stack, buttonSize, clock, endsAt, flashBackground, minuteOptions, persist, ring, Ring } from "./shared";
+import { FLASH_MS, Stack, buttonSize, clock, endsAt, flashBackground, minuteOptions, persist, ring, Ring, PlayToggle } from "./shared";
 import { onClock } from "../../../services/clock";
 import { formatTime } from "../../../native/locale-format";
 
@@ -165,16 +165,14 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       return (
         <HoverTip id={`tip:${ctx.instanceId}`} tip={tip} disabled={preview}>
           <Tile onClick={a?.click} background={flashBackground(state)} style={{ minWidth: 124 }}>
-            <Ring value={flashing || ended ? 1 : progress} size={Math.min(26, ui.tile.control)} color={flashing || ended ? ui.amber : ui.blue} />
+            <Ring value={flashing || ended ? 1 : progress} color={flashing || ended ? ui.amber : ui.blue} />
             <Stack
               label={flashing || ended ? t("widgets.productivity.timer.timesUp") : idle && !preview ? "Timer" : state.running || preview ? t("widgets.productivity.timer.left") : t("widgets.productivity.timer.paused")}
             value={flashing ? "0:00" : ended ? formatTime(new Date(state.endedAt)) : clock(left)}
             valueColor={idle && !preview && !ended ? ui.muted : ui.text}
           />
           {state.active ? (
-            <RoundButton size={b} onClick={() => a?.toggle()}>
-              {state.running ? glyphs.pause(Math.round(b * 0.45)) : glyphs.play(Math.round(b * 0.45))}
-            </RoundButton>
+            <PlayToggle running={state.running} size={b} onClick={() => a?.toggle()} />
           ) : null}
         </Tile>
       </HoverTip>

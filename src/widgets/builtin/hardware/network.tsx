@@ -2,6 +2,8 @@ import { Column, Path, Polyline, Row, Svg, Text, View } from "@tarve/core";
 import { formatRate, network, networkPoller } from "../../../services/hardware-perf";
 import { launch } from "../../../services/windows";
 import { openQuickSettings } from "../../../native/desktop";
+import { panelHover } from "../../../menu/panel";
+import { toggleQuick } from "../../../panels/quick";
 import { numeric, ui, onWhite } from "../../../theme";
 import { Tile } from "../../ui";
 import { defineWidget } from "../../types";
@@ -52,7 +54,18 @@ export const networkSpeed = defineWidget({
   name: t("widgets.hardware.network.network"),
   description: t("widgets.hardware.network.liveDownloadAndUpload"),
   category: "system",
-  defaultConfig: {},
+  defaultConfig: { click: "panel" },
+  settings: [
+    {
+      kind: "choice",
+      key: "click",
+      label: t("widgets.hardware.network.onClick"),
+      options: [
+        { value: "panel", label: t("widgets.hardware.network.openPanel") },
+        { value: "windows", label: t("widgets.hardware.network.openWindowsQuickSettings") },
+      ],
+    },
+  ],
   setup(ctx) {
     ctx.onDispose(networkPoller.acquire());
     return {};
@@ -66,13 +79,29 @@ export const networkSpeed = defineWidget({
       ],
     ];
   },
-  View({ preview }) {
+  View({ ctx, preview }) {
     const demo = preview && !network.ready;
     const down = demo ? DEMO_DOWN : network.downHistory;
     const up = demo ? DEMO_UP : network.upHistory;
     const h = Math.max(16, ui.tile.height - 14);
+    const anchor = `tip:${ctx.instanceId}`;
+    const panel = ctx.config.click !== "windows";
     return (
-      <Tile width={176} padding={{ left: 10, right: 10 }} gap={8} onClick={openQuickSettings}>
+      <Tile
+        width={176}
+        padding={{ left: 10, right: 10 }}
+        gap={8}
+        preview={preview}
+        onClick={() => (panel ? toggleQuick(anchor, "wifi") : openQuickSettings())}
+        panelHover={panel ? panelHover("quick", anchor, () => toggleQuick(anchor, "wifi")) : undefined}
+        tip={{
+          id: anchor,
+          lines: () => [
+            t("widgets.hardware.network.rates", { down: formatRate(network.down), up: formatRate(network.up) }),
+            panel ? t("widgets.hardware.network.clickPanel") : t("widgets.hardware.network.clickWindowsQuickSettings"),
+          ],
+        }}
+      >
         <Chart down={down} up={up} width={64} height={h} />
         <Column style={{ gap: 1, flex: 1 }}>
           <Rate arrow="↓" color={downColor()} value={demo ? DEMO_DOWN[DEMO_DOWN.length - 1]! : network.down} />

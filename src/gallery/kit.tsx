@@ -1,4 +1,4 @@
-import { Column, Pressable, Row, Select, Slider, Switch, Text, View, type Child, type Style } from "@tarve/core";
+import { Column, Pressable, Row, Select, Slider, Switch, Text, View, component, computed, signal, type Child, type Style } from "@tarve/core";
 import { FluentGlyph } from "../menu/dock-menu";
 import { numeric } from "../theme";
 
@@ -102,7 +102,8 @@ export function WideSetting(props: { label: string; description?: string; childr
   );
 }
 
-export function RangeSetting(props: {
+type RangeProps = {
+  id?: string;
   label: string;
   description?: string;
   when?: boolean;
@@ -112,25 +113,59 @@ export function RangeSetting(props: {
   step: number;
   unit: string;
   onChange: (v: number) => void;
-}) {
-  if (props.when === false) return null;
-  return (
-    <Column layout motionFrom={COMING} style={{ ...ROW, padding: { top: 9, bottom: 5 } }}>
-      <Row style={{ align: "start", gap: 12 }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Label label={props.label} description={props.description} />
+  /** While it moves, `onChange` at most once per `every` ms, and the last value as it is let go: what it changes costs more than a frame. */
+  every?: number;
+  /** It cannot change anything now: shown still, its description says why. */
+  disabled?: boolean;
+};
+
+/** A slider and the value it shows, both bound to a signal: they move with the thumb at once, whatever `onChange` sets off; it gets each value, or (`every`) fewer. */
+export const RangeSetting = component((first: RangeProps) => {
+  let props = first;
+  const shown = signal(first.value);
+  const text = computed(() => `${shown.value}${props.unit}`);
+  /** The value not passed on yet, while `every` holds it back. */
+  let pending: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let passed = 0;
+  const pass = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (pending === undefined) return;
+    const value = pending;
+    pending = undefined;
+    passed = performance.now();
+    props.onChange(value);
+  };
+  const change = (value: number) => {
+    shown.value = value;
+    if (!props.every) return props.onChange(value);
+    pending = value;
+    timer ??= setTimeout(pass, Math.max(0, passed + props.every - performance.now()));
+  };
+  return (next) => {
+    props = next;
+    // The value as set elsewhere (a reset), or as stored after the last one passed on.
+    if (pending === undefined && shown.peek() !== next.value) shown.value = next.value;
+    if (next.when === false) return null;
+    return (
+      <Column layout motionFrom={COMING} style={{ ...ROW, padding: { top: 9, bottom: 5 } }}>
+        <Row style={{ align: "start", gap: 12 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Label label={next.label} description={next.description} />
+          </View>
+          <Text size={12} color={SOFT} style={numeric}>
+            {text}
+          </Text>
+        </Row>
+        {/* The track ends half a thumb inside the slider: it lines up with the text above it. */}
+        <View onPointerUp={pass} onPointerCancel={pass} style={{ margin: { left: -8, right: -8 } }}>
+          <Slider id={next.id} label={next.label} value={shown} min={next.min} max={next.max} step={next.step} disabled={next.disabled} onValueChange={change} style={{ width: "100%" }} />
         </View>
-        <Text size={12} color={SOFT} style={numeric}>
-          {`${props.value}${props.unit}`}
-        </Text>
-      </Row>
-      {/* The track ends half a thumb inside the slider: it lines up with the text above it. */}
-      <View style={{ margin: { left: -8, right: -8 } }}>
-        <Slider label={props.label} value={props.value} min={props.min} max={props.max} step={props.step} onValueChange={props.onChange} style={{ width: "100%" }} />
-      </View>
-    </Column>
-  );
-}
+      </Column>
+    );
+  };
+});
 
 export function ToggleSetting(props: { label: string; description?: string; when?: boolean; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -212,12 +247,13 @@ export function Button(props: { label: string; danger?: boolean; primary?: strin
 }
 
 /** A square button with one of Windows' own glyphs. */
-export function GlyphButton(props: { code: number; label: string; disabled?: boolean; onClick: () => void }) {
+export function GlyphButton(props: { code: number; label: string; disabled?: boolean; onClick: () => void; onFocus?: () => void }) {
   return (
     <Pressable
       aria-label={props.label}
       disabled={props.disabled}
       onClick={props.onClick}
+      onFocus={props.onFocus}
       style={{ width: 32, height: 32, shrink: 0, radius: 9, align: "center", justify: "center", cursor: props.disabled ? "default" : "pointer", opacity: props.disabled ? 0.35 : 1, ...lit, hover: props.disabled ? undefined : { opacity: 0.8 }, active: props.disabled ? undefined : { opacity: 0.65 } }}
     >
       <FluentGlyph code={props.code} size={14} color="#fff" />

@@ -3,6 +3,7 @@ import { systemSound } from "../../../native/productivity-sound";
 import { numeric, ui, onWhite } from "../../../theme";
 import { formatTime } from "../../../native/locale-format";
 import type { WidgetContext } from "../../types";
+import { RoundButton, glyphs, ringSize } from "../../ui";
 
 export const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -27,9 +28,10 @@ export function clockTenths(ms: number) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${s}.${tenth}` : `${m}:${s}.${tenth}`;
 }
 
-/** A progress ring (track + arc from 12 o'clock), drawn with straight segments. */
-export function Ring(props: { value: number; size: number; color: string; width?: number; label?: string }) {
-  const { size, color } = props;
+/** A progress ring (track + arc from 12 o'clock), drawn with straight segments; as large as every ring on the bar (ringSize) unless `size` says. */
+export function Ring(props: { value: number; size?: number; color: string; width?: number; label?: string }) {
+  const { color } = props;
+  const size = props.size ?? ringSize();
   const w = props.width ?? 3;
   const r = (size - w) / 2;
   const c = size / 2;
@@ -117,6 +119,16 @@ export function Stack(props: { label: string; value: string; labelColor?: string
 
 /** The wall clock `ms` from now, in Windows' short time format ("15:42"). */
 export const endsAt = (ms: number) => formatTime(new Date(Date.now() + Math.max(0, ms)));
+
+/** The start/pause button of the counters (timer, stopwatch): one look for both. */
+export function PlayToggle(props: { running: boolean; size: number; onClick: () => void }) {
+  const glyph = Math.round(props.size * 0.45);
+  return (
+    <RoundButton size={props.size} onClick={props.onClick}>
+      {props.running ? glyphs.pause(glyph) : glyphs.play(glyph)}
+    </RoundButton>
+  );
+}
 
 /** The side of the round buttons inside a productivity tile: 22 px, 26 px on tall bars. */
 export const buttonSize = () => Math.min(ui.tile.height >= 46 ? 26 : 22, ui.tile.height - 6);

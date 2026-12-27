@@ -463,21 +463,22 @@ export function acquireTaskbarHost(): () => void {
 let heldRight: { icon: TrayIcon; box: IconBox | null; onRelease?: () => void } | null = null;
 
 /**
- * Plays a click on a tray icon to the app that owns it, anchored at the pointer; `box` is the
- * icon's place on screen. A right click asked for while the secondary button is held plays its
- * release once the button comes up, as Explorer does; `onRelease` runs just before the release.
+ * Plays a click on a tray icon to the app that owns it, anchored at `at` (the pointer, or the
+ * icon's centre for a click from the keyboard); `box` is the icon's place on screen. A right click
+ * asked for while the secondary button is held plays its release once the button comes up, as
+ * Explorer does; `onRelease` runs just before the release.
  */
-export function clickTrayIcon(icon: TrayIcon, button: "left" | "right" | "double", box: IconBox | null, onRelease?: () => void) {
+export function clickTrayIcon(icon: TrayIcon, button: "left" | "right" | "double", box: IconBox | null, onRelease?: () => void, at = cursorPos()) {
   // A press puts the app's hover popup away first, as the pointer leaving would.
   endTrayPopup();
   heldRight = null;
   if (button === "right" && secondaryButtonDown()) {
-    pressIcon(icon, cursorPos(), box);
+    pressIcon(icon, at, box);
     heldRight = { icon, box, onRelease };
     return;
   }
   onRelease?.();
-  clickIcon(icon, button, cursorPos(), box);
+  clickIcon(icon, button, at, box);
 }
 
 /** The secondary button came up on the dock or its menu: the right click held on a tray icon ends there. */

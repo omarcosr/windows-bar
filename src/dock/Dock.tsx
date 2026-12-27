@@ -1,39 +1,35 @@
-import { Image, Pressable, Row, Text, View, Window, store, type Child } from "@tarve/core";
+import { Image, Pressable, Row, Text, View, store, type Child } from "@tarve/core";
+import { Window } from "../window";
 import { config, followsAppColor, glassBar, lightBar, pearlBar, reservesSpace, type WidgetInstance } from "../config";
 import { refreshGlass } from "../glass/glass-window";
 import { PearlLayer } from "../glass/pearl";
 import { GLASS_BAR, glassOverApps, glassRims, pearlOverApps, glassUi } from "../glass/state";
 import { acrylicTint, dockBackground, barOverlapPx, takesInk, ui, veil, windowOverlapPx } from "../theme";
 import { mountWidget } from "../widgets/host";
-import { COMPACT_PAD } from "../widgets/ui";
+import { COMPACT_PAD, dockButton } from "../widgets/ui";
 import { setFullForm } from "../widgets/form";
-import { POPUP_FONT, barTheme } from "../menu/popup";
+import { POPUP_FONT, barBlurs, barOpacity, dockTheme, glassPictureOpacity } from "../menu/popup";
 import { hidePeek, peekWidget } from "../menu/widget-peek";
-import { dockAlign, dockEdge, dockVertical } from "../services/taskbar-prefs";
+import { dockAlign, dockEdge, dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
 import { appColor } from "../services/app-color";
 import { DOCK_GROUP, acrossShift, alongShift, dockUi, dropSide, removeWidget, widgetDrag, widgetDragProps, sideDropProps } from "./state";
 import { dockHovered } from "./auto-hide";
 import { openWidgetMenu, openWidgetSettings } from "./widget-menu";
-import { FluentGlyph } from "../menu/dock-menu";
+import { DismissShield, FluentGlyph } from "../menu/dock-menu";
 import { toggleDesktop } from "../native/desktop";
 import { currentExtra, dockCount, dockMetrics, dockRoom, fixedGroupSlots, inDockGroup, magnifying, magnifyRowProps, maxExtra, noteSlotWidth, spreading } from "../widgets/magnify";
 import { PointerLight, pointerLightProps } from "../widgets/lights";
 import { t } from "../i18n";
-import { readTransparency } from "../native/actions-native";
-import { onWatchChange } from "../native/shell-events";
-
-const transparency = store({ on: readTransparency() });
-onWatchChange(["personalize"], () => {
-  transparency.on = readTransparency();
-});
+import { motionMs, springOf, stillMotion } from "../motion";
 export const DOCK_TITLE = "WindowsBar Dock";
 /** The full bar's padding at its two ends, past the show-desktop button at one of them. */
 const BAR_END = 10;
 
 /**
- * The strip's colour change: the new colour wipes down from the top over the old one.
- * `base` is what the strip shows; `next` is drawn on top, growing from height 0, and becomes
- * the base when it has covered the strip. `n` keys the wipe so each change starts from the top.
+ * The strip's colour change: the new colour wipes in from the strip's inner edge (the top of a bottom
+ * strip) over the old one, towards the screen edge.
+ * `base` is what the strip shows; `next` is drawn on top, growing from nothing, and becomes
+ * the base when it has covered the strip. `n` keys the wipe so each change starts from that edge.
  */
 const sweep = store({ base: null as string | null, next: null as string | null, n: 0 });
 const SWEEP_MS = 380;
@@ -41,8 +37,7 @@ const SWEEP_MS = 380;
 /** `inked`: the bar is written on in what reads on its colour, which cannot be half one and half the other. */
 function followColor(color: string | null, inked: boolean) {
   if (color === sweep.next) return;
-  // The wipe runs down from the top edge of a bottom strip; on the other edges the colour switches at once.
-  if (!color || !sweep.next || !config.colorTransition || dockEdge() !== "bottom" || (inked && takesInk(color) !== takesInk(sweep.next))) {
+  if (!color || !sweep.next || !config.colorTransition || stillMotion() || (inked && takesInk(color) !== takesInk(sweep.next))) {
     // From or to no colour: nothing to wipe over, switch at once.
     Object.assign(sweep, { base: color, next: color, n: sweep.n + 1 });
     return;
@@ -51,7 +46,7 @@ function followColor(color: string | null, inked: boolean) {
   Object.assign(sweep, { base: sweep.next, next: color, n: sweep.n + 1 });
 }
 
-/** Height of the soft edge at the front of the wipe, in logical px. */
+/** Depth of the soft edge at the front of the wipe, in logical px. */
 const SWEEP_FEATHER = 48;
 
 /** The same colour fully transparent, so the gradient fades out without darkening. */
@@ -60,29 +55,33 @@ function clear(color: string) {
   return m ? `rgba(${m[1]},${m[2]},${m[3]},0)` : "rgba(0,0,0,0)";
 }
 
+/** By the screen edge the dock is on: the strip's inner side the wipe starts from, and the way it runs. */
+const SWEEP_FROM = { bottom: ["top", "to bottom"], top: ["bottom", "to top"], left: ["right", "to left"], right: ["left", "to right"] } as const;
+
 /**
- * The new colour as a gradient: solid at the top, fading out over SWEEP_FEATHER at its lower
- * edge. The whole band slides down from above the strip, so its soft edge leads the change.
+ * The new colour as a gradient: solid on the inner side, fading out over SWEEP_FEATHER at its front.
+ * The whole band slides in from past the strip's inner edge, so its soft edge leads the change.
+ * `height`: the strip's thickness across its edge.
  */
 function Sweep(props: { height: number }) {
   if (!sweep.next || sweep.next === sweep.base) return null;
   const total = props.height + SWEEP_FEATHER;
   const solid = Math.round((props.height / total) * 100);
+  const [from, way] = SWEEP_FROM[dockEdge()];
+  const vertical = from === "left" || from === "right";
   return (
     <View
       key={`sweep-${sweep.n}`}
-      motionFrom={{ top: -total }}
+      motionFrom={{ [from]: -total }}
       onTransitionEnd={({ property }) => {
-        if (property === "top") sweep.base = sweep.next;
+        if (property === from) sweep.base = sweep.next;
       }}
       style={{
         position: "absolute",
-        top: 0,
-        left: 0,
-        right: 0,
-        height: total,
-        background: `linear-gradient(to bottom, ${sweep.next} 0%, ${sweep.next} ${solid}%, ${clear(sweep.next)} 100%)`,
-        transition: { top: { duration: SWEEP_MS, easing: "easeInOut" } },
+        [from]: 0,
+        ...(vertical ? { top: 0, bottom: 0, width: total } : { left: 0, right: 0, height: total }),
+        background: `linear-gradient(${way}, ${sweep.next} 0%, ${sweep.next} ${solid}%, ${clear(sweep.next)} 100%)`,
+        transition: { [from]: { duration: SWEEP_MS, easing: "easeInOut" } },
       }}
     />
   );
@@ -290,10 +289,10 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
   const seen = strip || tintedBar ? appColor.color : null;
   // Glass is a picture made for the colour around it: that one changes when its picture is there.
   const stripColor = glass ? glassUi.strip : seen;
-  // The full bar painted in a light app's colour is written on in ink; glass keeps such a colour dark.
-  const theme = barTheme(tintedBar && !glass && !!stripColor && takesInk(stripColor));
-  // Not over the app-coloured strip: the blur shows the windows behind the dock, not the strip.
-  const acrylic = config.acrylic && transparency.on && (!strip || (glass && !stripColor));
+  // The full bar painted in the app's colour is written on in what reads on it, whatever the mode: ink
+  // on a light one, white on a dark one. Glass makes such a colour its own, of the mode's tone.
+  const theme = dockTheme(tintedBar && !glass && stripColor ? (takesInk(stripColor) ? "light" : "dark") : null);
+  const acrylic = barBlurs();
   if (strip || tintedBar) queueMicrotask(() => followColor(stripColor, tintedBar && !glass));
   // The wipe's colour goes a render later: with the picture made for it gone, it would cover the glass for a frame.
   const painted = glass && !stripColor ? null : sweep.base;
@@ -303,7 +302,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
   const slides = config.autoHideAnimation === "slide" || config.autoHideAnimation === "spring";
   // Past the window's far side: the bar, its margins and the edit room.
   const slideBy = ui.dock.height + 2 * (Number(config.bottomMargin) || 0) + 24;
-  const hideMs = config.autoHideAnimation === "none" ? 0 : Math.max(0, Number(config.autoHideDuration) || 0);
+  const hideMs = config.autoHideAnimation === "none" ? 0 : motionMs(Math.max(0, Number(config.autoHideDuration) || 0));
   // Widgets with nothing to show step aside; edit mode shows them all so they can be reached.
   const shown = (w: WidgetInstance) => {
     if (editing) return true;
@@ -338,7 +337,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
                       width: vertical ? Math.round(ui.tile.height * 0.5) : 1,
                       height: vertical ? 1 : Math.round(ui.tile.height * 0.5),
                     shrink: 0,
-                    // One slab of glass needs no lines between its widgets.
+                    // One slab of glass needs no card nor lines between its widgets.
                     background: glass ? veil(0) : veil(0.08),
                   }}
                 />,
@@ -433,6 +432,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
   const desktopButton = (place: Record<string, unknown>) => (
     <Pressable
       aria-label={t("dock.showDesktop")}
+      {...dockButton}
       onClick={() => { toggleDesktop(); }}
       onContextMenu={props.onContextMenu}
       // Square, as on the taskbar: a Pressable's default radius also rounds the area it takes the
@@ -487,8 +487,8 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
           // Rises in from the screen edge it sits on.
           transform: !dockUi.shown ? toEdge(12) : dockUi.autoHidden && slides ? toEdge(slideBy) : toEdge(0),
           transition: config.autoHide && dockUi.shown
-            ? { opacity: { duration: hideMs, easing: "easeOut" }, transform: { duration: hideMs, easing: config.autoHideAnimation === "spring" ? "spring" : "easeOut" } }
-            : { opacity: { duration: 180, easing: "easeOut" }, transform: { duration: 260, easing: "easeOut" } },
+            ? { opacity: { duration: hideMs, easing: "easeOut" }, transform: { duration: hideMs, easing: hideMs && config.autoHideAnimation === "spring" ? springOf(hideMs) : "easeOut" } }
+            : { opacity: { duration: motionMs(180), easing: "easeOut" }, transform: { duration: motionMs(260), easing: "easeOut" } },
           ...(inStrip
             ? {
                 // Only right-click does something here: no hand cursor.
@@ -521,10 +521,10 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
               }),
         }}
       >
-        {strip && edge === "bottom" ? <Sweep height={stripHeight} /> : null}
+        {strip ? <Sweep height={stripHeight} /> : null}
         {tintedBar ? (
           <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, top: windowOverlapPx() - (edge === "bottom" ? barOverlapPx() : 0), overflow: "hidden", radius: 0, background: painted ?? "rgba(0,0,0,0)", pointerEvents: "none" }}>
-            {edge === "bottom" ? <Sweep height={ui.dock.height + barOverlapPx() + 4} /> : null}
+            <Sweep height={ui.dock.height + barOverlapPx() + 4} />
           </View>
         ) : null}
         {/* A free dock's window hugs this box; the edit-mode room for the remove badges is its padding. */}
@@ -567,7 +567,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
               ...((tintedBar && painted) || (glass && (glassUi.refracting || glassUi.strip))
                 ? { background: "rgba(0,0,0,0)" }
                 : glass
-                  ? { background: pearlBar() ? pearlOverApps(acrylic) : glassOverApps(config.opacity), ...(acrylic ? { windowBackdrop: "blur" as const } : {}) }
+                  ? { background: pearlBar() ? pearlOverApps(acrylic, barOpacity(acrylic)) : glassOverApps(barOpacity(acrylic)), ...(acrylic ? { windowBackdrop: "blur" as const } : {}) }
                   : acrylic
                   ? { background: acrylicTint(config.opacity), windowBackdrop: "blur" as const }
                   : { background: dockBackground(config.opacity) }),
@@ -581,7 +581,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
                 width={glassUi.rims.width}
                 height={glassUi.rims.height}
                 fit="fill"
-                style={{ position: "absolute", left: glassUi.rims.x, top: glassUi.rims.y, radius: 0, pointerEvents: "none" }}
+                style={{ position: "absolute", left: glassUi.rims.x, top: glassUi.rims.y, radius: 0, pointerEvents: "none", opacity: glassPictureOpacity(acrylic) }}
               />
             ) : null}
             {glassUi.rims ? <PearlLayer /> : null}
@@ -618,6 +618,8 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
         {showDesktop && inStrip
           ? desktopButton(vertical ? { position: "absolute", left: 0, right: 0, bottom: 0, height: 8 } : { position: "absolute", top: 0, bottom: 0, right: 0, width: 8 })
           : null}
+        {/* Every press on the dock passes here first while the bar's own menu is up. */}
+        <DismissShield />
       </Pressable>
     </Window>
   );

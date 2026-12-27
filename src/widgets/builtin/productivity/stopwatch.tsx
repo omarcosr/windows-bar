@@ -5,7 +5,7 @@ import { RoundButton, Tile, glyphs } from "../../ui";
 import { FluentGlyph } from "../../../menu/dock-menu";
 import { defineWidget } from "../../types";
 import { showDockMenu } from "../../../menu/dock-menu";
-import { Stack, buttonSize, clockTenths, persist } from "./shared";
+import { PlayToggle, Stack, buttonSize, clockTenths, persist } from "./shared";
 import { onClock } from "../../../services/clock";
 
 import { t as tr } from "../../../i18n";
@@ -135,9 +135,7 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
                   {resetGlyph(Math.round(b / 2))}
                 </RoundButton>
             ) : null}
-            <RoundButton size={b} background={state.running ? undefined : ui.green} onClick={() => a?.toggle()}>
-              {state.running ? glyphs.pause(Math.round(b * 0.45)) : glyphs.play(Math.round(b * 0.45), "#fff")}
-            </RoundButton>
+            <PlayToggle running={state.running} size={b} onClick={() => a?.toggle()} />
           </Row>
         </Tile>
       </HoverTip>

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createPoller } from "./poller";
 import { openReadonly, type ReadonlyDatabase } from "../runtime/sqlite";
 import { acquireWatch, onWatchChange, type WatchId } from "../native/shell-events";
-import { formatTime } from "../native/locale-format";
+import { formatDuration, formatNumber, formatTime, formatWeekday } from "../native/locale-format";
 
 import { t, language } from "../i18n";
 /**
@@ -24,6 +24,8 @@ export interface UsageWindow {
   used: number;
   /** Epoch ms, or null when unknown. */
   resetsAt: number | null;
+  /** The window's length in ms, when known (it gives the pace: used over the time gone). */
+  windowMs?: number;
 }
 
 export type UsageStatus = "loading" | "ok" | "missing" | "expired" | "error";
@@ -145,12 +147,12 @@ interface ClaudeCredentials {
   claudeAiOauth?: { accessToken?: string; expiresAt?: number; subscriptionType?: string };
 }
 
-function claudeWindow(raw: unknown): UsageWindow | null {
+function claudeWindow(raw: unknown, windowMs: number): UsageWindow | null {
   if (!raw || typeof raw !== "object") return null;
   const w = raw as { utilization?: number | null; resets_at?: string | null };
   if (typeof w.utilization !== "number") return null;
   const resetsAt = w.resets_at ? Date.parse(w.resets_at) : NaN;
-  return { used: Math.max(0, Math.min(100, Math.round(w.utilization))), resetsAt: Number.isFinite(resetsAt) ? resetsAt : null };
+  return { used: Math.max(0, Math.min(100, Math.round(w.utilization))), resetsAt: Number.isFinite(resetsAt) ? resetsAt : null, windowMs };
 }
 
 let claudeBusy = false;
@@ -173,10 +175,10 @@ export async function refreshClaude() {
     if (res.status === 401 || res.status === 403) return set({ status: "expired", note: t("services.aiUsage.openClaudeCode"), plan });
     if (!res.ok) return set({ status: aiUsage.claude.session ? "ok" : "error", note: t("services.aiUsage.error", { status: res.status }), plan });
     const body = (await res.json()) as Record<string, unknown>;
-    const opus = claudeWindow(body.seven_day_opus);
-    const sonnet = claudeWindow(body.seven_day_sonnet);
+    const opus = claudeWindow(body.seven_day_opus, WEEK);
+    const sonnet = claudeWindow(body.seven_day_sonnet, WEEK);
     const sub = opus && (!sonnet || opus.used >= sonnet.used) ? { ...opus, label: "Opus" } : sonnet ? { ...sonnet, label: "Sonnet" } : null;
-    set({ status: "ok", note: "", plan, session: claudeWindow(body.five_hour), weekly: claudeWindow(body.seven_day), weeklyModel: sub });
+    set({ status: "ok", note: "", plan, session: claudeWindow(body.five_hour, 5 * HOUR), weekly: claudeWindow(body.seven_day, WEEK), weeklyModel: sub });
   } catch (error) {
     set({ status: aiUsage.claude.session ? "ok" : "error", note: t("services.aiUsage.noConnection") });
     console.error("[ai-usage] claude", error);
@@ -265,9 +267,13 @@ interface CodexRateLimits {
   plan_type?: string | null;
 }
 
-const codexWindow = (raw: CodexRateLimits["primary"]): UsageWindow | null =>
+const codexWindow = (raw: CodexRateLimits["primary"], fallbackMs: number): UsageWindow | null =>
   raw && typeof raw.used_percent === "number"
-    ? { used: Math.max(0, Math.min(100, Math.round(raw.used_percent))), resetsAt: raw.resets_at ? raw.resets_at * 1000 : null }
+    ? {
+        used: Math.max(0, Math.min(100, Math.round(raw.used_percent))),
+        resetsAt: raw.resets_at ? raw.resets_at * 1000 : null,
+        windowMs: raw.window_minutes && raw.window_minutes > 0 ? raw.window_minutes * 60_000 : fallbackMs,
+      }
     : null;
 
 let codexSeen = { path: "", mtime: 0 };
@@ -326,7 +332,7 @@ export function refreshCodex() {
     if (!found) continue;
     codexSeen = files[0]!;
     const plan = found.limits.plan_type ? found.limits.plan_type.charAt(0).toUpperCase() + found.limits.plan_type.slice(1) : "";
-    return set({ status: "ok", note: "", plan, session: fresh(codexWindow(found.limits.primary)), weekly: fresh(codexWindow(found.limits.secondary)) });
+    return set({ status: "ok", note: "", plan, session: fresh(codexWindow(found.limits.primary, 5 * HOUR)), weekly: fresh(codexWindow(found.limits.secondary, WEEK)) });
   }
   set({ status: "error", note: t("services.aiUsage.noLimitData") });
 }
@@ -414,25 +420,60 @@ export const opencodePoller = fileDriven("opencode", refreshOpencode);
 
 // ---------------------------------------------------------------- formatting
 
-const weekdayFormat = new Intl.DateTimeFormat(language, { weekday: "short" });
-const millionsFormat = new Intl.NumberFormat(language, { maximumFractionDigits: 1 });
-
-/** "2h 13min", "45min", "seg 14:00" (more than a day away), "" when unknown. */
+/** "2 h 13 min", "45 min", "Seg 14:00" (more than a day away), "" when unknown. */
 export function resetLabel(resetsAt: number | null) {
   if (!resetsAt) return "";
   const ms = resetsAt - Date.now();
   if (ms <= 0) return t("services.aiUsage.now");
   const minutes = Math.ceil(ms / 60_000);
-  if (minutes < 60) return `${minutes}min`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}min`;
+  if (minutes < 24 * 60) return formatDuration(minutes);
   const date = new Date(resetsAt);
-  const day = weekdayFormat.format(date).replace(".", "");
-  return `${day} ${formatTime(date)}`;
+  return `${formatWeekday(date, language)} ${formatTime(date)}`;
 }
 
-/** "1,2 mi", "830 mil", "940". */
+// ---------------------------------------------------------------- forecast
+
+export type Forecast = { kind: "usedUp" } | { kind: "runsOut"; at: number } | { kind: "lasts" };
+
+/** Below this share of the window gone, the pace says nothing yet. */
+const MIN_ELAPSED = 0.05;
+
+/**
+ * Whether a window runs out before it resets at its average pace so far (used over the time gone):
+ * the moment it hits 100 %, "lasts" when that comes after the reset, "usedUp" at 100 %, null when
+ * it can't be known (no reset time or length, reset past, too little of the window gone, ≤ 1 % used).
+ */
+export function forecast(w: UsageWindow | null, now = Date.now()): Forecast | null {
+  if (!w || (w.resetsAt !== null && w.resetsAt <= now)) return null;
+  if (w.used >= 100) return { kind: "usedUp" };
+  if (!w.resetsAt || !w.windowMs || w.used <= 1) return null;
+  const elapsed = w.windowMs - (w.resetsAt - now);
+  if (elapsed < w.windowMs * MIN_ELAPSED) return null;
+  const at = now + ((100 - w.used) * elapsed) / w.used;
+  return at < w.resetsAt ? { kind: "runsOut", at } : { kind: "lasts" };
+}
+
+/**
+ * The next moment after `now` the forecast of `w` or its resetLabel changes with no new data: the
+ * pace becomes known, the run-out label moves (the same use spread over more time lasts longer), or
+ * it turns into "lasts". Null when nothing changes before the reset (whose own label wakes then).
+ */
+export function nextForecastChange(w: UsageWindow, now: number): number | null {
+  if (!w.resetsAt || !w.windowMs || w.used <= 1 || w.used >= 100 || w.resetsAt <= now) return null;
+  const start = w.resetsAt - w.windowMs;
+  const known = start + w.windowMs * MIN_ELAPSED;
+  if (now < known) return known;
+  // Runs out at t + k (t - start): it moves later at 1 + k ms per ms, the time left at k.
+  const k = (100 - w.used) / w.used;
+  const at = now + k * (now - start);
+  if (at >= w.resetsAt) return null;
+  const lasts = (w.resetsAt + k * start) / (1 + k);
+  const minutes = Math.ceil((at - now) / 60_000);
+  const label = minutes < 24 * 60 ? start + (minutes * 60_000) / k : ((Math.floor(at / 60_000) + 1) * 60_000 + k * start) / (1 + k);
+  return Math.max(now + 1, Math.min(lasts, label));
+}
+
+/** "1,2 mi", "830 mil", "940" in the regional format. */
 export function tokensLabel(n: number) {
-  if (n >= 1e6) return `${millionsFormat.format(n / 1e6)} mi`;
-  if (n >= 1e3) return `${Math.round(n / 1e3)} mil`;
-  return String(Math.round(n));
+  return formatNumber(Math.round(n), { notation: "compact", maximumFractionDigits: n >= 1e6 ? 1 : 0 });
 }

@@ -8,7 +8,7 @@ import { coverPicture } from "../../services/picture-color";
 import { SongLight } from "../lights";
 import { RoundButton, Tile, glyphs } from "../ui";
 import { defineWidget } from "../types";
-import { MediaHover, hideMediaFlyout } from "../../menu/media-flyout";
+import { MediaHover, hideMediaFlyout, toggleMediaFlyout } from "../../menu/media-flyout";
 import type { DockMenuItem } from "../../menu/dock-menu";
 
 import { t } from "../../i18n";
@@ -129,7 +129,7 @@ export default defineWidget({
       options: [
         { value: "artist", label: t("widgets.nowPlaying.artist") },
         { value: "album", label: t("widgets.nowPlaying.album") },
-        { value: "app", label: "Player" },
+        { value: "app", label: t("widgets.nowPlaying.player") },
       ],
     },
     { kind: "toggle", key: "showControls", label: t("widgets.nowPlaying.showControls"), description: t("widgets.nowPlaying.mediaButtonsOnBlock") },
@@ -161,7 +161,7 @@ export default defineWidget({
       label: t("widgets.nowPlaying.panelOnHover"),
       description: t("widgets.nowPlaying.largeArtTimeControls"),
     },
-    { kind: "toggle", key: "flyoutVolume", label: t("widgets.nowPlaying.volumeInPanel"), description: t("widgets.nowPlaying.overallVolumeOfDefault"), when: (c) => c.hoverFlyout },
+    { kind: "toggle", key: "flyoutVolume", label: t("widgets.nowPlaying.volumeInPanel"), description: t("widgets.nowPlaying.overallVolumeOfDefault") },
   ],
   setup(ctx) {
     ctx.onDispose(useMedia());
@@ -179,7 +179,7 @@ export default defineWidget({
     if (!(media.active && media.title)) return true;
     return ctx.config.hideWhenPaused && !media.playing;
   },
-  menu() {
+  menu({ ctx }) {
     const sections: DockMenuItem[][] = [
       [
         { label: media.playing ? t("widgets.nowPlaying.pause") : t("widgets.nowPlaying.play"), icon: media.playing ? "pause" : "play", onSelect: mediaControls.playPause },
@@ -206,6 +206,8 @@ export default defineWidget({
       extra.push({ label: status.muted ? t("widgets.nowPlaying.unmute") : t("widgets.nowPlaying.mute"), icon: { fluent: status.muted ? 0xe995 : 0xe74f }, onSelect: toggleMute });
     }
     extra.push({ label: t("widgets.nowPlaying.soundSettings"), icon: "settings", onSelect: () => launch("ms-settings:sound") });
+    // Without the panel on hover it opens from here (or a click on the song, when that does nothing else).
+    if (!ctx.config.hoverFlyout) extra.unshift({ label: t("widgets.nowPlaying.showMediaPanel"), icon: { fluent: 0xe8d6 /* Audio */ }, onSelect: () => void toggleMediaFlyout(`tip:${ctx.instanceId}`, ctx.config.flyoutVolume) });
     sections.push(extra);
     return sections;
   },
@@ -223,7 +225,13 @@ export default defineWidget({
       (buttons ? 8 + buttons * control + (buttons - 1) * 2 : 0);
     // With the play button there, its ring shows the progress; else a bar under the text.
     const bar = c.showProgress && !buttons;
-    const click = c.clickAction === "open" ? () => openPlayer() : c.clickAction === "playPause" ? mediaControls.playPause : undefined;
+    const anchor = `tip:${ctx.instanceId}`;
+    const click =
+      c.clickAction === "open" ? (active ? () => openPlayer() : undefined)
+      : c.clickAction === "playPause" ? (active ? mediaControls.playPause : undefined)
+      : c.hoverFlyout ? undefined
+      : () => void toggleMediaFlyout(anchor, c.flyoutVolume);
+    const song = () => (active ? [media.title, secondLine(c.secondLine)] : [t("widgets.nowPlaying.nothingPlaying")]);
     // The progress bar's space above it, what is left of 2 px once both lines and the bar fit inside the tile's border.
     const textHeight = lineBox(lines.primary, lines.lineHeight) + lineBox(lines.secondary, lines.lineHeight) + 2 * lines.gap;
     const barSpace = Math.max(0, Math.min(2, ui.tile.height - 2 - textHeight - devicePx(2)));
@@ -257,10 +265,10 @@ export default defineWidget({
     return (
       <View style={{ position: "relative", shrink: 0 }}>
       {preview ? null : <SongLight center={inset() + artSize() / 2} />}
-      <MediaHover id={`media:${ctx.instanceId}`} disabled={preview || !c.hoverFlyout} showVolume={c.flyoutVolume}>
-        <Tile width={Math.round(width)} padding={{ left: inset(), right: inset() }}>
-          {click && active && !preview ? (
-            <Pressable onClick={click} style={{ direction: "row", align: "center", gap: 8, flex: 1, minWidth: 0, cursor: "pointer" }}>
+      <MediaHover id={`media:${ctx.instanceId}`} disabled={preview || !c.hoverFlyout} showVolume={c.flyoutVolume} name={song()[0]}>
+        <Tile width={Math.round(width)} padding={{ left: inset(), right: inset() }} preview={preview} tip={c.hoverFlyout ? undefined : { id: anchor, lines: song }}>
+          {click && !preview ? (
+            <Pressable onClick={click} focusable={false} style={{ direction: "row", align: "center", gap: 8, flex: 1, minWidth: 0, cursor: "pointer" }}>
               {body}
             </Pressable>
           ) : (
@@ -268,12 +276,12 @@ export default defineWidget({
           )}
           {buttons ? (
             <Row style={{ gap: 2, align: "center" }}>
-              {buttons === 3 ? <RoundButton quiet onClick={mediaControls.previous}>{glyphs.previous(14)}</RoundButton> : null}
+              {buttons === 3 ? <RoundButton quiet onClick={mediaControls.previous} tip={{ id: `${anchor}:previous`, lines: () => [t("widgets.nowPlaying.previous")] }}>{glyphs.previous(14)}</RoundButton> : null}
               <View style={{ position: "relative" }}>
-                <RoundButton quiet onClick={mediaControls.playPause}>{media.playing ? glyphs.pause(14) : glyphs.play(14)}</RoundButton>
+                <RoundButton quiet onClick={mediaControls.playPause} tip={{ id: `${anchor}:play`, lines: () => [media.playing ? t("widgets.nowPlaying.pause") : t("widgets.nowPlaying.play")] }}>{media.playing ? glyphs.pause(14) : glyphs.play(14)}</RoundButton>
                 {c.showProgress ? <ProgressRing size={control} progress={state.progress} /> : null}
               </View>
-              {buttons === 3 ? <RoundButton quiet onClick={mediaControls.next}>{glyphs.next(14)}</RoundButton> : null}
+              {buttons === 3 ? <RoundButton quiet onClick={mediaControls.next} tip={{ id: `${anchor}:next`, lines: () => [t("widgets.nowPlaying.next")] }}>{glyphs.next(14)}</RoundButton> : null}
             </Row>
           ) : null}
         </Tile>

@@ -37,6 +37,8 @@ export interface Glass {
   tint: readonly [number, number, number, number];
   /** Share of the wallpaper's main colour added to that one, 0–1. */
   tone: number;
+  /** Light glass, written on in ink: as bright as ink needs (LIGHTEST) instead of as dark as white text needs (READABLE). */
+  bright?: boolean;
 }
 
 const GRAIN = 64;
@@ -228,6 +230,8 @@ export function drawGlass(target: Raster, scene: Raster, body: Body, g: Glass, s
 
 /** The brightest the material gets (luminance, 0–1), so white text reads over it on any wallpaper. */
 export const READABLE = 0.42;
+/** The darkest light glass gets, so ink reads over it on any wallpaper. */
+export const LIGHTEST = 0.8;
 /** Wide enough that no edge of the wallpaper is left, only soft patches of its colours. The full bar is long: there they flow. */
 const BLUR = { body: 20, slab: 44 };
 /** A blur greys the colours it mixes. */
@@ -247,9 +251,10 @@ export function toneOf(wall: Raster): [number, number, number] {
   return sum.map((v) => Math.round((v / most) * 255)) as [number, number, number];
 }
 
-/** The glass with the wallpaper's colour in its own. */
+/** The glass with the wallpaper's colour in its own: added to a dark tint, taken off a light one where the colour lacks. */
 export function toned(g: Glass, [r, gr, b]: readonly [number, number, number]): Glass {
   const [tr, tg, tb, share] = g.tint;
+  if (g.bright) return { ...g, tint: [tr - (255 - r) * g.tone, tg - (255 - gr) * g.tone, tb - (255 - b) * g.tone, share] };
   return { ...g, tint: [tr + r * g.tone, tg + gr * g.tone, tb + b * g.tone, share] };
 }
 
@@ -268,13 +273,21 @@ export function material(wall: Raster, g: Glass, scale = 1, blur = BLUR.body): R
     gr = Math.max(0, grey + (gr - grey) * SATURATION) * (1 - share) + tg * share;
     b = Math.max(0, grey + (b - grey) * SATURATION) * (1 - share) + tb * share;
     const light = (r * 0.2126 + gr * 0.7152 + b * 0.0722) / 255;
-    const keep = light > READABLE ? READABLE / light : 1;
     const p = i / 4;
     // Not the grain the drawing adds later at the same pixel.
     const e = grain(p % wall.width, Math.floor(p / wall.width) + 23);
-    to[i] = r * keep + e;
-    to[i + 1] = gr * keep + e;
-    to[i + 2] = b * keep + e;
+    if (g.bright) {
+      // Towards white, keeping the hue: what is darker than LIGHTEST comes up to it.
+      const lift = light < LIGHTEST ? (1 - LIGHTEST) / Math.max(0.01, 1 - light) : 1;
+      to[i] = 255 - (255 - r) * lift + e;
+      to[i + 1] = 255 - (255 - gr) * lift + e;
+      to[i + 2] = 255 - (255 - b) * lift + e;
+    } else {
+      const keep = light > READABLE ? READABLE / light : 1;
+      to[i] = r * keep + e;
+      to[i + 1] = gr * keep + e;
+      to[i + 2] = b * keep + e;
+    }
     to[i + 3] = from[i + 3]!;
   }
   return made;

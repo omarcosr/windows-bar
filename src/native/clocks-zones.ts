@@ -1,26 +1,18 @@
 import { dlopen } from "./ffi";
-import { additionalClocks } from "./clocks";
+import { additionalClocks, zoneOffset } from "./clocks";
 
 import { t } from "../i18n";
 /**
  * Time zones for the clock widgets, resolved like Windows' own "Additional clocks": the zone is a
- * Windows time zone key ("Tokyo Standard Time") from the system's database
- * (EnumDynamicTimeZoneInformation) and the wall clock comes from SystemTimeToTzSpecificLocalTimeEx,
- * so daylight saving matches what the taskbar clock flyout shows. The widgets pick zones by IANA
- * id; each maps to the Windows key CLDR assigns it (windowsZones.xml).
+ * Windows time zone key ("Tokyo Standard Time") from the system's database, whose rules for the year
+ * give the wall clock (clocks.ts zoneOffset), so daylight saving matches what the taskbar clock flyout
+ * shows. The widgets pick zones by IANA id; each maps to the Windows key CLDR assigns it
+ * (windowsZones.xml).
  */
 
-const advapi32 = dlopen("advapi32.dll", {
-  EnumDynamicTimeZoneInformation: { args: ["u32", "ptr"], returns: "u32" },
-});
 const kernel32 = dlopen("kernel32.dll", {
-  SystemTimeToTzSpecificLocalTimeEx: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
   GetLocaleInfoEx: { args: ["ptr", "u32", "ptr", "i32"], returns: "i32" },
 });
-
-/** sizeof(DYNAMIC_TIME_ZONE_INFORMATION); TimeZoneKeyName (WCHAR[128]) starts at 172. */
-const DTZI_SIZE = 432;
-const KEY_NAME_OFFSET = 172;
 
 export interface ZoneOption {
   /** IANA id, or "windows:N" for Windows' additional clock N (0 or 1). */
@@ -61,40 +53,6 @@ export const zoneOptions: readonly ZoneOption[] = [
   { value: "Pacific/Auckland", label: "Auckland", windows: "New Zealand Standard Time" },
 ];
 
-const zones = new Map<string, Uint8Array | null>();
-
-/** The system's DYNAMIC_TIME_ZONE_INFORMATION for a Windows zone key, cached. */
-function zoneInfo(key: string): Uint8Array | null {
-  if (zones.has(key)) return zones.get(key)!;
-  let found: Uint8Array | null = null;
-  for (let i = 0; ; i++) {
-    const info = new Uint8Array(DTZI_SIZE);
-    if (advapi32.symbols.EnumDynamicTimeZoneInformation(i, info) !== 0) break;
-    const name = Buffer.from(info.buffer, KEY_NAME_OFFSET, 256).toString("utf16le").replace(/\0.*$/s, "");
-    if (name.toLowerCase() === key.toLowerCase()) {
-      found = info;
-      break;
-    }
-  }
-  zones.set(key, found);
-  return found;
-}
-
-const utcTime = new Uint16Array(8);
-const localTime = new Uint16Array(8);
-
-/** Minutes the Windows zone is ahead of UTC at `at`, or null if Windows does not know it. */
-function windowsOffset(key: string, at: Date): number | null {
-  const info = zoneInfo(key);
-  if (!info) return null;
-  utcTime.set([at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDay(), at.getUTCDate(), at.getUTCHours(), at.getUTCMinutes(), 0, 0]);
-  if (!kernel32.symbols.SystemTimeToTzSpecificLocalTimeEx(info, new Uint8Array(utcTime.buffer), new Uint8Array(localTime.buffer))) return null;
-  const [y, mo, , d, h, mi] = localTime;
-  const local = Date.UTC(y!, mo! - 1, d!, h!, mi!);
-  const utc = Date.UTC(utcTime[0]!, utcTime[1]! - 1, utcTime[3]!, utcTime[4]!, utcTime[5]!);
-  return Math.round((local - utc) / 60_000);
-}
-
 export interface ZoneTime {
   label: string;
   /** Minutes ahead of UTC right now. */
@@ -116,7 +74,7 @@ export function zoneTime(value: string, now = new Date()): ZoneTime | null {
     const option = zoneOptions.find((z) => z.value === value);
     if (!option?.windows) return null;
     label = option.label;
-    offset = windowsOffset(option.windows, now);
+    offset = zoneOffset(option.windows, now);
   }
   if (offset === null) return null;
   return { label, offset, wall: new Date(now.getTime() + offset * 60_000) };

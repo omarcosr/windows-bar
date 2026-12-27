@@ -19,17 +19,22 @@ let dark = false;
 /** Set the same way: the window being rendered shows widgets on the central's dark cards, whatever the bar is made of. */
 export function setDarkCards(on: boolean) {
   dark = on;
-  paper = false;
+  paper = null;
 }
 
-let paper = false;
+/** The tone of the colour the window being rendered is painted in; null in the bar's own material. */
+export type PaperTone = "light" | "dark" | null;
 
-/** Set the same way, after setDarkCards: the window being rendered is painted in a light colour. */
-export function setPaper(on: boolean) {
-  paper = on;
+let paper: PaperTone = null;
+
+/** Set the same way, after setDarkCards: the window being rendered is painted in a colour (the app's), light or dark. */
+export function setPaper(tone: PaperTone) {
+  paper = tone;
 }
 
-export const onPaper = () => paper;
+/** Painted in a light colour. */
+export const onPaper = () => paper === "light";
+export const paperTone = () => paper;
 
 /** Draws `draw` in the bar's own colours, for a picture of the bar in the central. */
 export function asOnBar<T>(draw: () => T): T {

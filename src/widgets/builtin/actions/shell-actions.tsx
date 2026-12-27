@@ -1,4 +1,5 @@
-import { openNotificationCenter, openUri, toggleDesktop } from "../../../native/desktop";
+import { openUri, toggleDesktop } from "../../../native/desktop";
+import { homeClick, homeClickSetting, homeClickTip, homeHover } from "../../../panels/home";
 import { actions, themePoller, toggleKeyboard, toggleTheme } from "../../../services/actions-state";
 import { launch } from "../../../services/windows";
 import { defineWidget } from "../../types";
@@ -30,24 +31,38 @@ export const theme = defineWidget({
         code={actions.lightTheme ? G.sun : G.moon}
         onClick={toggleTheme}
         tipId={`tip:${ctx.instanceId}:theme`}
-        tip={() => [actions.lightTheme ? t("widgets.actions.shellActions.lightMode") : t("widgets.actions.shellActions.darkMode"), t("widgets.actions.shellActions.clickToSwitch")]}
+        tip={() => [
+          actions.mixedTheme ? t("widgets.actions.shellActions.customMode") : actions.lightTheme ? t("widgets.actions.shellActions.lightMode") : t("widgets.actions.shellActions.darkMode"),
+          t("widgets.actions.shellActions.clickToSwitch"),
+        ]}
         preview={preview}
       />
     );
   },
 });
 
-/** The notification center, as the taskbar clock's click (ms-actioncenter:). */
+/** The notifications: the Home panel's list, or Windows' notification center (ms-actioncenter:), by "On click". */
 export const notifications = defineWidget({
   type: "actions-notifications",
   name: t("widgets.actions.shellActions.notifications"),
   description: t("widgets.actions.shellActions.opensNotificationCenterAnd"),
   category: "system",
-  defaultConfig: {},
+  defaultConfig: { click: "panel" },
+  settings: [homeClickSetting],
   setup: () => ({}),
   menu: () => [[settingsItem(t("widgets.actions.shellActions.notificationSettings"), "ms-settings:notifications")]],
   View({ ctx, preview }) {
-    return <GlyphTile code={G.bell} onClick={openNotificationCenter} tipId={`tip:${ctx.instanceId}:bell`} tip={() => [t("widgets.actions.shellActions.notifications")]} preview={preview} />;
+    const id = `tip:${ctx.instanceId}:bell`;
+    return (
+      <GlyphTile
+        code={G.bell}
+        onClick={homeClick(ctx.config, id)}
+        panelHover={homeHover(ctx.config, id)}
+        tipId={id}
+        tip={() => [t("widgets.actions.shellActions.notifications"), homeClickTip(ctx.config)]}
+        preview={preview}
+      />
+    );
   },
 });
 
@@ -59,6 +74,11 @@ export const showDesktop = defineWidget({
   category: "system",
   defaultConfig: {},
   setup: () => ({}),
+  // As its siblings: the action, then the settings where Windows keeps the taskbar's own corner button.
+  menu: () => [
+    [{ label: t("widgets.actions.shellActions.showDesktop"), icon: fluent(G.desktop), onSelect: () => toggleDesktop() }],
+    [settingsItem(t("widgets.actions.shellActions.taskbarSettings"), "ms-settings:taskbar")],
+  ],
   View({ ctx, preview }) {
     return <GlyphTile code={G.desktop} onClick={() => toggleDesktop()} tipId={`tip:${ctx.instanceId}:desktop`} tip={() => [t("widgets.actions.shellActions.showDesktop")]} preview={preview} />;
   },
@@ -88,6 +108,6 @@ export const screenshot = defineWidget({
   setup: () => ({}),
   menu: () => [[{ label: t("widgets.actions.shellActions.openSnippingTool"), icon: fluent(G.snip), onSelect: () => launch("ms-screensketch:") }]],
   View({ ctx, preview }) {
-    return <GlyphTile code={G.snip} onClick={() => openUri("ms-screenclip:")} tipId={`tip:${ctx.instanceId}:snip`} tip={() => [t("widgets.actions.shellActions.takeScreenshot")]} preview={preview} />;
+    return <GlyphTile code={G.snip} onClick={() => void openUri("ms-screenclip:")} tipId={`tip:${ctx.instanceId}:snip`} tip={() => [t("widgets.actions.shellActions.takeScreenshot")]} preview={preview} />;
   },
 });

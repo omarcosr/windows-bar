@@ -2,29 +2,33 @@ import { afterAll, afterEach, expect, jest, mock, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as sound from "../src/native/productivity-sound";
-import { formatTasks, parseTasks } from "../src/widgets/builtin/productivity/tasks";
+import { ownProcess } from "./own-process";
+
+// It places the productivity widgets: behind scripts/no-effects.ts, in a process of its own.
+const own = ownProcess(import.meta.path, { walls: "walls" });
+const sound = own ? await import("../src/native/productivity-sound") : ({} as never);
+const { formatTasks, parseTasks } = own ? await import("../src/widgets/builtin/productivity/tasks") : ({} as never);
 
 const real = { ...sound };
 let rings = 0;
-mock.module("../src/native/productivity-sound", () => ({ ...real, systemSound: () => void rings++ }));
+if (own) mock.module("../src/native/productivity-sound", () => ({ ...real, systemSound: () => void rings++ }));
 // The widgets load the dock's config module: a sandbox APPDATA keeps the real config out of reach.
 const appData = mkdtempSync(join(tmpdir(), "windowsbar-productivity-"));
 const realAppData = process.env.APPDATA;
 process.env.APPDATA = appData;
-const { default: timer } = await import("../src/widgets/builtin/productivity/timer");
-const { default: pomodoro } = await import("../src/widgets/builtin/productivity/pomodoro");
-const { default: stopwatch } = await import("../src/widgets/builtin/productivity/stopwatch");
-const { t: i18n } = await import("../src/i18n");
-const { formatTime } = await import("../src/native/locale-format");
+const { default: timer } = own ? await import("../src/widgets/builtin/productivity/timer") : ({} as never);
+const { default: pomodoro } = own ? await import("../src/widgets/builtin/productivity/pomodoro") : ({} as never);
+const { default: stopwatch } = own ? await import("../src/widgets/builtin/productivity/stopwatch") : ({} as never);
+const { t: i18n } = own ? await import("../src/i18n") : ({} as never);
+const { formatTime } = own ? await import("../src/native/locale-format") : ({} as never);
 afterEach(() => void jest.useRealTimers());
 afterAll(() => {
-  mock.module("../src/native/productivity-sound", () => real);
+  if (own) mock.module("../src/native/productivity-sound", () => real);
   process.env.APPDATA = realAppData;
   rmSync(appData, { recursive: true, force: true });
 });
 
-test("a task whose text starts like a done mark can be ticked and unticked", () => {
+test.if(own)("a task whose text starts like a done mark can be ticked and unticked", () => {
   const setDone = (raw: string, done: boolean) => {
     const tasks = parseTasks(raw);
     tasks[0]!.done = done;
@@ -57,7 +61,7 @@ function restart(placed: ReturnType<typeof place>, ms: number) {
 }
 
 for (const [name, widget] of [["timer", timer], ["pomodoro", pomodoro]] as const) {
-  test(`a click as the ${name} runs out, before the clock's wake, rings instead of pausing at 0:00`, () => {
+  test.if(own)(`a click as the ${name} runs out, before the clock's wake, rings instead of pausing at 0:00`, () => {
     jest.useFakeTimers();
     rings = 0;
     const { state, click, dispose } = place(widget);
@@ -72,7 +76,7 @@ for (const [name, widget] of [["timer", timer], ["pomodoro", pomodoro]] as const
   });
 }
 
-test("a running or paused timer, pomodoro and stopwatch come back after a restart, the time the bar was closed counted", () => {
+test.if(own)("a running or paused timer, pomodoro and stopwatch come back after a restart, the time the bar was closed counted", () => {
   jest.useFakeTimers();
   for (const widget of [timer, pomodoro]) {
     let w = place(widget);
@@ -101,7 +105,7 @@ test("a running or paused timer, pomodoro and stopwatch come back after a restar
   s.dispose();
 });
 
-test("a countdown that ran out while the bar was closed comes back finished, silent, with no chain of pomodoro phases", () => {
+test.if(own)("a countdown that ran out while the bar was closed comes back finished, silent, with no chain of pomodoro phases", () => {
   jest.useFakeTimers();
   rings = 0;
   let t = place(timer);
@@ -128,7 +132,7 @@ function findNode(node: any, test: (props: any) => boolean): any {
   return test(node.props ?? {}) ? node.props : findNode(node.props?.children, test);
 }
 
-test("a timer that ran out unseen while the bar was closed says when it ended, across another restart, until a click", () => {
+test.if(own)("a timer that ran out unseen while the bar was closed says when it ended, across another restart, until a click", () => {
   jest.useFakeTimers();
   const tile = (w: ReturnType<typeof place>) => w.widget.View({ state: w.state, ctx: { instanceId: "test", config: w.config }, preview: false });
   const shown = (w: ReturnType<typeof place>) => {
@@ -158,7 +162,7 @@ test("a timer that ran out unseen while the bar was closed says when it ended, a
   s.dispose();
 });
 
-test("a timer saves when it starts and ends, not on the ticks between, and a gallery preview never saves", () => {
+test.if(own)("a timer saves when it starts and ends, not on the ticks between, and a gallery preview never saves", () => {
   jest.useFakeTimers();
   const w = place(timer);
   const start = Date.now();

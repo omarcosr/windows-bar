@@ -39,7 +39,7 @@ test("on glass an icon at the top of the wave stays inside its plate, clear of t
   expect(cases.filter((c) => (c.plate - c.icon) / 2 <= 4)).toEqual([]);
 }, 30_000);
 
-test("no hover effect moves the icon off the middle of its plate on glass", () => {
+test("on glass only Lift moves the icon off the middle of its plate, as it lifts it everywhere", () => {
   const moves = run<Record<string, string>>(`
     import { config } from "./src/config.ts";
     import { hoverEffects, iconHover } from "./src/widgets/ui.tsx";
@@ -52,7 +52,8 @@ test("no hover effect moves the icon off the middle of its plate on glass", () =
     console.log(JSON.stringify(moves));
     process.exit(0);`);
   expect(moves.zoom).toContain("scale");
-  expect(Object.values(moves).filter((m) => /translate/.test(m))).toEqual([]);
+  expect(moves.lift).toContain("translate");
+  expect(Object.entries(moves).filter(([effect, m]) => effect !== "lift" && /translate/.test(m))).toEqual([]);
 }, 30_000);
 
 test("plates side by side on glass keep a gap, and stay inside the bar", () => {
@@ -118,7 +119,7 @@ test("text and marks read on the full bar in any app's colour", () => {
     const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     const cases = [];
     for (const back of [[255, 255, 255], [240, 240, 240], [204, 204, 204], [255, 214, 10], [128, 128, 128], [0, 120, 212], [30, 30, 30], [0, 0, 0]]) {
-      barTheme(takesInk(\`rgb(\${back})\`));
+      barTheme(takesInk(\`rgb(\${back})\`) ? "light" : "dark");
       const text = ui.text.match(/[0-9a-f]{2}/gi).map((v) => parseInt(v, 16));
       cases.push({ at: String(back), text: contrast(light(text), light(back)) });
     }

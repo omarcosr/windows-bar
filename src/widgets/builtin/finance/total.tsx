@@ -18,14 +18,14 @@ import {
   type Revenue,
 } from "../../../services/finance-providers";
 import { numeric, ui } from "../../../theme";
-import { Meter, Tile } from "../../ui";
+import { Badge, Meter, Tile } from "../../ui";
 import { FluentGlyph } from "../../../menu/dock-menu";
 import { defineWidget, type WidgetSetting } from "../../types";
 import {
-  Badge,
   BadgeRows,
   TITLE_ROW,
   TileTitle,
+  columnMoney,
   chartClick,
   chartMenu,
   chartRow,
@@ -250,8 +250,9 @@ export default defineWidget<Config, Remote<Total>>({
     return (
       <Tile
         icon={<FluentGlyph code={0xe8c7} size={ui.app.icon - 4} color={ui.green} />}
-        value={shown("compact")}
-        width={oneRow() ? 196 : 210}
+        value={d ? columnMoney(goal ? mtd : periodSum(d.daily, asPeriod(c.period)), currency) : "—"}
+        width={oneRow() ? 196 : undefined}
+        style={oneRow() ? undefined : { minWidth: 210 }}
         lead={oneRow() ? undefined : "round"}
         onClick={preview ? undefined : chartClick("panel", undefined, () => totalSource(ctx))}
         tip={{ id: tileAnchor(ctx), lines: tip }}
