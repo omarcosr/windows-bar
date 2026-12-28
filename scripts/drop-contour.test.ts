@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { SNAP, dropMotion, dropPace, dropShape, liftOf, pastBody, type DropFrame, type DropPath } from "../src/menu/drop-shape";
+import { ownProcess } from "./own-process";
 
 /**
  * The drop's outline measured at every frame (menu/drop-shape.ts), as the popups draw it: liquid at
@@ -384,7 +385,10 @@ const RUNS: [string, 0 | 1, number[]][] = [
  */
 const SPEED_STEP = 0.25;
 
-for (const motion of ["smooth", "elastic"] as const)
+// Bun 1.5.0 can crash in this file's arrays in a process with Workers, which other test files start.
+const own = ownProcess(import.meta.path, { timeout: 600_000 });
+
+if (own) for (const motion of ["smooth", "elastic"] as const)
   for (const amount of [0, 2])
     for (const speed of [0.25, 3])
       test(`a ${motion} drop at stretch ${amount * 100} % and speed ${speed * 100} % is liquid at every frame`, () => {
