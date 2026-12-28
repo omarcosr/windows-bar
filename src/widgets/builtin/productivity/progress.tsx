@@ -7,10 +7,8 @@ import { defineWidget } from "../../types";
 import { launch } from "../../../services/windows";
 import { every, onClock, type ClockUnit } from "../../../services/clock";
 
-import { monthName } from "../clocks/shared";
-
-import { t, formatDecimal } from "../../../i18n";
-import { formatDuration, formatTime } from "../../../native/locale-format";
+import { t, formatDecimal, language } from "../../../i18n";
+import { formatDuration, formatNamedDate, formatTime } from "../../../native/locale-format";
 const DAY_MS = 86_400_000;
 const METER = 5;
 
@@ -156,13 +154,14 @@ export const monthProgress = defineWidget({
     const days = Math.round((end - start) / DAY_MS);
     const value = (state.now - start) / (end - start);
     const left = days - d.getDate();
+    const month = formatNamedDate(d, "shortMonthYear", language);
     return (
       <Bar
         id={`tip:${ctx.instanceId}`}
         preview={preview}
         style={String(ctx.config.style)}
         tip={[t("widgets.productivity.progress.dayOf", { p0: d.getDate(), days }), left === 0 ? t("widgets.productivity.progress.lastDayOfMonth") : t("widgets.productivity.progress.dayLeft", { count: left })]}
-        title={`${monthName(d)} ${d.getFullYear()}`}
+        title={month.charAt(0).toUpperCase() + month.slice(1)}
         detail={t("widgets.productivity.progress.dayOf2", { p0: d.getDate(), days, p2: left === 0 ? t("widgets.productivity.progress.lastDay") : t("widgets.productivity.progress.left", { left }) })}
         value={value}
         color={progressColor(ctx.config.color)}

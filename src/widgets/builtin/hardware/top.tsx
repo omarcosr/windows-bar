@@ -91,7 +91,7 @@ const pctText = (v: number) => `${formatNumber(v, { maximumFractionDigits: v < 1
 
 export const topCpu = defineWidget({
   type: "hardware-top-cpu",
-  name: "Top CPU",
+  name: t("widgets.hardware.top.cpuName"),
   description: t("widgets.hardware.top.n3ProgramsUsingProcessor"),
   category: "system",
   defaultConfig: { click: "panel" } as TopConfig,
@@ -117,7 +117,7 @@ export const topCpu = defineWidget({
 
 export const topRam = defineWidget({
   type: "hardware-top-ram",
-  name: "Top RAM",
+  name: t("widgets.hardware.top.ramName"),
   description: t("widgets.hardware.top.n3ProgramsWithMost"),
   category: "system",
   defaultConfig: { click: "panel" } as TopConfig,

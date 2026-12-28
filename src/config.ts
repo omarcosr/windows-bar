@@ -246,7 +246,7 @@ export interface DockConfig {
   /** Download new versions on their own; they install when the user restarts the app. */
   autoUpdate: boolean;
   /** UI language; "system" follows the Windows display language. Applies on the next start. */
-  language: "pt-BR" | "en-US" | "system";
+  language: "pt-BR" | "en-US" | "ja-JP" | "zh-CN" | "system";
   /** The panels' options, only what differs from their defaults; read through src/panels/options.ts, which validates it. */
   panels: StoredPanels;
 }

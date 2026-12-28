@@ -6,7 +6,7 @@ import { clockTip } from "../../services/clock-tooltip";
 import { launch } from "../../services/windows";
 import { numeric, ui } from "../../theme";
 import { defineWidget } from "../types";
-import { formatTime, formatWeekday } from "../../native/locale-format";
+import { formatTime, formatWeekday, formatWeekdayDay } from "../../native/locale-format";
 import { every, onClock } from "../../services/clock";
 
 import { t, language } from "../../i18n";
@@ -76,7 +76,7 @@ export default defineWidget({
           {compact ? (
             // The Windows-height bar (48 px) has room for one line: "Ter 17".
             <Text size={10} weight={700} color="#fff" style={{ ...numeric, lineHeight: 1, shrink: 0 }}>
-              {`${weekday(now)} ${now.getDate()}`}
+              {formatWeekdayDay(now, language)}
             </Text>
           ) : (
             <Column style={{ gap: 0 }}>

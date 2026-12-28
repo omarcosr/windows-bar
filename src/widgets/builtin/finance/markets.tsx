@@ -99,17 +99,17 @@ const CRYPTO_WINDOWS: Record<string, string> = {
 
 /** The chart panel's ranges for crypto (Binance trades every day: 7 days rather than 5 business days). */
 const CRYPTO_RANGES: readonly PanelOption[] = [
-  { value: "24h", label: "1D" },
-  { value: "7d", label: "7D" },
-  { value: "30d", label: "1M" },
-  { value: "90d", label: "3M" },
-  { value: "180d", label: "6M" },
+  { value: "24h", label: tr("widgets.finance.markets.daysShort", { n: 1 }) },
+  { value: "7d", label: tr("widgets.finance.markets.daysShort", { n: 7 }) },
+  { value: "30d", label: tr("widgets.finance.markets.monthsShort", { n: 1 }) },
+  { value: "90d", label: tr("widgets.finance.markets.monthsShort", { n: 3 }) },
+  { value: "180d", label: tr("widgets.finance.markets.monthsShort", { n: 6 }) },
   { value: "1y", label: tr("widgets.finance.markets.yearsShort", { n: 1 }) },
   { value: "5y", label: tr("widgets.finance.markets.yearsShort", { n: 5 }) },
 ];
 
 const CRYPTO_SPAN: Record<string, string> = {
-  "24h": "24 h",
+  "24h": tr("native.duration.hours", { h: 24 }),
   "7d": duration(7, "day"),
   "30d": duration(30, "day"),
   "90d": duration(3, "month"),
@@ -265,11 +265,11 @@ const RANGE_LABELS: Record<string, string> = {
 
 /** The chart panel's ranges for stocks (Yahoo's own ranges). */
 const STOCK_RANGES: readonly PanelOption[] = [
-  { value: "1d", label: "1D" },
-  { value: "5d", label: "5D" },
-  { value: "1mo", label: "1M" },
-  { value: "3mo", label: "3M" },
-  { value: "6mo", label: "6M" },
+  { value: "1d", label: tr("widgets.finance.markets.daysShort", { n: 1 }) },
+  { value: "5d", label: tr("widgets.finance.markets.daysShort", { n: 5 }) },
+  { value: "1mo", label: tr("widgets.finance.markets.monthsShort", { n: 1 }) },
+  { value: "3mo", label: tr("widgets.finance.markets.monthsShort", { n: 3 }) },
+  { value: "6mo", label: tr("widgets.finance.markets.monthsShort", { n: 6 }) },
   { value: "1y", label: tr("widgets.finance.markets.yearsShort", { n: 1 }) },
   { value: "5y", label: tr("widgets.finance.markets.yearsShort", { n: 5 }) },
 ];
@@ -605,9 +605,9 @@ const asFxWindow = (v: unknown): FxWindow => (typeof v === "string" && v in FX_W
 /** The chart panel's ranges for currencies (Frankfurter's time series, one fix per business day). */
 const FX_RANGES: readonly PanelOption[] = [
   { value: "1w", label: tr("widgets.finance.markets.weeksShort", { n: 1 }) },
-  { value: "1m", label: "1M" },
-  { value: "3m", label: "3M" },
-  { value: "6m", label: "6M" },
+  { value: "1m", label: tr("widgets.finance.markets.monthsShort", { n: 1 }) },
+  { value: "3m", label: tr("widgets.finance.markets.monthsShort", { n: 3 }) },
+  { value: "6m", label: tr("widgets.finance.markets.monthsShort", { n: 6 }) },
   { value: "1y", label: tr("widgets.finance.markets.yearsShort", { n: 1 }) },
   { value: "5y", label: tr("widgets.finance.markets.yearsShort", { n: 5 }) },
 ];

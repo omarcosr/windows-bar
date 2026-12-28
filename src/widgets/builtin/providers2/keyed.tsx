@@ -229,9 +229,9 @@ const datafast = defineWidget({
       key: "refresh",
       label: t("widgets.providers2.keyed.refreshEvery"),
       options: [
-        { value: "5", label: "5 min" },
-        { value: "15", label: "15 min" },
-        { value: "30", label: "30 min" },
+        { value: "5", label: t("native.duration.minutes", { m: 5 }) },
+        { value: "15", label: t("native.duration.minutes", { m: 15 }) },
+        { value: "30", label: t("native.duration.minutes", { m: 30 }) },
         { value: "60", label: duration(1, "hour") },
       ],
     },

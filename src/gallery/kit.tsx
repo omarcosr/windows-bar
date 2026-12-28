@@ -1,5 +1,6 @@
 import { Column, Pressable, Row, Select, Slider, Switch, Text, View, component, computed, signal, type Child, type Style } from "@tarve/core";
 import { FluentGlyph } from "../menu/dock-menu";
+import { latinLength } from "../i18n";
 import { numeric } from "../theme";
 
 /** What the pages of the settings and widgets window are made of. */
@@ -211,9 +212,9 @@ const SELECT_CHARS = 30;
  */
 export function ChoiceSetting(props: { id: string; label: string; description?: string; value: string; options: readonly { value: string; label: string }[]; onChange: (v: string) => void }) {
   // Segment: 12 px semibold text (~6.6 px a character) + 22 px padding and border, in a 6 px frame.
-  const width = props.options.reduce((sum, o) => sum + o.label.length * 6.6 + 22, 6);
+  const width = props.options.reduce((sum, o) => sum + latinLength(o.label) * 6.6 + 22, 6);
   const fits = width <= CHOICE_MAX_WIDTH;
-  const Place = !fits && props.options.some((o) => o.label.length > SELECT_CHARS) ? WideSetting : Setting;
+  const Place = !fits && props.options.some((o) => latinLength(o.label) > SELECT_CHARS) ? WideSetting : Setting;
   return (
     <Place label={props.label} description={props.description}>
       {fits ? (

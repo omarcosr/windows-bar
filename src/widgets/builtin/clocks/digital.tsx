@@ -1,6 +1,6 @@
 import { Column, Row, Text, View } from "@tarve/core";
 import { HoverTip } from "../../../menu/hover-tip";
-import { formatDate, formatDayMonth, formatNamedDate } from "../../../native/locale-format";
+import { formatDate, formatDayMonth, formatNamedDate, formatWeekdayDate } from "../../../native/locale-format";
 import { lineBox, numeric, ui, risen, onWhite, LIGHT_TEXT } from "../../../theme";
 import { Tile, compactView } from "../../ui";
 import { dockVertical } from "../../../services/taskbar-prefs";
@@ -18,7 +18,7 @@ function dateText(now: Date, style: string) {
     case "dayMonth":
       return formatNamedDate(now, "weekdayMonthDay", language);
     default:
-      return `${weekdayName(now)}, ${formatDate(now, "short")}`;
+      return formatWeekdayDate(now, formatDate(now, "short"), language);
   }
 }
 
@@ -124,19 +124,21 @@ export const flip = defineWidget({
       </Column>
     );
     const click = clockClick(ctx);
+    const mark = p.suffix ? (
+      <Text size={9} weight={700} color={ui.muted}>
+        {p.suffix}
+      </Text>
+    ) : null;
     return (
       <HoverTip id={click.id} tip={click.tip} panelHover={click.panelHover} disabled={preview}>
         <Tile icon={stacked} padding={{ left: 6, right: 6 }} gap={4} onClick={click.onClick}>
+          {p.suffixBefore ? mark : null}
           {pair(p.hh)}
           <Colon h={h} color={ui.muted} />
           {pair(p.mm)}
           {ctx.config.showSeconds ? <Colon h={h} color={ui.muted} /> : null}
           {ctx.config.showSeconds ? pair(p.ss) : null}
-          {p.suffix ? (
-            <Text size={9} weight={700} color={ui.muted}>
-              {p.suffix}
-            </Text>
-          ) : null}
+          {p.suffixBefore ? null : mark}
         </Tile>
       </HoverTip>
     );

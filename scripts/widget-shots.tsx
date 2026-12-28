@@ -39,7 +39,8 @@ mkdirSync(out, { recursive: true });
 process.env.APPDATA = join(out, "appdata");
 mkdirSync(process.env.APPDATA, { recursive: true });
 
-const { createApp, Window, View, Row, Column, Text, Image } = await import("@tarve/core");
+const { createApp, View, Row, Column, Text, Image } = await import("@tarve/core");
+const { Window } = await import("../src/window");
 const { config, glassBar, pearlBar } = await import("../src/config");
 const { nacreOver, pearlOf } = await import("../src/glass/pearl");
 await import("../src/widgets/builtin");

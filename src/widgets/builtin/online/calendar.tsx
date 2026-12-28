@@ -10,7 +10,7 @@ import { remoteGet } from "../../../services/remote";
 import { remote } from "../finance/shared";
 
 import { t as tr, language } from "../../../i18n";
-import { formatDuration, formatNumber, formatTime, formatWeekday } from "../../../native/locale-format";
+import { formatDuration, formatNumber, formatTime, formatWeekday, formatWeekdayDay } from "../../../native/locale-format";
 const DAY = 86_400_000;
 const line = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const;
 
@@ -29,7 +29,7 @@ export function howSoon(event: CalendarEvent, now: number) {
   if (event.start <= now) return event.allDay ? tr("widgets.online.calendar.today") : tr("widgets.online.calendar.nowUntil", { p0: hhmm(event.end) });
   const mins = Math.round((event.start - now) / 60_000);
   const days = Math.round((startOfDay(event.start) - startOfDay(now)) / DAY);
-  if (event.allDay) return days === 1 ? tr("widgets.online.calendar.tomorrow") : `${formatWeekday(new Date(event.start), language)} ${formatNumber(new Date(event.start).getDate())}`;
+  if (event.allDay) return days === 1 ? tr("widgets.online.calendar.tomorrow") : formatWeekdayDay(new Date(event.start), language);
   if (mins < 60) return tr("widgets.online.calendar.inMin", { p0: Math.max(1, mins) });
   if (days === 0) return mins < 180 ? tr("widgets.online.calendar.inH", { p0: formatDuration(mins) }) : tr("widgets.online.calendar.today2", { p0: hhmm(event.start) });
   if (days === 1) return tr("widgets.online.calendar.tomorrow2", { p0: hhmm(event.start) });
@@ -95,7 +95,7 @@ function urlsOf(value: string) {
 
 export default defineWidget({
   type: "online-calendar",
-  name: "Agenda (iCal)",
+  name: tr("widgets.online.calendar.name"),
   description: tr("widgets.online.calendar.nextEventAndHow"),
   category: "productivity",
   defaultConfig: { urls: "", showAllDay: false },

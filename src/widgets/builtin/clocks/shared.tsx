@@ -1,5 +1,5 @@
 import { Circle, Line, Polygon, Svg, Text, View, store } from "@tarve/core";
-import { formatDatePicture, formatWeekday } from "../../../native/locale-format";
+import { formatMonth, formatWeekday } from "../../../native/locale-format";
 import { openNotificationCenter } from "../../../native/desktop";
 import { zoneOptions } from "../../../native/clocks-zones";
 import { homeClick, homeClickSetting, homeClickTip, homeHover } from "../../../panels/home";
@@ -62,8 +62,8 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Windows' weekday name in the UI language: "ddd" → "Seg", "dddd" → "Segunda-feira". */
 export const weekdayName = (d: Date, long = false) => formatWeekday(d, language, long);
-/** Windows' month name in the UI language: "MMM" → "Nov", "MMMM" → "Novembro". */
-export const monthName = (d: Date, long = false) => capital(formatDatePicture(d, long ? "MMMM" : "MMM", language).replace(/\.$/, ""));
+/** Windows' month name in the UI language: "Nov" / "12月", long "Novembro". */
+export const monthName = (d: Date, long = false) => capital(formatMonth(d, language, long));
 
 /** Menu entries every clock widget shares, the same targets as the Windows clock. */
 export function clockMenu(): DockMenuItem[][] {

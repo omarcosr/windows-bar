@@ -77,7 +77,7 @@ Em **Configurações** você ajusta:
 - **Posição**: alinhamento, distância da borda, reserva de espaço para as janelas maximizadas, faixa em volta do dock (ou a barra inteira) na cor do app aberto e ocultar automaticamente.
 - **Ícones e janelas**: movimento suave ou elástico (com a elasticidade que você quiser), efeito ao passar o mouse, luz ao passar o mouse nos blocos (efeito, cor, intensidade e velocidade), linha de app aberto, ícones empilhados, comportamento do clique, miniaturas e menus que surgem suavemente.
 - **Avisos**: como o ícone de um app pede sua atenção.
-- **Sistema**: idioma (por padrão segue o Windows: português se o Windows estiver em português, senão inglês), abrir com o Windows, atualizações automáticas e restaurar os padrões.
+- **Sistema**: idioma (português, inglês, japonês ou chinês simplificado; por padrão segue o Windows, com inglês para os demais idiomas), abrir com o Windows, atualizações automáticas e restaurar os padrões.
 - **Na barra**: ordem e opções de cada widget que está na barra.
 - **Adicionar**: todos os widgets, com busca e categorias.
 
@@ -194,7 +194,7 @@ Componentes de layout e texto (`Row`, `Column`, `View`, `Text`, `Image`...) e `s
 - Use `ctx.every` em vez de `setInterval`, para o polling parar quando o widget for removido.
 - Mantenha o widget na altura da barra: o `Tile` já cuida disso; prefira larguras fixas.
 - Nada de bloquear a thread principal: chamadas de rede com `fetch` assíncrono, trabalho pesado em serviços.
-- Textos da interface em português e em inglês, sempre por `t()` (veja abaixo).
+- Textos da interface em português, inglês, japonês e chinês simplificado, sempre por `t()` (veja abaixo).
 - Rode `bun run typecheck` antes de abrir o PR e inclua um print do widget na barra.
 
 ### Como o app está organizado
@@ -211,7 +211,7 @@ Componentes de layout e texto (`Row`, `Column`, `View`, `Text`, `Image`...) e `s
 | Vidro, pérola e transições | `src/glass/` |
 | Textos da interface (i18next) | `src/i18n/`, `src/locales/<idioma>/translation.json` |
 
-Todo texto visível passa por `t("namespace.chave")`, com a mesma chave em `src/locales/pt-BR/translation.json` e `src/locales/en-US/translation.json`; o `typecheck` acusa chaves inexistentes.
+Todo texto visível passa por `t("namespace.chave")`, com a mesma chave em cada `src/locales/<idioma>/translation.json` (`pt-BR`, `en-US`, `ja-JP` e `zh-CN`; em japonês e chinês os plurais têm só a forma `_other`); o `typecheck` acusa chaves inexistentes.
 
 As imagens e o vídeo deste README saem de `bun scripts/readme-media.ts` (precisa do Edge e do ffmpeg).
 

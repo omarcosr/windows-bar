@@ -5,7 +5,6 @@ import { appIcon } from "../app-icon";
 import { dockUi } from "../dock/state";
 import { t } from "../i18n";
 import { FluentGlyph } from "../menu/dock-menu";
-import { POPUP_FONT } from "../menu/popup";
 import { taskbarPrefs } from "../services/taskbar-prefs";
 import { numeric, setSeeThrough } from "../theme";
 import { isPanelId, type PanelId } from "../panels/options";
@@ -266,7 +265,7 @@ export function GalleryView() {
       theme={themeOf(taskbarPrefs.accent)}
       // Opaque, not Mica: the material's light/dark follows DWM's immersive dark mode, which winit resets to the
       // system theme on a theme broadcast, so on a light Windows the dark panels turned grey over light Mica.
-      style={{ fontFamily: POPUP_FONT, background: `linear-gradient(180deg, ${deskTone(0.13, 14)}, ${deskTone(0.055, 14)} 45%, ${deskTone(0.03, 13)})` }}
+      style={{ background: `linear-gradient(180deg, ${deskTone(0.13, 14)}, ${deskTone(0.055, 14)} 45%, ${deskTone(0.03, 13)})` }}
     >
       {/* Tarve's own title bar: native drag, snap and resize, drawn in the app's style. */}
       <TitleBar

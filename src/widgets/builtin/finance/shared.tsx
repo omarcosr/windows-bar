@@ -37,7 +37,7 @@ import { defineWidget, type WidgetContext, type WidgetSetting } from "../../type
 import { readsTyping, TYPING } from "../../settings";
 
 import { t, language, formatDecimal } from "../../../i18n";
-import { formatDayMonth, formatTime, formatWeekday } from "../../../native/locale-format";
+import { formatDayMonth, formatTime, formatWeekdayDate } from "../../../native/locale-format";
 /**
  * Below 34 px (a 40–44 px bar) two rows do not fit the tile: the tiles put the change beside the
  * value on one row and leave the chart out (the tip still explains every number).
@@ -92,7 +92,7 @@ export const duration = (n: number, unit: "hour" | "day" | "week" | "month" | "y
 const CURRENCY_NAMES: Record<string, string> = {
   BRL: t("widgets.finance.shared.brazilianReal"),
   USD: t("widgets.finance.shared.usDollar"),
-  EUR: "Euro",
+  EUR: t("widgets.finance.shared.euro"),
   GBP: t("widgets.finance.shared.poundSterling"),
   JPY: t("widgets.finance.shared.japaneseYen"),
   CAD: t("widgets.finance.shared.canadianDollar"),
@@ -100,7 +100,7 @@ const CURRENCY_NAMES: Record<string, string> = {
   CHF: t("widgets.finance.shared.swissFranc"),
   MXN: t("widgets.finance.shared.mexicanPeso"),
   ARS: t("widgets.finance.shared.argentinePeso"),
-  CNY: "Yuan",
+  CNY: t("widgets.finance.shared.yuan"),
   INR: t("widgets.finance.shared.indianRupee"),
   KRW: t("widgets.finance.shared.southKoreanWon"),
   TRY: t("widgets.finance.shared.turkishLira"),
@@ -108,7 +108,7 @@ const CURRENCY_NAMES: Record<string, string> = {
   SEK: t("widgets.finance.shared.swedishKrona"),
   NOK: t("widgets.finance.shared.norwegianKrone"),
   DKK: t("widgets.finance.shared.danishKrone"),
-  PLN: "Złoty",
+  PLN: t("widgets.finance.shared.zloty"),
   NZD: t("widgets.finance.shared.newZealandDollar"),
   SGD: t("widgets.finance.shared.singaporeDollar"),
   HKD: t("widgets.finance.shared.hongKongDollar"),
@@ -128,9 +128,9 @@ export const refreshSetting = {
   key: "refresh" as const,
   label: t("widgets.finance.shared.refreshEvery"),
   options: [
-    { value: "5", label: "5 min" },
-    { value: "15", label: "15 min" },
-    { value: "30", label: "30 min" },
+    { value: "5", label: t("native.duration.minutes", { m: 5 }) },
+    { value: "15", label: t("native.duration.minutes", { m: 15 }) },
+    { value: "30", label: t("native.duration.minutes", { m: 30 }) },
     { value: "60", label: duration(1, "hour") },
   ],
 };
@@ -498,7 +498,7 @@ export function dayLabel(ms: number) {
   const day = new Date(d);
   day.setHours(0, 0, 0, 0);
   const diff = Math.round((today.getTime() - day.getTime()) / 86_400_000);
-  return diff === 0 ? t("widgets.finance.shared.today") : diff === 1 ? t("widgets.finance.shared.yesterday") : `${formatWeekday(d, language)}, ${formatDayMonth(d)}`;
+  return diff === 0 ? t("widgets.finance.shared.today") : diff === 1 ? t("widgets.finance.shared.yesterday") : formatWeekdayDate(d, formatDayMonth(d), language);
 }
 
 /** "hoje às 14:05", "ontem às 21:00", "Seg, 12/05 às 09:30". */
@@ -696,11 +696,11 @@ export function revenueWidget<C extends { label: string }>(spec: RevenueSpec<C>)
 // ---------- the chart panel of revenue tiles ----------
 
 export const REVENUE_RANGES: readonly PanelOption[] = [
-  { value: "7d", label: "7D" },
-  { value: "30d", label: "30D" },
+  { value: "7d", label: t("widgets.finance.markets.daysShort", { n: 7 }) },
+  { value: "30d", label: t("widgets.finance.markets.daysShort", { n: 30 }) },
   { value: "month", label: t("widgets.finance.shared.currentMonth") },
   { value: "prevmonth", label: t("widgets.finance.shared.previousMonth") },
-  { value: "90d", label: "90D" },
+  { value: "90d", label: t("widgets.finance.markets.daysShort", { n: 90 }) },
   { value: "365d", label: t("widgets.finance.shared.year") },
 ];
 

@@ -275,7 +275,7 @@ const opencode = defineWidget({
           </>
         ) : (
         <Column style={{ flex: 1, gap: 2 }}>
-          <Header brand="opencode" right={showsData(u) ? (week ? t("widgets.ai.widgets.sevenDays") : "5 h") : ""} />
+          <Header brand="opencode" right={showsData(u) ? (week ? t("widgets.ai.widgets.sevenDays") : t("native.duration.hours", { h: 5 })) : ""} />
           {showsData(u) ? (
             <Row style={{ align: "end", gap: 6, ...tight() }}>
               <Text size={12} weight={700} color={ui.text} style={numeric}>

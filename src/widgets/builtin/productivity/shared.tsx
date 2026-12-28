@@ -6,6 +6,7 @@ import { mainBar } from "../../../runtime/bar";
 import { systemSound } from "../../../native/productivity-sound";
 import { numeric, ui, onWhite } from "../../../theme";
 import { formatTime } from "../../../native/locale-format";
+import { t } from "../../../i18n";
 import type { WidgetContext } from "../../types";
 import { RoundButton, glyphs, ringSize } from "../../ui";
 
@@ -130,7 +131,7 @@ export function flashBackground(state: { flashUntil: number; now: number }, colo
   return lit ? color : "#3a2a12";
 }
 
-export const minuteOptions = (values: number[]) => values.map((v) => ({ value: String(v), label: `${v} min` }));
+export const minuteOptions = (values: number[]) => values.map((v) => ({ value: String(v), label: t("native.duration.minutes", { m: v }) }));
 /**
  * A caption over a value, the two text lines of the productivity tiles. Sized from the tile so both
  * fit without clipping at every bar height (the 40 px bar's 28 px tile included): the 48 px bar keeps

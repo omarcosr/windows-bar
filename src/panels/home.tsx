@@ -9,7 +9,7 @@ import { openBarSettings } from "../dock/widget-menu";
 import { firstDayOfWeek } from "../native/clocks-zones";
 import { openNotificationCenter, openUri } from "../native/desktop";
 import { dlopen } from "../native/ffi";
-import { clockShowsSeconds, formatNamedDate, formatTime, formatWeekday } from "../native/locale-format";
+import { clockShowsSeconds, formatNamedDate, formatNarrowWeekday, formatTime, formatWeekday } from "../native/locale-format";
 import { timeText } from "../widgets/builtin/clocks/time-text";
 import { lookMove, openPanelSettings, panelLook, panelOfWidget, panelValues, setValue, updatePanel, visibleIds } from "./options";
 import { DockWindow } from "../native/dock-window";
@@ -1909,7 +1909,7 @@ const Weekdays = memo((p: { first: number; tone: string }) => (
       .map((d) => (
         <View key={d.start} style={{ flex: 1, align: "center", justify: "center" }}>
           <Text size={textSize(11.5)} weight={600} color={ui.muted}>
-            {formatWeekday(new Date(d.start), language).charAt(0)}
+            {formatNarrowWeekday(new Date(d.start), language)}
           </Text>
         </View>
       ))}

@@ -33,7 +33,7 @@ const actions = new WeakMap<object, { click(): void; startFor(min: number): void
 
 export default defineWidget<Config, ReturnType<typeof makeState>>({
   type: "productivity-timer",
-  name: "Timer",
+  name: t("widgets.productivity.timer.name"),
   description: t("widgets.productivity.timer.oneClickCountdownOther"),
   category: "productivity",
   defaultConfig: { preset: "5", sound: true },
@@ -144,8 +144,8 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
     const control: DockMenuItem[] = state.active
       ? [
           { label: state.running ? t("widgets.productivity.timer.pause") : t("widgets.productivity.timer.resume"), icon: state.running ? "pause" : "play", onSelect: a.toggle },
-          { label: "+1 min", icon: "plus", onSelect: () => a.add(1) },
-          { label: "+5 min", icon: "plus", onSelect: () => a.add(5) },
+          { label: `+${t("native.duration.minutes", { m: 1 })}`, icon: "plus", onSelect: () => a.add(1) },
+          { label: `+${t("native.duration.minutes", { m: 5 })}`, icon: "plus", onSelect: () => a.add(5) },
           { label: t("widgets.productivity.timer.cancel"), icon: "x", danger: true, onSelect: a.cancel },
         ]
       : [];
@@ -176,7 +176,7 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
           <Tile onClick={a?.click} background={flashBackground(state)} style={{ minWidth: 124 }}>
             <Ring value={flashing || ended ? 1 : progress} color={flashing || ended ? ui.amber : ui.blue} />
             <Stack
-              label={flashing || ended ? t("widgets.productivity.timer.timesUp") : idle && !preview ? "Timer" : state.running || preview ? t("widgets.productivity.timer.left") : t("widgets.productivity.timer.paused")}
+              label={flashing || ended ? t("widgets.productivity.timer.timesUp") : idle && !preview ? t("widgets.productivity.timer.name") : state.running || preview ? t("widgets.productivity.timer.left") : t("widgets.productivity.timer.paused")}
             value={flashing ? "0:00" : ended ? formatTime(new Date(state.endedAt)) : clock(left)}
             valueColor={idle && !preview && !ended ? ui.muted : ui.text}
           />
