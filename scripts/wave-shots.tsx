@@ -87,7 +87,7 @@ const { Image, Row, Text, View, Window, createApp, store } = await import("@tarv
 const { light: lightOf, shown: valueOf } = await import("../src/dock/blend");
 const { AppLights, litAppPlate } = await import("../src/widgets/lights");
 const { dockMetrics, magnifyRowProps, magnifyStyles } = await import("../src/widgets/magnify");
-const { SlidingPlate } = await import("../src/widgets/ui");
+const { Plate, SlidingPlate, litGround } = await import("../src/widgets/ui");
 const theme = await import("../src/theme");
 /** Where the app in front sits among the tiles, and its colour: its plate casts the app's light (widgets/lights.tsx AppLights). */
 const FRONT = 3;
@@ -114,7 +114,7 @@ function Tiles() {
     <Row style={{ direction: vertical ? "column" : "row", align: "center" }}>
       <Row ref={(h) => (tileRow = h ?? tileRow)} {...tileRowProps} style={{ position: "relative", direction: vertical ? "column" : "row", align: "center" }}>
         {sliding ? (
-          <SlidingPlate id="harness" selected={front.at < 0 ? null : { key: String(front.at), at: front.at }} slot={u.app.slot} plate={u.app.plate} height={u.tile.height} out={u.app.plateOut} onGo={(shown, ms) => plateGoes("harness", shown, ms)} look={litAppPlate(rgbOf(ICONS[Math.max(0, front.at)]!))}>
+          <SlidingPlate id="harness" selected={front.at < 0 ? null : { key: String(front.at), at: front.at }} slot={u.app.slot} plate={u.app.plate} height={u.tile.height} out={u.app.plateOut} onGo={(shown, ms) => plateGoes("harness", shown, ms)} look={{ lit: { ...litAppPlate(rgbOf(ICONS[Math.max(0, front.at)]!)), ground: litGround() } }}>
             {front.at < 0 ? null : <AppLights colour={rgbOf(ICONS[front.at]!)} mark opened={false} plate="harness" />}
           </SlidingPlate>
         ) : null}
@@ -123,9 +123,9 @@ function Tiles() {
           return (
             <View key={icon} ref={i === FRONT ? (h) => (frontTile = h ?? frontTile) : undefined} style={{ position: "relative", width: vertical ? u.tile.height : u.app.slot, height: vertical ? u.app.slot : u.tile.height, align: "center", justify: "center", ...s.slot }}>
               {i === FRONT && !vertical && !sliding ? (
-                <View style={{ position: "absolute", left: (u.app.slot - u.app.plate) / 2 + s.grow, top: -u.app.plateOut, width: u.app.plate, height: u.app.plate, ...litAppPlate(colour) }}>
+                <Plate box={{ position: "absolute", left: (u.app.slot - u.app.plate) / 2 + s.grow, top: -u.app.plateOut, width: u.app.plate, height: u.app.plate }} look={{ lit: { ...litAppPlate(colour), ground: litGround() } }}>
                   <AppLights colour={colour} mark opened={false} />
-                </View>
+                </Plate>
               ) : null}
               <View style={s.box}>
                 <View style={{ ...s.icon, radius: 6, background: probe ? "#b0109c" : icon }} />

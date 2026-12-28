@@ -12,7 +12,7 @@ import { formatDatePicture } from "../native/locale-format";
 import { tileDragProps } from "../dock/state";
 import { glassUi } from "../glass/state";
 import { systemScale } from "../native/shell-icon";
-import { litPicture, type Paint } from "./lit-picture";
+import { litPicture, litSlices, type Lit, type Paint } from "./lit-picture";
 
 import { t, language } from "../i18n";
 /**
@@ -735,10 +735,7 @@ export function HoverLight(props: { radius: number; over?: string; inset?: numbe
     return { fill: lit(fill), edge: lit(line) };
   };
   const { fill, edge } = look();
-  // On the bar of glass a block lies on another window: the glass.
-  const apart = !props.over && glassUi.refracting && glassUi.linear;
-  const ground = apart ? null : props.over && HEX.test(props.over) ? channels(props.over) : onWhite() ? PALE_CARD : DARK_CARD;
-  return <LitHover inset={inset} radius={radius} ground={ground} fill={part === "line" ? null : fill} edge={part === "fill" ? null : edge} />;
+  return <LitHover inset={inset} radius={radius} ground={litGround(props.over)} fill={part === "line" ? null : fill} edge={part === "fill" ? null : edge} />;
 }
 
 /** The shade under a plate of white glass. */
@@ -746,6 +743,13 @@ const SHADE = [96, 110, 160];
 /** About what the blocks of a dark and of a light bar show. */
 const DARK_CARD = [44, 45, 50];
 const PALE_CARD = [242, 243, 248];
+/** What a lit box lies on in the dock (lit-picture.ts), on a block of the colour `over` or of none. */
+export function litGround(over?: string): Lit["ground"] {
+  if (over && HEX.test(over)) return channels(over);
+  // On the bar of glass that is another window: the glass.
+  if (!over && glassUi.refracting && glassUi.linear) return null;
+  return onWhite() ? PALE_CARD : DARK_CARD;
+}
 
 /** That plate, drawn px by px (lit-picture.ts) once its size is known. */
 const LitHover = component((_: { inset: number; radius: number; ground: readonly number[] | null; fill: Paint | null; edge: Paint | null }) => {
@@ -944,10 +948,45 @@ export function pressLook(): Style {
   };
 }
 
-/** Where each sliding plate is, and which way it last went; `jump`: it appears there instead of going. */
-const plates = new Map<string, { key: string; at: number; forward: boolean; jump: boolean; hiddenAt: number; look: Style; children?: Child }>();
+/** How a plate behind an icon looks: a style, or lit from above, drawn px by px (lit-picture.ts). */
+export type PlateLook = { style: Style; lit?: undefined } | { lit: Lit & { radius: number }; style?: undefined };
+
+/** Its box's style: a lit one keeps the border's place, which what lies on the plate counts from. */
+const plateStyle = (look: PlateLook): Style => look.style ?? { radius: look.lit.radius, borderWidth: 1, borderColor: "rgba(0,0,0,0)" };
+
+/** A lit plate `height` high over all of the box it lies in, whose border it covers, as wide as that is at each moment. */
+function LitPlate(props: { lit: Lit & { radius: number }; height: number; style?: Style }) {
+  const { radius, ...paints } = props.lit;
+  const scale = systemScale();
+  const end = Math.ceil(radius * scale) + 2;
+  const [left, middle, right] = litSlices({ ...paints, width: 2 * end + 2, height: Math.round(props.height * scale), radius: radius * scale, line: Math.max(1, scale) });
+  const side = end / scale;
+  const box = { position: "absolute", top: 0, bottom: 0 } as const;
+  const fills = { width: "100%", height: "100%", radius: 0 } as const;
+  return (
+    <View style={{ position: "absolute", left: -1, right: -1, top: -1, bottom: -1, pointerEvents: "none", ...props.style }}>
+      <View style={{ ...box, left: 0, width: side }}><Image src={left} width={side} height={props.height} fit="fill" style={fills} /></View>
+      <View style={{ ...box, left: side, right: side }}><Image src={middle} width={side} height={props.height} fit="fill" style={fills} /></View>
+      <View style={{ ...box, right: 0, width: side }}><Image src={right} width={side} height={props.height} fit="fill" style={fills} /></View>
+    </View>
+  );
+}
+
+/** A plate that stays where it is, in `box`. */
+export function Plate(props: { box: Style & { height: number }; look: PlateLook; children?: Child }) {
+  return (
+    <View style={{ ...props.box, ...plateStyle(props.look) }}>
+      {props.look.lit ? <LitPlate lit={props.look.lit} height={props.box.height} /> : null}
+      {props.children}
+    </View>
+  );
+}
+
+/** Where each sliding plate is, and which way it last went; `jump`: it appears there instead of going. `lits`: how it is lit (`on`) and was before, which it fades from. */
+const plates = new Map<string, { key: string; at: number; forward: boolean; jump: boolean; hiddenAt: number; look: PlateLook; lits: (PlateLook["lit"] | undefined)[]; on: 0 | 1; children?: Child }>();
 const PLATE_GO_MS = 400;
 const PLATE_FADE_MS = 120;
+const PLATE_COLOUR_MS = 260;
 /** Room past any row, which the plate's far side is measured from: it stays put when the row grows. */
 const PLATE_FIELD = 6000;
 
@@ -956,7 +995,7 @@ const PLATE_FIELD = 6000;
  * on springs, the side ahead first, so it stretches on the way. `selected` is that icon's key and
  * its slot, or null while none is. `onGo` hears that it sets out, whether to be shown, and how long it takes (ms).
  */
-export function SlidingPlate(props: { onGo?: (shown: boolean, ms: number) => void; id: string; selected: { key: string; at: number } | null; slot: number; plate: number; height: number; out?: number; look: Style; children?: Child }) {
+export function SlidingPlate(props: { onGo?: (shown: boolean, ms: number) => void; id: string; selected: { key: string; at: number } | null; slot: number; plate: number; height: number; out?: number; look: PlateLook; children?: Child }) {
   const now = performance.now();
   let state = plates.get(props.id);
   const { selected } = props;
@@ -968,7 +1007,7 @@ export function SlidingPlate(props: { onGo?: (shown: boolean, ms: number) => voi
     // Not when the same icon got another place (an app closed before it): the icons jump there too.
     // A moment without any (Alt+Tab's window in front) does not count as gone.
     const gone = !state || (state.hiddenAt > 0 && now - state.hiddenAt > 400);
-    state = { key: selected.key, at: selected.at, forward: selected.at > (state?.at ?? 0), jump: gone || state!.key === selected.key, hiddenAt: 0, look: props.look };
+    state = { key: selected.key, at: selected.at, forward: selected.at > (state?.at ?? 0), jump: gone || state!.key === selected.key, hiddenAt: 0, look: state?.look ?? props.look, lits: state?.lits ?? [], on: state?.on ?? 0 };
     plates.set(props.id, state);
     props.onGo?.(true, state.jump || !elastic() ? PLATE_FADE_MS : PLATE_GO_MS);
   } else {
@@ -976,14 +1015,21 @@ export function SlidingPlate(props: { onGo?: (shown: boolean, ms: number) => voi
     state.hiddenAt = 0;
   }
   // With none selected it fades out as it was.
-  if (selected) Object.assign(state, { look: props.look, children: props.children });
+  const recolours = !state.jump && elastic();
+  if (selected) {
+    if (JSON.stringify(props.look.lit) !== JSON.stringify(state.lits[state.on])) {
+      if (recolours) state.on = state.on ? 0 : 1;
+      state.lits[state.on] = props.look.lit;
+    }
+    Object.assign(state, { look: props.look, children: props.children });
+  }
   const left = state.at * props.slot + (props.slot - props.plate) / 2;
   // No bounce: past its place it would lie crooked around the icon.
   const ahead = move(0, 260, 0);
   const behind = move(0, PLATE_GO_MS, 0);
   const transition: Style["transition"] = {
     opacity: { duration: PLATE_FADE_MS, easing: "easeOut" },
-    ...(state.jump || !elastic() ? {} : { background: { duration: 260, easing: "easeOut" }, borderColor: { duration: 260, easing: "easeOut" } }),
+    ...(recolours ? { background: { duration: PLATE_COLOUR_MS, easing: "easeOut" }, borderColor: { duration: PLATE_COLOUR_MS, easing: "easeOut" } } : {}),
     ...(state.jump ? {} : { left: state.forward ? behind : ahead, right: state.forward ? ahead : behind }),
   };
   return (
@@ -996,11 +1042,15 @@ export function SlidingPlate(props: { onGo?: (shown: boolean, ms: number) => voi
           left,
           right: PLATE_FIELD - left - props.plate,
           radius: devicePx(8),
-          ...state.look,
+          ...plateStyle(state.look),
           opacity: selected ? 1 : 0,
           transition,
         }}
       >
+        {[0, 1].map((n) => {
+          const lit = state.lits[n];
+          return lit ? <LitPlate key={`lit${n}`} lit={lit} height={props.height + 2 * (props.out ?? 0)} style={{ opacity: n === state.on ? 1 : 0, ...(recolours ? { transition: { opacity: { duration: PLATE_COLOUR_MS, easing: "easeOut" } } } : {}) }} /> : null;
+        })}
         {state.children}
       </View>
     </View>

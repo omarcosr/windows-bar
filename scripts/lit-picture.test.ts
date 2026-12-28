@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { layOver, light } from "../src/dock/blend";
-import { litPicture } from "../src/widgets/lit-picture";
+import { litPicture, litSlices } from "../src/widgets/lit-picture";
 
 const DARK = [40, 42, 48];
 const LIGHT = [242, 243, 248];
@@ -55,4 +55,21 @@ test("nothing of it is cut off at the box's sides, and one of a size and look is
   expect(alpha(30, 0)).toBeGreaterThan(alpha(30, 18) * 2);
   expect(alpha(0, 18)).toBe(alpha(59, 18));
   expect(litPicture({ ...box })).toBe(litPicture(box));
+});
+
+test("cut in three to stretch, it is the same box at any width", () => {
+  const look = { height: 40, radius: 10, line: 1, ground: null, fill: { colour: [60, 140, 235], top: 0.18, bottom: 0.06 }, edge: { colour: [111, 170, 240], top: 0.29, bottom: 0.07 } };
+  const [left, middle, right] = litSlices({ ...look, width: 26 });
+  const wide = litPicture({ ...look, width: 90 });
+  const column = (of: { rgba: Uint8Array | Uint8ClampedArray; width: number }, x: number) => Array.from({ length: 40 * 4 }, (_, i) => of.rgba[((i >> 2) * of.width + x) * 4 + (i & 3)]);
+  for (let x = 0; x < 12; x++) {
+    expect(column(left, x)).toEqual(column(wide, x));
+    expect(column(right, x)).toEqual(column(wide, 78 + x));
+  }
+  for (const x of [0, 1]) expect(column(middle, x)).toEqual(column(wide, 45));
+});
+
+test("a faint fill in a colour goes down in even steps, with no stripes", () => {
+  const { rgba } = litPicture({ width: 40, height: 40, radius: 10, line: 1, ground: null, fill: { colour: [235, 235, 240], top: 0.18, bottom: 0.06 } });
+  for (let y = 3; y < 37; y++) for (let c = 0; c < 4; c++) expect(rgba[(y * 40 + 20) * 4 + c]!).toBeLessThanOrEqual(rgba[((y - 1) * 40 + 20) * 4 + c]!);
 });

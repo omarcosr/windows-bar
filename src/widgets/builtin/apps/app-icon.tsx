@@ -7,7 +7,7 @@ import { accentMark, devicePx, ui, veil } from "../../../theme";
 import { dockVertical } from "../../../services/taskbar-prefs";
 import { elastic, move } from "../../../motion";
 import { appLight, markLook, pointerOnApp } from "../../lights";
-import { HitReach, axisBox, dockButton, iconLook, windowsHighlight, windowsHoverPlate } from "../../ui";
+import { HitReach, Plate, axisBox, dockButton, iconLook, windowsHighlight, windowsHoverPlate } from "../../ui";
 import { MAGNIFIED, dockMetrics, magnifyBitmap, magnifying, magnifyStyles, spreading } from "../../magnify";
 import { attentionLook, attentionMotion } from "./attention";
 import { dragHoverApp, dropOnApp } from "./file-drop";
@@ -87,14 +87,9 @@ export function AppIcon(props: {
   const plate = spreading() ? null : item.attention && attentionPlate ? (
     <View style={{ ...plateBox(), ...attentionPlate }} />
   ) : inFront && !props.slides ? (
-    <View
-      style={{
-        ...plateBox(),
-        ...activePlate(iconPath(item)),
-      }}
-    >
+    <Plate box={plateBox()} look={activePlate(iconPath(item))}>
       {frontLights(item)}
-    </View>
+    </Plate>
   ) : null;
   return (
     <Pressable

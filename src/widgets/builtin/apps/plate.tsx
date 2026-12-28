@@ -1,9 +1,9 @@
-import type { Style } from "@tarve/core";
 import { config, glassBar } from "../../../config";
-import { devicePx, litPlate, ui, veil } from "../../../theme";
+import { GLASS_PLATE, devicePx, litPlate, onWhite, ui, veil } from "../../../theme";
 import { dockVertical } from "../../../services/taskbar-prefs";
 import { stirPearl } from "../../../glass/pearl";
 import { AppLights, appLight, litAppPlate } from "../../lights";
+import { litGround, type PlateLook } from "../../ui";
 import { iconPath, type Item } from "./item";
 import { appProgress } from "./progress-badge";
 import { starting } from "./starting";
@@ -38,8 +38,11 @@ export function plateBox() {
 }
 
 /** The plate of the app in front (whose icon is at `icon`), as the taskbar's. */
-export function activePlate(icon = ""): Style {
+export function activePlate(icon = ""): PlateLook {
   const colour = icon ? appLight(icon) : null;
-  if (colour) return litAppPlate(colour);
-  return glassBar() ? litPlate(0.85) : { background: veil(0.1), borderWidth: 1, borderColor: veil(0.07) };
+  if (colour) return { lit: { ...litAppPlate(colour), ground: litGround() } };
+  if (!glassBar()) return { style: { background: veil(0.1), borderWidth: 1, borderColor: veil(0.07) } };
+  if (onWhite()) return { style: litPlate(0.85) };
+  const white = ([top, bottom]: readonly [number, number]) => ({ colour: [255, 255, 255], top: top * 0.85, bottom: bottom * 0.85 });
+  return { lit: { radius: devicePx(8), fill: white(GLASS_PLATE.fill), edge: white(GLASS_PLATE.line), ground: litGround() } };
 }

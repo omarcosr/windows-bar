@@ -8,13 +8,14 @@ import { coverColour, iconColour } from "../services/picture-color";
 import { dockVertical } from "../services/taskbar-prefs";
 import { devicePx, onWhite, ui } from "../theme";
 import { desktop, flashing } from "../services/windows";
+import type { Paint } from "./lit-picture";
 import { spreading, whenPointerGone } from "./magnify";
 
 /** The lights of the "light" bar: the app in front, the music and the pointer each cast one from its top edge. */
 
 /** `alpha` at the strength set in Settings; a light falls deeper on a light bar, where a pale one would not show. */
-const lit = ([r, g, b]: RGB, alpha: number) =>
-  `rgba(${r},${g},${b},${Math.min(1, (alpha * (onWhite() ? 1.8 : 1) * Math.max(0, Number(config.lightStrength) || 0)) / 100).toFixed(3)})`;
+const strong = (alpha: number) => Math.min(1, (alpha * (onWhite() ? 1.8 : 1) * Math.max(0, Number(config.lightStrength) || 0)) / 100);
+const lit = ([r, g, b]: RGB, alpha: number) => `rgba(${r},${g},${b},${strong(alpha).toFixed(3)})`;
 const pale = (rgb: RGB, white = 0.26) => rgb.map((v) => Math.round(v * (1 - white) + 255 * white)) as RGB;
 /** On a light bar: the colour dark enough to tell from it (luminance at most 0.45), as accentMark does. */
 const deep = (rgb: RGB) => {
@@ -80,12 +81,11 @@ export const appLight = (icon: string): RGB | null => (lightBar() && config.appL
 export const markLook = (colour: RGB): Style => ({ background: `rgb(${shade(colour).join(",")})` });
 
 /** The plate of the app in front in its colour, lit from above. */
-export function litAppPlate(colour: RGB): Style {
+export function litAppPlate(colour: RGB): { radius: number; fill: Paint; edge: Paint } {
   return {
     radius: devicePx(10),
-    background: `linear-gradient(180deg, ${lit(colour, 0.15)}, ${lit(colour, 0.05)})`,
-    borderWidth: 1,
-    borderColor: `linear-gradient(180deg, ${lit(shade(colour), 0.24)}, ${lit(shade(colour), 0.06)})`,
+    fill: { colour, top: strong(0.15), bottom: strong(0.05) },
+    edge: { colour: shade(colour), top: strong(0.24), bottom: strong(0.06) },
   };
 }
 

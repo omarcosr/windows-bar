@@ -375,6 +375,9 @@ export function accentMark() {
   return `rgb(${r},${g},${b})`;
 }
 
+/** How strong the fill and the line of a plate of glass are at their top and at their bottom. */
+export const GLASS_PLATE = { fill: [0.12, 0.05], line: [0.18, 0.05] } as const;
+
 /** A plate of glass lit from above, for what is hovered or selected on a bar of glass; `strength` 1 is the selected one. */
 export function litPlate(strength: number, color?: string): Style {
   if (onWhite()) {
@@ -390,7 +393,7 @@ export function litPlate(strength: number, color?: string): Style {
   }
   color ??= "255,255,255";
   const a = (v: number) => `rgba(${color},${(v * strength).toFixed(3)})`;
-  return { background: `linear-gradient(180deg, ${a(0.12)}, ${a(0.05)})`, borderWidth: 1, borderColor: `linear-gradient(180deg, ${a(0.18)}, ${a(0.05)})` };
+  return { background: `linear-gradient(180deg, ${a(GLASS_PLATE.fill[0])}, ${a(GLASS_PLATE.fill[1])})`, borderWidth: 1, borderColor: `linear-gradient(180deg, ${a(GLASS_PLATE.line[0])}, ${a(GLASS_PLATE.line[1])})` };
 }
 
 /** `color` (rgb()/rgba()/#rrggbb) with its channels scaled by 1 - amount: 0.15 is 15% darker. */

@@ -5,7 +5,7 @@ import { activateWindowButton, desktop, flashing, type AppWindow } from "../../.
 import { config, glassBar } from "../../../config";
 import { accentMark, devicePx, ui, veil } from "../../../theme";
 import { appLight, markLook } from "../../lights";
-import { HitReach, dockButton, iconLook, windowsHighlight, windowsHoverPlate } from "../../ui";
+import { HitReach, Plate, dockButton, iconLook, windowsHighlight, windowsHoverPlate } from "../../ui";
 import { cursorPos } from "../../../native/win32";
 import { popupSystemMenu } from "../../../native/system-menu";
 import { attentionLook, attentionMotion } from "./attention";
@@ -61,7 +61,7 @@ export function WindowButton(props: {
   const look = iconPress(item);
   const light = active && !attention ? appLight(iconPath(item)) : null;
   const box = { position: "absolute", top: -ui.app.plateOut, left: inset, width: width - inset * 2, height: ui.tile.height + 2 * ui.app.plateOut, radius: devicePx(8) } as const;
-  const plate = attentionPlate || active ? <View style={{ ...box, ...(attentionPlate ?? activePlate(iconPath(item))) }} /> : null;
+  const plate = attentionPlate || active ? <Plate box={box} look={attentionPlate ? { style: attentionPlate } : activePlate(iconPath(item))} /> : null;
   return (
     <Pressable
       id={id}
