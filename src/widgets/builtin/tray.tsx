@@ -190,6 +190,9 @@ function endPlacement() {
   trayDrag.slot = -1;
 }
 
+/** Px an icon's light keeps from the top and the bottom of its button, which is as high as the tile: the tile's round corners would cut into it. */
+const LIGHT_INSET = 3;
+
 /** The room an icon will land in opens under the pointer, as the taskbar's icons make room. */
 const GAP_MOTION = { width: { duration: 160, easing: "easeOut" as const } };
 
@@ -340,7 +343,7 @@ function TrayButton(props: { icon: TrayIcon; preview?: boolean; movable?: boolea
       />
       {/* As the taskbar's notification icons: a light behind the icon, with no zoom or lift. */}
       <HoverGlow radius={7} />
-      <HoverLight radius={7} />
+      <HoverLight radius={7} inset={dockVertical() && !props.preview ? 0 : LIGHT_INSET} />
       <Image src={shownIcon(icon)} width={trayIcon()} height={trayIcon()} fit="contain" style={{ radius: 0 }} />
     </Pressable>
     </HoverTip>
@@ -608,7 +611,7 @@ export default defineWidget({
         >
           <HitReach height={vertical ? 30 : 36} onClick={openArrow} onHover={arrowHover} drag={arrowDrop} />
           <HoverGlow radius={7} />
-          <HoverLight radius={7} />
+          <HoverLight radius={7} inset={vertical ? 0 : LIGHT_INSET} />
           {/* The taskbar's "Mostrar ícones ocultos" arrow (ChevronUp glyph). */}
           {/* Pointing to where the flyout opens: up, or down / right / left on the other edges. */}
           <FluentGlyph code={preview ? 0xe70e : ARROWS[dockEdge()]} size={12} color={ui.text} />

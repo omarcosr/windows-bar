@@ -9,6 +9,7 @@
  *   --heights 40,48,64   bar heights (default 40,48,64)
  *   --live               also the live variant ("shot:<type>", ticking, on scripts/sample-feeds.ts's answers)
  *   --hover              one extra PNG per type with the pointer resting on its tile
+ *   --set <json>         settings of the bar's to draw them with, e.g. {"blockHover":"plate"}
  *   --out <dir>          default %EMPRYO_TMP%\widget-shots (in the temp folder: the walls let nothing else be written)
  *   --name <prefix>      file name prefix (default the group or "types")
  *   --tips               with --hover: also the dock's hover tip (its own window, above the bottom
@@ -39,7 +40,8 @@ process.env.APPDATA = join(out, "appdata");
 mkdirSync(process.env.APPDATA, { recursive: true });
 
 const { createApp, Window, View, Row, Column, Text, Image } = await import("@tarve/core");
-const { config, glassBar } = await import("../src/config");
+const { config, glassBar, pearlBar } = await import("../src/config");
+const { nacreOver, pearlOf } = await import("../src/glass/pearl");
 await import("../src/widgets/builtin");
 const { allWidgets } = await import("../src/widgets/registry");
 const { mountWidget, setWidgetApp } = await import("../src/widgets/host");
@@ -60,6 +62,7 @@ if (!defs.length) {
   process.exit(1);
 }
 const heights = (arg("--heights") ?? "40,48,64").split(",").map(Number);
+Object.assign(config, JSON.parse(arg("--set") ?? "{}"));
 const live = argv.includes("--live");
 const hover = argv.includes("--hover");
 const tips = argv.includes("--tips");
@@ -93,7 +96,9 @@ function glassPicture(height: number) {
   if (!known) {
     const [w, h] = [Math.round(BAR_W * s), Math.round(height * s)];
     const body = { x: 0, y: 0, w, h, r: 18 * s };
-    const { shown } = buildScene(wall(w, h), { bodies: [body], glass: glassOf(), scale: s, shadow: 0 });
+    const pearl = pearlBar() ? pearlOf() : undefined;
+    const { shown } = buildScene(wall(w, h), { bodies: [body], glass: glassOf(), scale: s, shadow: 0, pearl });
+    if (pearl) nacreOver(shown, body, pearl, s);
     known = { rgba: new Uint8Array(shown.data.buffer), width: w, height: h, premultiplied: true, cacheKey: `shot-glass:${key}` };
     scenes.set(key, known);
   }

@@ -6,6 +6,7 @@ import { POPUP_RENDERER } from "../dock/surfaces";
 import { refreshWave, restackWave } from "../dock/wave-window";
 import { wallpaperPixels } from "../native/desktop-picture";
 import { DockWindow, cloak } from "../native/dock-window";
+import { blendsLinearAt } from "../native/colour-mode";
 import { onShellEvent, onWatchChange, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA } from "../native/shell-events";
 import { isCloaked, setWindowPosOffThread, stayOnStrip, windowRect, type HWND, type Rect } from "../native/win32";
 import { appColor } from "../services/app-color";
@@ -273,6 +274,7 @@ async function update() {
   place = next;
   if (!strip && wallStale) {
     wallStale = false;
+    glassUi.linear = blendsLinearAt((dockRect.left + dockRect.right) / 2, (dockRect.top + dockRect.bottom) / 2);
     wall = await readWall(next, dockRect);
     // Explorer had no desktop to read yet.
     if (!wall) wallStale = true;

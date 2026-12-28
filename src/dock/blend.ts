@@ -24,7 +24,7 @@ export const shown = (l: number) => SHOWN[l >= 1 ? 4095 : (Math.sqrt(l) * 4095 +
  * alphas each over three grounds (Windows 11 26200, HDR, its SDR white at 288 nits): within 0.012 of it.
  */
 const eased = (x: number) => x * x + (0.165 - 0.09 * x) * (x - x * x);
-const laidShare = (x: number, luminance: number) => luminance * eased(x) + (1 - luminance) * (1 - eased(1 - x));
+export const laidShare = (x: number, luminance: number) => luminance * eased(x) + (1 - luminance) * (1 - eased(1 - x));
 
 /** The alpha DWM lays `share` of a colour of that luminance for: laidShare turned around. */
 export function alphaFor(share: number, luminance: number) {

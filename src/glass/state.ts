@@ -59,6 +59,8 @@ export const pearlOverApps = (blur: boolean, opacity: number) => (blur ? "rgba(0
 export const glassUi = store({
   /** The glass window behind the dock shows the scene: the dock draws no background of its own. */
   refracting: false,
+  /** Windows lays the dock over that window in linear light there (native/colour-mode.ts). */
+  linear: false,
   /** The wallpaper's main colour, which the popups take too. */
   tone: [90, 110, 160] as [number, number, number],
   /** The colour of the app in front the dock paints around the glass (followsAppColor), which the picture in `rims` is made for. */

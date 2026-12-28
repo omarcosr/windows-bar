@@ -1,4 +1,4 @@
-import { Circle, Image, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, type Child, type DraggableProps, type DropTargetProps, type Style } from "@tarve/core";
+import { Circle, Image, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, component, signal, type Child, type DraggableProps, type DropTargetProps, type Style } from "@tarve/core";
 import { Fragment } from "@tarve/core/jsx-runtime";
 import { COMPACT_PAD, devicePx, lightMode, litPlate, numeric, ui, veil, onWhite } from "../theme";
 import { elastic, motionMs, move } from "../motion";
@@ -10,6 +10,9 @@ import { toggleDockMenu, type DockMenuSpec } from "../menu/dock-menu";
 import { fullForm } from "./form";
 import { formatDatePicture } from "../native/locale-format";
 import { tileDragProps } from "../dock/state";
+import { glassUi } from "../glass/state";
+import { systemScale } from "../native/shell-icon";
+import { litPicture, type Paint } from "./lit-picture";
 
 import { t, language } from "../i18n";
 /**
@@ -125,7 +128,8 @@ export function Tile(props: {
         props.onClick!();
       }
     : undefined;
-  const lit = clickable ? <HoverLight radius={ui.tile.radius} over={props.background} /> : null;
+  const edged = inDock && !!style.borderWidth;
+  const lit = clickable ? <HoverLight radius={ui.tile.radius - (Number(style.borderWidth) || 0)} over={props.background} part={edged ? "fill" : undefined} /> : null;
   if (clickable && inDock) {
     // As the taskbar's clock: the bar's whole height (HitReach) and the tile's square corners take the
     // pointer. The rounded, clipping card is a child, so its corners and clip do not cut them away.
@@ -158,6 +162,7 @@ export function Tile(props: {
           {lit}
           {children}
         </View>
+        {edged ? <HoverLight radius={ui.tile.radius} over={props.background} part="line" /> : null}
       </Pressable>
     );
   }
@@ -667,21 +672,37 @@ export function glowColor(): string {
   return glowColors.find((g) => g.value === config.glowColor)?.color ?? taskbarPrefs.accent;
 }
 
+const HEX = /^#[0-9a-f]{6}$/i;
 const channels = (hex: string) => hex.slice(1).match(/../g)!.map((h) => parseInt(h, 16));
 
-/** The hover of a widget or a tray icon (config.blockHover): its colour as "r,g,b", and how strong it is there. */
+/** The hover of a widget or a tray icon (config.blockHover): its colour, and how strong it is there. */
 function blockHover(over?: string) {
   const strength = Math.max(0.25, Math.min(2, Number(config.blockHoverIntensity ?? 100) / 100));
-  const chosen = config.blockHoverColor === "auto" ? undefined : (glowColors.find((g) => g.value === config.blockHoverColor)?.color ?? taskbarPrefs.accent);
+  // White on a white bar would not show: there it is the automatic one.
+  const white = config.blockHoverColor === "white";
+  const chosen = config.blockHoverColor === "auto" || (white && onWhite()) ? undefined : (glowColors.find((g) => g.value === config.blockHoverColor)?.color ?? taskbarPrefs.accent);
   // On a light colour of its own a lighter wash would not show.
-  const [r, g, b] = over && /^#[0-9a-f]{6}$/i.test(over) ? channels(over) : [0, 0, 0];
+  const [r, g, b] = over && HEX.test(over) ? channels(over) : [0, 0, 0];
   const dark = !chosen && r! * 0.2126 + g! * 0.7152 + b! * 0.0722 > 150;
   // Nor on the light bar's near-white tiles: there it greys them a little, as Windows 11's light controls do.
   const wash = !chosen && !dark && lightMode();
-  const colour = chosen ? channels(chosen).join(",") : dark || wash ? "22,26,43" : "255,255,255";
+  const colour = chosen ? channels(chosen) : dark || wash ? [22, 26, 43] : [255, 255, 255];
   const base = chosen ? 0.18 : dark ? 0.08 : wash ? 0.06 : onWhite() ? 0.55 : 0.08;
-  return { a: (k: number) => `rgba(${colour},${Math.min(1, k * strength).toFixed(3)})`, base, plain: !chosen && !dark && !wash, wash };
+  const at = (k: number) => Math.min(1, k * strength);
+  return { a: (k: number) => `rgba(${colour},${at(k).toFixed(3)})`, lit: ([top, bottom]: readonly [number, number], own = colour): Paint => ({ colour: own, top: at(top), bottom: at(bottom) }), base, plain: !chosen && !dark && !wash, wash, ink: dark || wash, white: white && !!chosen };
 }
+
+/**
+ * How strong the fill and the line of "plate" and "outline" are at their top and at their bottom: light
+ * falls on them from above, as on the plate of the app in front, and on a pale ground their line is
+ * the shade under them instead.
+ */
+const LIT = {
+  dark: { plate: { fill: [0.15, 0.05], line: [0.26, 0.06] }, outline: { fill: [0.05, 0], line: [0.46, 0.1] } },
+  white: { plate: { fill: [0.2, 0.08], line: [0.36, 0.09] }, outline: { fill: [0.07, 0], line: [0.62, 0.14] } },
+  colour: { plate: { fill: [0.3, 0.12], line: [0.6, 0.18] }, outline: { fill: [0.1, 0], line: [0.85, 0.28] } },
+  pale: { plate: { fill: [0.03, 0.08], line: [0.07, 0.2] }, outline: { fill: [0, 0.02], line: [0.14, 0.34] } },
+} as const;
 
 /** Fades in whole over the button (a `group`) it lies in: a colour fading in from none would pass through grey. */
 const fadesIn = (): Style => {
@@ -700,23 +721,52 @@ const fadesIn = (): Style => {
   };
 };
 
-/** The hover's plate, behind what the button shows; `over` is the button's own colour. */
-export function HoverLight(props: { radius: number; over?: string }) {
+/** The hover's plate, behind what the button shows; `over` is the button's own colour, `inset` px it keeps from the button's top and bottom. A button with a border of its own clips what lies in it inside that: there the `part`s go apart, the "line" over the border from outside it. */
+export function HoverLight(props: { radius: number; over?: string; inset?: number; part?: "fill" | "line" }) {
   const style = config.blockHover;
   if (style === "none" || style === "glow") return null;
-  const { a, base, plain, wash } = blockHover(props.over);
-  const line = wash ? a(0.16) : plain && onWhite() ? "rgba(96,110,160,0.35)" : a(plain ? 0.22 : 0.6);
-  return (
-    <View
-      style={{
-        ...fadesIn(),
-        radius: props.radius,
-        ...(style === "outline" ? {} : { background: a(base) }),
-        ...(style === "soft" ? {} : { borderWidth: 1, borderColor: line }),
-      }}
-    />
-  );
+  const { a, lit, base, plain, ink, white } = blockHover(props.over);
+  const { part, inset = 0, radius } = props;
+  if (style === "soft") return part === "line" ? null : <View style={{ ...fadesIn(), top: inset, bottom: inset, radius, background: a(base) }} />;
+  const look = (): { fill: Paint | null; edge: Paint } => {
+    // On a bar of white glass a plate is whiter still, over a shade of its own.
+    if (plain && onWhite()) return style === "plate" ? { fill: lit([0.9, 0.55]), edge: lit([0.2, 0.42], SHADE) } : { fill: null, edge: lit([0.24, 0.6], SHADE) };
+    const { fill, line } = LIT[ink ? "pale" : plain ? "dark" : white ? "white" : "colour"][style];
+    return { fill: lit(fill), edge: lit(line) };
+  };
+  const { fill, edge } = look();
+  // On the bar of glass a block lies on another window: the glass.
+  const apart = !props.over && glassUi.refracting && glassUi.linear;
+  const ground = apart ? null : props.over && HEX.test(props.over) ? channels(props.over) : onWhite() ? PALE_CARD : DARK_CARD;
+  return <LitHover inset={inset} radius={radius} ground={ground} fill={part === "line" ? null : fill} edge={part === "fill" ? null : edge} />;
 }
+
+/** The shade under a plate of white glass. */
+const SHADE = [96, 110, 160];
+/** About what the blocks of a dark and of a light bar show. */
+const DARK_CARD = [44, 45, 50];
+const PALE_CARD = [242, 243, 248];
+
+/** That plate, drawn px by px (lit-picture.ts) once its size is known. */
+const LitHover = component((_: { inset: number; radius: number; ground: readonly number[] | null; fill: Paint | null; edge: Paint | null }) => {
+  const size = signal({ width: 0, height: 0 });
+  return ({ inset, radius, ground, fill, edge }) => {
+    const scale = systemScale();
+    const [width, height] = [Math.round(size.value.width * scale), Math.round(size.value.height * scale)];
+    return (
+      <View
+        style={{ ...fadesIn(), top: inset, bottom: inset }}
+        onSize={({ borderBox }) => {
+          if (borderBox.width !== size.value.width || borderBox.height !== size.value.height) size.value = { width: borderBox.width, height: borderBox.height };
+        }}
+      >
+        {width > 0 && height > 0 && (fill || edge) ? (
+          <Image src={litPicture({ width, height, radius: radius * scale, line: Math.max(1, scale), ground, fill, edge })} width={width / scale} height={height / scale} fit="fill" style={{ position: "absolute", left: 0, top: 0, radius: 0, pointerEvents: "none" }} />
+        ) : null}
+      </View>
+    );
+  };
+});
 
 /** "glow": light around the button, behind it. */
 export function HoverGlow(props: { radius: number }) {
