@@ -74,7 +74,7 @@ const ROW_AROUND = 16;
 const WAVE_STEP = 4;
 
 /** Physical px either side the drop's edges are spread over as it moves, on top of the px each edge takes itself. */
-const SOFT = 0.25;
+const SOFT = 0.35;
 
 const mixed = (a: Rgba, b: Rgba, share: number) => a.map((v, c) => v + (b[c]! - v) * share) as Rgba;
 

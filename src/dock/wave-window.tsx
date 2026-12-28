@@ -1,8 +1,8 @@
 import { ImageData, batch, signal, store, setWindowPeek, type AppHandle, type ElementHandle, type Gradient, type Signal, type Transform } from "@tarve/core";
 import { config, followsAppColor, glassBar, onConfigSaved, pearlBar, reservesSpace, waveBar, waveHeight } from "../config";
-import { blurred, type Raster } from "../glass/crystal";
+import { blurred, raster, type Raster } from "../glass/crystal";
 import { layoutAnswered } from "../glass/glass-window";
-import { fadePearlRim } from "../glass/pearl";
+import { fadePearlRim, pearlLineAt } from "../glass/pearl";
 import { GLASS_BAR, glassEdge, glassOverApps, glassUi, onGlassEdge, pearlOverApps, rimDepth, type EdgeColour, type EdgeRow } from "../glass/state";
 import { barBlurs, barOpacity, glassPictureOpacity } from "../menu/popup";
 import { motionMs, stillMotion } from "../motion";
@@ -21,7 +21,7 @@ import { POINTER_REACH, POOL_AT, POOL_DEEP, POOL_MID, pointerLightColour, pointe
 import { appDrag } from "../widgets/builtin/apps/drag-state";
 import { iconsGrown, waveCrest } from "../widgets/magnify";
 import { autoHideMs } from "./auto-hide";
-import { layOver } from "./blend";
+import { layOver, light as lightOf, shown as valueOf } from "./blend";
 import { ENTRANCE_MS, dockUi } from "./state";
 import { Wave, crestTop, type WaveSettings, type WaveSpan } from "./wave";
 import { LEAVES_EDGE, outOfBar, paintCrest, type Detail, type Edge, type Under } from "./wave-paint";
@@ -303,16 +303,13 @@ function follow(at: Place, from: number, to: number, picture: number) {
   if (rimCovered(picture)) return coverRim(at, from, to);
   const [c0, c1] = takeRim(at, from, to);
   fadeRims(c0, c1);
-  if (pearlBar()) fadePearlRim(taken);
+  if (pearlBar()) fadePearlRim({ line: taken, band: bandTaken });
 }
 
 // ---------- the rim the dock draws, under the crest ----------
 
-/** Logical px high the crest takes all of the pearl's rim under it, and its coloured edge. */
+/** Logical px high the crest takes all of the pearl's coloured edge under it, inside its line. */
 const FADE = 4;
-
-/** The glass has a hairline along its edge (glass/crystal.ts), which goes on along the crest's outline, and leaves the bar's edge as it rises out of it. */
-const hairline = () => glassBar() && !pearlBar();
 
 /** Where in the rim's px (`rgba`) the hairline is `k` device px along the bar: its outermost row, or down a side edge its outermost column. */
 function hairlineIn(rim: EdgeRow, edge: Edge) {
@@ -322,14 +319,41 @@ function hairlineIn(rim: EdgeRow, edge: Edge) {
   return (k: number) => (Math.max(0, Math.min(length - 1, k)) * step + first) * 4;
 }
 
+/**
+ * The line the glass has along its edge (glass/crystal.ts), with the pearl's colours and its own line
+ * over it, `k` device px along the bar, its picture shown at `picture`: premultiplied, into `out`. It
+ * goes on along the crest's outline, and leaves the bar's edge as the crest rises out of it. Null where the bar has none.
+ */
+function hairlineOf(picture: number, edge: Edge) {
+  const rim = picture && glassBar() ? glassEdge.rim : null;
+  if (!rim) return null;
+  const at = hairlineIn(rim, edge);
+  const length = Math.max(rim.width, rim.height);
+  const pearl = pearlBar() ? barOpacity() : 0;
+  const own = [0, 0, 0, 0];
+  return (k: number, out: number[]) => {
+    const p = at(k);
+    for (let c = 0; c < 4; c++) out[c] = rim.rgba[p + c]! * picture;
+    if (!pearl) return;
+    const over = (r: number, g: number, b: number, a: number) => {
+      for (let c = 0; c < 4; c++) out[c] = (c < 3 ? [r, g, b][c]! : 255) * a + out[c]! * (1 - a);
+    };
+    if (glassEdge.pearl.length) {
+      const [r, g, b, a] = colourAlong(glassEdge.pearl, (k + 0.5) / length);
+      over(r, g, b, a * pearl);
+    }
+    if (pearlLineAt(k, own)) over(own[0]!, own[1]!, own[2]!, (own[3]! / 255) * pearl);
+  };
+}
+
 /** The hairline's colour `k` device px along the bar, as the bar shows it (alpha 0–1), which a drop's outline goes on in (menu/drop.tsx); null where it has none. */
 export function barHairline(k: number): RGBA | null {
-  const rim = hairline() ? glassEdge.rim : null;
-  const shown = !rim ? 0 : glassUi.refracting ? barOpacity() : glassUi.rims ? glassPictureOpacity(barBlurs()) : 0;
-  if (!rim || !shown) return null;
-  const p = hairlineIn(rim, dockEdge())(Math.round(k));
-  const a = rim.rgba[p + 3]! / 255;
-  return a ? [rim.rgba[p]! / a, rim.rgba[p + 1]! / a, rim.rgba[p + 2]! / a, a * shown] : null;
+  const line = hairlineOf(glassUi.refracting ? barOpacity() : glassUi.rims ? glassPictureOpacity(barBlurs()) : 0, dockEdge());
+  if (!line) return null;
+  const out = [0, 0, 0, 0];
+  line(Math.round(k), out);
+  const alpha = out[3]! / 255;
+  return alpha ? [out[0]! / alpha, out[1]! / alpha, out[2]! / alpha, alpha] : null;
 }
 
 /** Covers the hairline, as the dock draws it, with the picture's row inside it, by how much of it the crest has raised out of its row. The picture itself stays as it is: sent again at each frame, it cost its upload. */
@@ -358,8 +382,8 @@ function coverRim(at: Place, from: number, to: number) {
 }
 
 /** The full bar's hairline, one even row, is covered where it is raised (coverRim): the bar's picture shown whole hides what the cover lies over. Seen through, or a body's rim, it goes px by px (fadeRims). */
-export const rimCovered = (picture: number) => config.mode === "full" && hairline() && picture >= 0.999;
-const rimFade = (scale: number) => (hairline() ? lineDepth(scale) / scale : FADE);
+export const rimCovered = (picture: number) => config.mode === "full" && glassBar() && !pearlBar() && picture >= 0.999;
+const rimFade = (scale: number) => lineDepth(scale) / scale;
 
 /** How much of the rim under a crest `h` logical px high is taken, 0–1: smoothly from its foot, all of it at `fade`. */
 const rimTaken = (h: number, fade: number) => {
@@ -369,6 +393,8 @@ const rimTaken = (h: number, fade: number) => {
 
 /** How much of the rim the crest has taken at each device px along the bar, as the dock draws it now, and the px that is more than none at. */
 let taken = new Float32Array(0);
+/** The same of the pearl's coloured edge inside its line. */
+let bandTaken = new Float32Array(0);
 let takenAt: [number, number] = [0, 0];
 
 /** Sets `taken` from the crest over `[from, to]` (logical, along the dock window); the px along the bar it changed at. */
@@ -379,13 +405,18 @@ function takeRim(at: Place, from: number, to: number): [number, number] {
   const length = Math.max(1, Math.round((across ? at.bar.h : at.bar.w) * at.scale));
   if (taken.length !== length) {
     taken = new Float32Array(length);
+    bandTaken = new Float32Array(length);
     takenAt = [0, length];
   }
   const a = Math.max(0, Math.min(length, Math.floor(from * at.scale) - start));
   const b = Math.max(a, Math.min(length, Math.ceil(to * at.scale) - start));
   const changed: [number, number] = [Math.min(a, takenAt[0]), Math.max(b, takenAt[1])];
   const fade = rimFade(at.scale);
-  for (let k = changed[0]; k < changed[1]; k++) taken[k] = k >= a && k < b ? rimTaken(wave.heightAt((start + k + 0.5) / at.scale, at.span), fade) : 0;
+  for (let k = changed[0]; k < changed[1]; k++) {
+    const h = k >= a && k < b ? wave.heightAt((start + k + 0.5) / at.scale, at.span) : 0;
+    taken[k] = rimTaken(h, fade);
+    bandTaken[k] = rimTaken(h, FADE);
+  }
   takenAt = [a, b];
   return changed;
 }
@@ -629,23 +660,45 @@ function colourAlong(stops: EdgeColour[], offset: number): RGBA {
 /** About the radius of Windows' acrylic blur, in logical px. */
 const ACRYLIC_BLUR = 24;
 
-/** The desktop's wallpaper behind the bar along its edge, taken along past it (outOfBar), and that of it blurred as acrylic blurs it: there the bar shows it, its space kept. */
+/** The desktop's wallpaper behind the bar along its edge, taken along past it (outOfBar), and that of it blurred as acrylic blurs it (in light where Windows blends in it): there the bar shows it, its space kept. */
 let wall: { rect: Rect; sharp: Raster; blurred: Raster | null } | null = null;
 let wallFor = "";
 
-/** Reads it in `inner`, on the screen: along the bar's `edge` inside it, as deep as the crest goes out. */
-async function readWall(inner: Rect, edge: Edge, scale: number) {
+/** `r` cut to `deep` px from its `edge` in. */
+function stripOf(r: Raster, edge: Edge, deep: number): Raster {
+  if (vertical(edge)) {
+    if (r.width <= deep) return r;
+    const out = raster(deep, r.height);
+    const x = edge === "left" ? r.width - deep : 0;
+    for (let y = 0; y < r.height; y++) out.data.set(r.data.subarray((y * r.width + x) * 4, (y * r.width + x + deep) * 4), y * deep * 4);
+    return out;
+  }
+  if (r.height <= deep) return r;
+  const y = edge === "top" ? r.height - deep : 0;
+  return { width: r.width, height: deep, data: r.data.slice(y * r.width * 4, (y + deep) * r.width * 4) };
+}
+
+/** Reads it in `inner`, on the screen: along the bar's `edge` inside it, as deep as the crest goes out; blurred, with the rest of the bar's `thick` px, which the blur brings up to its edge. */
+async function readWall(inner: Rect, edge: Edge, scale: number, thick: number) {
   const blur = barBlurs();
-  const key = JSON.stringify([inner, edge, blur]);
+  const linear = screenLinear();
+  const key = JSON.stringify([inner, edge, blur, blur && [thick, linear]]);
   if (key === wallFor) return;
   wallFor = key;
-  const read = await wallpaperPixels(inner).catch(() => null);
+  const deep = vertical(edge) ? inner.right - inner.left : inner.bottom - inner.top;
+  const all = { ...inner };
+  const more = blur ? Math.max(0, thick - deep) : 0;
+  if (edge === "bottom") all.bottom += more;
+  else if (edge === "top") all.top -= more;
+  else if (edge === "right") all.right += more;
+  else all.left -= more;
+  const read = await wallpaperPixels(all).catch(() => null);
   if (wallFor !== key) return;
   const rect = { ...inner };
   if (edge === "bottom") rect.top -= inner.bottom - inner.top;
   else if (edge === "right") rect.left -= inner.right - inner.left;
-  wall = read && { rect, sharp: outOfBar(read, edge), blurred: null };
-  if (wall && blur) wall.blurred = outOfBar(blurred(read!, Math.max(1, Math.round(ACRYLIC_BLUR * scale))), edge);
+  wall = read && { rect, sharp: outOfBar(stripOf(read, edge, deep), edge), blurred: null };
+  if (wall && blur) wall.blurred = outOfBar(stripOf(blurred(read!, Math.max(1, Math.round(ACRYLIC_BLUR * scale)), linear ? { into: lightOf, back: valueOf } : undefined), edge, deep), edge);
 }
 
 /** What a see-through bar that keeps no space lies over, by the dock window's px along it (4 a px), as the screen shows it through the bar; read as the pointer comes (readThrough). */
@@ -822,7 +875,7 @@ function coloursAlong(at: Place, top: Float32Array, from: number, to: number, ba
  */
 function lightAlong(at: Place, picture: number, strength: number, from: number, to: number, barStart: number) {
   const { scale, edge } = at;
-  const rim = picture && hairline() ? glassEdge.rim : null;
+  const rim = hairlineOf(picture, edge);
   const lines: { colour: RGBA; centre: number; reach: number }[] = [];
   const add = (line: Pick<EdgeLine, "colour" | "reach">, centre: number, shown: number) => lines.push({ colour: premultiplied(line.colour, shown), centre: centre * scale, reach: line.reach * scale });
   if (edge === "bottom") for (const node of edgeNodes.values()) if (node.line && node.handle && node.width) add(node.line, node.x + node.width / 2, plateShown(node.line.plate));
@@ -832,10 +885,10 @@ function lightAlong(at: Place, picture: number, strength: number, from: number, 
   if (light.length < at.length * 4) light = new Float32Array(at.length * 4);
   light.fill(0, from * 4, to * 4);
   if (rim) {
-    const at = hairlineIn(rim, edge);
+    const own = [0, 0, 0, 0];
     for (let i = from; i < to; i++) {
-      const p = at(i - barStart);
-      for (let c = 0; c < 4; c++) light[i * 4 + c] = rim.rgba[p + c]! * picture;
+      rim(i - barStart, own);
+      light.set(own, i * 4);
     }
   }
   for (const { colour, centre, reach } of lines)
@@ -1190,6 +1243,7 @@ async function update() {
         : { left: dockRect.left + Math.round(bar.x * scale), top: dockRect.top + lo, right: dockRect.left + Math.round((bar.x + bar.w) * scale), bottom: dockRect.top + hi },
       edge,
       scale,
+      Math.round((vertical(edge) ? bar.w : bar.h) * scale),
     );
   }
   wake();

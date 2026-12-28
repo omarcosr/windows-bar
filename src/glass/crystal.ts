@@ -90,9 +90,11 @@ function sample(s: Raster, x: number, y: number, c: number) {
   return (d[i]! * (1 - tx) + d[i + 4]! * tx) * (1 - ty) + (d[j]! * (1 - tx) + d[j + 4]! * tx) * ty;
 }
 
-/** Three box passes each way, near a gaussian. */
-export function blurred(s: Raster, radius: number): Raster {
-  let from = Float32Array.from(s.data);
+/** Three box passes each way, near a gaussian; with `curve`, of what the values stand for (the light they give, dock/blend.ts), not of the values. */
+export function blurred(s: Raster, radius: number, curve?: { into: (value: number) => number; back: (of: number) => number }): Raster {
+  const lights = curve ? Float32Array.from({ length: 256 }, (_, v) => curve.into(v)) : null;
+  let from = new Float32Array(s.data);
+  if (lights) for (let i = 0; i < from.length; i++) if (i % 4 !== 3) from[i] = lights[from[i]!]!;
   let to = new Float32Array(from.length);
   const pass = (count: number, lines: number, step: number, line: number) => {
     for (let l = 0; l < lines; l++) {
@@ -113,7 +115,8 @@ export function blurred(s: Raster, radius: number): Raster {
     pass(s.width, s.height, 4, s.width * 4);
     pass(s.height, s.width, s.width * 4, 4);
   }
-  return { width: s.width, height: s.height, data: Uint8ClampedArray.from(from) };
+  if (curve) for (let i = 0; i < from.length; i++) if (i % 4 !== 3) from[i] = curve.back(from[i]!);
+  return { width: s.width, height: s.height, data: new Uint8ClampedArray(from) };
 }
 
 /** The light on the upper part of the glass, fading to nothing at its bottom. */

@@ -81,7 +81,11 @@ const { statusPoller } = await import("../src/services/status");
 const { DockWindow } = dockWindow;
 const { GLASS_BAR, edgeRow, glassEdge, glassOf, glassOverApps, glassUi, rimDepth, setGlassEdge } = await import("../src/glass/state");
 const { buildScene, raster } = await import("../src/glass/crystal");
-const { pearlOf } = await import("../src/glass/pearl");
+const { nacreOver, pearlOf, setPearl } = await import("../src/glass/pearl");
+/** The rim along a glass bar's inner edge, as glass/glass-window.tsx has it. */
+const rimOf = (scale: number) => rimDepth(scale, !pearlBar());
+/** Where the pearl would draw its colours: they are laid on the bar's picture here. */
+const NOWHERE = { canvas: () => ({ getContext: () => ({ putImageData() {} }) }) } as unknown as import("@tarve/core").AppHandle;
 const { Wave, crestTop } = await import("../src/dock/wave");
 const { waveCrest } = await import("../src/widgets/magnify");
 /** The bar's crest, the harness's: the scene's settings, along all of its bar (logical px from its start). */
@@ -102,7 +106,7 @@ mock.module("../src/dock/wave-window", () => ({
   barAlong: (from: number, count: number, step: number) => {
     if (!waveBar()) return null;
     const { body } = barRect();
-    const deep = glassEdge.rim ? rimDepth(scene.scale, true) : 0;
+    const deep = glassEdge.rim ? rimOf(scene.scale) : 0;
     const read = (k: number, depth: number) => {
       const [x, y] = scene.edge === "bottom" ? [body.x + k, body.y + depth] : [body.x + body.width - 1 - depth, body.y + k];
       const p = (y * screen.width + x) * 4;
@@ -174,6 +178,8 @@ const SCENES: Scene[] = [
   { ...USER, name: "wave-20-light-app", kind: "motion", app: LIGHT_APP, wave: 20 },
   { ...USER, name: "wave-8-wallpaper", kind: "motion", app: null, wave: 8, quick: true },
   { ...USER, name: "wave-8-dark-app", kind: "motion", app: DARK_APP, wave: 8, quick: true },
+  { ...USER, name: "wave-12-pearl", kind: "motion", material: "pearl", light: true, app: null, wave: 12 },
+  { ...USER, name: "wave-12-pearl-dark", kind: "motion", material: "pearlDark", app: null, wave: 12 },
   { ...USER, name: "wave-12-left-150", kind: "motion", edge: "left", scale: 1.5, app: DARK_APP, wave: 12 },
   // The other edges, a tile by a floating bar's rounded end, and the finance tiles' chart panel.
   { name: "top-floating-dark-smooth", kind: "bar", edge: "top", full: false, scale: 1, light: false, material: "default", look: { opening: "drop", animation: "smooth" } },
@@ -318,13 +324,18 @@ function drawScreen() {
     glassUi.strip = refracts ? null : strip;
     glassUi.refracting = refracts;
     glassUi.rims = refracts ? null : { x: 0, y: 0, width: win.width / scene.scale, height: win.height / scene.scale };
-    setGlassEdge("rim", slab && !pearl ? edgeRow(result.shown, slab, inner, 0, rimDepth(scene.scale, true)) : null);
+    setGlassEdge("rim", slab ? edgeRow(result.shown, slab, inner, 0, rimOf(scene.scale)) : null);
+    if (pearl && slab) {
+      nacreOver(result.shown, slab, pearl, scene.scale);
+      setPearl(NOWHERE, { x: 0, y: 0, w: slab.w / scene.scale, h: slab.h / scene.scale, r: 0, scale: scene.scale, inner });
+    } else setPearl(null);
     // As dock/Dock.tsx lays it: the app's colour under the glass where it paints it, the picture over it at the bar's opacity.
     if (strip) paint(screen, win, colourOf(strip), 1);
     if (!slab) paint(screen, body, colourOf(glassOverApps(barOpacity())), colourOf(glassOverApps(barOpacity()))[3]);
     lay(screen, result.shown, win.x, win.y, refracts ? 1 : glassPictureOpacity());
   } else {
     setGlassEdge("rim", null);
+    setPearl(null);
     const fill = strip && scene.full ? colourOf(strip) : [...barTone(), barOpacity()];
     paint(screen, scene.full ? win : body, fill, fill[3] ?? 1);
   }
@@ -483,7 +494,7 @@ function drawWave() {
   const bottom = scene.edge === "bottom";
   // The bar's row just inside the line the crest stands on, device px of the screen.
   const rim = glassEdge.rim;
-  const deep = rim ? rimDepth(s, true) : 0;
+  const deep = rim ? rimOf(s) : 0;
   const inside = bottom ? Math.round((at.box.y + at.box.height) * s) + deep : Math.round(at.box.x * s) - 1 - deep;
   const start = Math.round((bottom ? at.box.x : at.box.y) * s);
   for (let i = 0; i < (bottom ? width : height); i++) {

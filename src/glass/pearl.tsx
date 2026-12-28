@@ -149,6 +149,8 @@ interface Rim {
   points: Float32Array;
   /** Each point's alpha before the wave's crest takes any of it (fadePearlRim). */
   alpha: Float32Array;
+  /** Which of the points each px of the picture is; -1: none. */
+  at: Int32Array;
 }
 
 function makeRim(w: number, h: number, r: number, scale: number, dark: boolean, inner?: Side): Rim {
@@ -162,6 +164,7 @@ function makeRim(w: number, h: number, r: number, scale: number, dark: boolean, 
   const body: Body = { x: 0, y: 0, w, h, r };
   const way = { x: 0, y: 0 };
   const points: number[] = [];
+  const at = new Int32Array(picture.width * picture.height).fill(-1);
   for (let j = 0, i = 0; j < picture.height; j++)
     for (let k = 0; k < picture.width; k++, i += 4) {
       const x = box.x + (k + 0.5) / scale;
@@ -170,9 +173,11 @@ function makeRim(w: number, h: number, r: number, scale: number, dark: boolean, 
       if (d < 0) continue;
       // A black pearl has a hairline alone.
       const a = dark ? Math.exp(-(((d - 0.5) / 0.55) ** 2)) : 0.88 * Math.exp(-(((d - 3.2) / 1.9) ** 2)) + 0.13 * Math.exp(-(((d - 6) / 5) ** 2));
-      if (a > 0.012) points.push(i, a, d, x, y, inner ? 1 : Math.max(0, -way.y));
+      if (a <= 0.012) continue;
+      at[i / 4] = points.length / 6;
+      points.push(i, a, d, x, y, inner ? 1 : Math.max(0, -way.y));
     }
-  return { picture, x: box.x, y: box.y, points: Float32Array.from(points), alpha: new Float32Array(points.length / 6) };
+  return { picture, x: box.x, y: box.y, points: Float32Array.from(points), alpha: new Float32Array(points.length / 6), at };
 }
 
 /** There the light crosses more glass: the same tone, fuller. `kept`: how much of it shows at (x, y), where the wave's crest takes it. */
@@ -208,24 +213,42 @@ function paintRim(rim: Rim, field: Field, look: Look, light: Light, kept?: (x: n
   }
 }
 
-/** How much of the coloured edge the wave's crest has taken at each device px along the bar (dock/wave-window.tsx); none while it stands none. */
-let rimTaken: Float32Array | null = null;
+/** How much of the coloured edge the wave's crest has taken at each device px along the bar (dock/wave-window.tsx), and of the line at its very edge, which goes up with it; none while it stands none. */
+let rimTaken: { line: Float32Array; band: Float32Array } | null = null;
 
 /** How much of the coloured edge of `s` shows at its (x, y), where the crest takes it from the side it stands on; none taken: undefined. */
 function rimKept(s: { w: number; h: number; scale: number }) {
   const taken = rimTaken;
-  if (!taken?.length) return undefined;
+  if (!taken?.line.length) return undefined;
   const side = FACING[dockEdge()];
+  const thick = Math.max(1, Math.round(s.scale)) / s.scale;
   return (x: number, y: number) => {
     const depth = side === "top" ? y : side === "bottom" ? s.h - y : side === "left" ? x : s.w - x;
     if (depth > RIM) return 1;
     const along = side === "top" || side === "bottom" ? x : y;
-    return 1 - taken[Math.max(0, Math.min(taken.length - 1, Math.floor(along * s.scale)))]!;
+    const of = depth < thick ? taken.line : taken.band;
+    return 1 - of[Math.max(0, Math.min(of.length - 1, Math.floor(along * s.scale)))]!;
   };
 }
 
+/** The coloured edge's outermost px `k` device px along the bar, none of it taken by a crest: straight RGBA (0-255) into `out`; false where there is none. */
+export function pearlLineAt(k: number, out: number[]): boolean {
+  const rim = shape?.rim;
+  if (!rim) return false;
+  const { width, height, data } = rim.picture;
+  const side = FACING[dockEdge()];
+  const x = side === "left" ? 0 : side === "right" ? width - 1 : Math.max(0, Math.min(width - 1, k));
+  const y = side === "top" ? 0 : side === "bottom" ? height - 1 : Math.max(0, Math.min(height - 1, k));
+  const p = y * width + x;
+  const m = rim.at[p]!;
+  if (m < 0) return false;
+  for (let c = 0; c < 3; c++) out[c] = data[p * 4 + c]!;
+  out[3] = rim.alpha[m]!;
+  return true;
+}
+
 /** The wave's crest has taken `taken` of the coloured edge along the bar (rimTaken); drawn at once. */
-export function fadePearlRim(taken: Float32Array | null) {
+export function fadePearlRim(taken: { line: Float32Array; band: Float32Array } | null) {
   if (!taken && !rimTaken) return;
   rimTaken = taken;
   if (!shape || !window) return;

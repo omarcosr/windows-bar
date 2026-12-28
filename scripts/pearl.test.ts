@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildScene, raster, type Glass, type Raster } from "../src/glass/crystal";
+import { light, shown } from "../src/dock/blend";
+import { blurred, buildScene, raster, type Glass, type Raster } from "../src/glass/crystal";
 
 const appData = mkdtempSync(join(tmpdir(), "windowsbar-pearl-"));
 afterAll(() => rmSync(appData, { recursive: true, force: true }));
@@ -137,6 +138,55 @@ test("the pearl's colours do not flow on a bar put away, where nobody sees them"
     process.exit(0);`);
   expect(drawn.away).toBe(0);
   expect(drawn.seen).toBeGreaterThan(0);
+});
+
+test("under the wave's crest the line at the pearl's very edge goes with it, its coloured edge only as the crest is high, and the crest is told the line as it is without it", () => {
+  const got = run<Record<string, { told: number[]; under: number[]; beside: number[] }>>(`
+    import { config } from "./src/config.ts";
+    import { taskbarPrefs } from "./src/services/taskbar-prefs.ts";
+    import { fadePearlRim, pearlLineAt, setPearl } from "./src/glass/pearl.tsx";
+    taskbarPrefs.edge = "bottom";
+    const got = {};
+    for (const material of ["pearl", "pearlDark"]) {
+      config.material = material;
+      let shown;
+      const bar = { canvas: () => ({ getContext: () => ({ putImageData: (picture) => (shown = picture) }) }) };
+      setPearl(bar, { x: 0, y: 0, w: 600, h: 48, r: 0, scale: 1, inner: "top" });
+      // A crest just risen out of the line at px 100: all of the line taken, little of the rest.
+      const line = new Float32Array(600);
+      const band = new Float32Array(600);
+      line[100] = 1;
+      band[100] = 0.25;
+      fadePearlRim({ line, band });
+      const told = [0, 0, 0, 0];
+      pearlLineAt(100, told);
+      const alpha = (x) => [0, 3].map((y) => shown.data[(y * shown.width + x) * 4 + 3]);
+      got[material] = { told, under: alpha(100), beside: alpha(300) };
+      setPearl(null);
+      fadePearlRim(null);
+    }
+    console.log(JSON.stringify(got));
+    process.exit(0);`);
+  for (const { told, under, beside } of Object.values(got)) {
+    expect(told[3]!).toBeGreaterThan(20);
+    expect(under[0]).toBe(0);
+    expect(beside[0]!).toBeGreaterThan(20);
+  }
+  expect(got.pearl!.under[1]! / got.pearl!.beside[1]!).toBeCloseTo(0.75, 1);
+});
+
+test("blurred as light, a pale spot carries further over a dark ground than blurred as the screen's values", () => {
+  const spot = raster(101, 41);
+  for (let i = 0; i < spot.data.length; i += 4) spot.data.set([10, 10, 10, 255], i);
+  for (let y = 10; y < 31; y++) for (let x = 40; x < 61; x++) spot.data.set([240, 240, 240, 255], (y * 101 + x) * 4);
+  const at = (r: Raster) => r.data[(20 * 101 + 50) * 4]!;
+  const plain = blurred(spot, 12);
+  const lit = blurred(spot, 12, { into: light, back: shown });
+  expect(at(lit)).toBeGreaterThan(at(plain) + 20);
+  // An even ground stays as it is.
+  const even = raster(20, 20);
+  for (let i = 0; i < even.data.length; i += 4) even.data.set([77, 130, 200, 255], i);
+  expect([...blurred(even, 5, { into: light, back: shown }).data.subarray(840, 844)]).toEqual([77, 130, 200, 255]);
 });
 
 test("a white bar leaves the central's dark cards with light text", () => {
