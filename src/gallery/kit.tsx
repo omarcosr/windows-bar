@@ -175,16 +175,18 @@ export function ToggleSetting(props: { label: string; description?: string; when
   );
 }
 
-export function Choice<T extends string>(props: { value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void }) {
+/** `disabled`: it cannot change anything now, shown still; the setting's description says why. */
+export function Choice<T extends string>(props: { value: T; options: readonly { value: T; label: string }[]; disabled?: boolean; onChange: (value: T) => void }) {
   return (
-    <Row style={{ padding: 3, radius: 10, background: WELL }}>
+    <Row style={{ padding: 3, radius: 10, background: WELL, opacity: props.disabled ? 0.5 : 1 }}>
       {props.options.map((o) => {
         const on = o.value === props.value;
         return (
           <Pressable
             key={o.value}
+            disabled={props.disabled}
             onClick={() => props.onChange(o.value)}
-            style={{ height: 28, padding: { left: 10, right: 10 }, radius: 7, align: "center", justify: "center", cursor: "pointer", ...(on ? lit : { ...unlit, hover: { background: "rgba(255,255,255,0.06)" } }) }}
+            style={{ height: 28, padding: { left: 10, right: 10 }, radius: 7, align: "center", justify: "center", cursor: props.disabled ? "default" : "pointer", ...(on ? lit : { ...unlit, hover: props.disabled ? undefined : { background: "rgba(255,255,255,0.06)" } }) }}
           >
             <Text size={12} weight={on ? 600 : 400} color={on ? "#fff" : SOFT} style={{ whiteSpace: "nowrap" }}>
               {o.label}

@@ -330,9 +330,6 @@
         "accentColor": "Color",
         "animation": "Animation",
         "speed": "Speed",
-        "opening": "Opening",
-        "dropAmount": "Drop stretch",
-        "dropSpeed": "Drop speed",
         "openOn": "Open",
         "maxHeight": "Maximum height"
       },
@@ -344,7 +341,6 @@
         "transparency": { "bar": "Like the bar", "custom": "Own" },
         "accent": { "windows": "Like Windows", "custom": "Own" },
         "animation": { "bar": "Like the bar", "smooth": "Smooth", "elastic": "Elastic", "none": "None" },
-        "opening": { "rise": "Rise", "drop": "Drop" },
         "openOn": { "click": "On click", "hover": "Also on hover" }
       }
     }
@@ -421,6 +417,28 @@
       "customise": "Customize…"
     }
   },
+  "effects": {
+    "title": "Effects",
+    "reset": "Reset effects",
+    "wave": "Bar wave",
+    "waveDescription": "The pointer raises a wave on the bar's edge.",
+    "waveStillWindows": "With Windows' animation effects off, the bar's edge stays straight.",
+    "waveStillPanels": "With the panels' animation set to None, the bar's edge stays straight.",
+    "height": "Height",
+    "heightLow": "Low",
+    "heightMedium": "Medium",
+    "heightHigh": "High",
+    "width": "Width",
+    "speed": "Speed",
+    "motion": "Motion",
+    "motionBar": "Like the bar",
+    "drop": "Drop",
+    "dropDescription": "Everything that opens from the bar comes out of it as a drop. Off, it rises from the bar.",
+    "dropStillWindows": "With Windows' animation effects off, what opens from the bar appears without the drop.",
+    "dropStillPanels": "With the panels' animation set to None, what opens from the bar appears without the drop.",
+    "stretch": "Stretch",
+    "panelsStill": "The panels' animation is set to None."
+  },
   "settings": {
     "automaticUpdatesWorkIn": "Automatic updates work in the version installed by the installer.",
     "checking": "Checking…",
@@ -436,11 +454,6 @@
     "style": "Style",
     "floating": "Floating",
     "fullBar": "Full bar",
-    "edgeStraight": "Straight",
-    "edgeWave": "Wave",
-    "wave": "Wave",
-    "waveHeight": "Height",
-    "waveStill": "With animations off (in Windows, or the panels' animation set to None), the edge stays straight.",
     "height": "Height",
     "sameAsWindowsTaskbar": "Windows taskbar height",
     "corners": "Corners",

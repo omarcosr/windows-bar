@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import enUS from "../src/locales/en-US/translation.json";
 import ptBR from "../src/locales/pt-BR/translation.json";
 import { config, defaultConfig } from "../src/config";
+import { effectsCustomised, resetEffects } from "../src/effects";
 import { bounceOf } from "../src/motion";
 import { drivesShown, drivesSummary } from "../src/panels/disks-logic";
 import type { DiskEntry } from "../src/services/hardware-perf";
 import {
+  DROP_KEYS,
   LOOK_KEY,
   PANEL_IDS,
   baseWidth,
@@ -15,6 +17,7 @@ import {
   defaultOptions,
   holdShown,
   isCustomised,
+  isDropCustomised,
   isLookCustomised,
   listSpecs,
   lookMove,
@@ -188,6 +191,49 @@ test("stored: only what differs, read back the same; a panel's reset is its cont
   updatePanel("home", (o) => setValue("home", o, "lines", 3));
   expect(config.panels).toEqual({ home: { values: { lines: 3 } } });
   config.panels = {};
+});
+
+test("the drop is the Effects page's: the look's and the panels' resets leave it alone, and the effects' reset leaves all else alone", () => {
+  const drop: Record<string, unknown> = { opening: "drop", dropAmount: 150, dropSpeed: 60 };
+  const set = (look: Record<string, unknown>) => updateLook((l) => Object.entries(look).reduce((n, [k, v]) => setLook(n, k as never, v), l));
+  const dropOf = (): Record<string, unknown> => Object.fromEntries(DROP_KEYS.map((k) => [k, sharedLook()[k]]));
+  config.panels = {};
+  const wave = { barEdge: "wave", waveHeight: 18, waveWidth: 150, waveSpeed: 200, waveMotion: "elastic" } as const;
+  Object.assign(config, wave, { motion: "elastic", hoverIntensity: 140 });
+  set(drop);
+  // Only the drop: the look is as the bar.
+  expect(isLookCustomised()).toBe(false);
+  expect(isDropCustomised()).toBe(true);
+  expect(effectsCustomised()).toBe(true);
+  set({ width: "wide", radius: 6, corners: "custom" });
+  updatePanel("quick", (o) => setValue("quick", o, "columns", 4));
+  expect(isLookCustomised()).toBe(true);
+  resetLook();
+  expect(isLookCustomised()).toBe(false);
+  expect(dropOf()).toEqual(drop);
+  expect(panelValues("quick").columns).toBe(4);
+  set({ density: "compact" });
+  resetPanels();
+  expect(PANEL_IDS.some(isCustomised) || isLookCustomised()).toBe(false);
+  expect(dropOf()).toEqual(drop);
+  expect(config.panels).toEqual({ [LOOK_KEY]: { ...drop, transparency: "bar" } });
+  // The effects' reset: the wave's settings and the drop, nothing else.
+  set({ width: "wide", accent: "custom" });
+  updatePanel("disks", (o) => setValue("disks", o, "show", "free"));
+  resetEffects();
+  const base = defaultConfig();
+  for (const key of Object.keys(wave) as (keyof typeof wave)[]) expect(config[key]).toBe(base[key]);
+  expect(isDropCustomised()).toBe(false);
+  expect(effectsCustomised()).toBe(false);
+  expect(dropOf()).toEqual(Object.fromEntries(DROP_KEYS.map((k) => [k, defaultLook()[k]])));
+  expect(config).toMatchObject({ motion: "elastic", hoverIntensity: 140 });
+  expect(sharedLook()).toMatchObject({ width: "wide", accent: "custom" });
+  expect(panelValues("disks").show).toBe("free");
+  // A stored config of an earlier build keeps its drop where it was.
+  config.panels = { [LOOK_KEY]: { opening: "drop", dropSpeed: 200 } } as unknown as typeof config.panels;
+  expect(surfaceLook()).toMatchObject({ opening: "drop", dropSpeed: 2 });
+  config.panels = {};
+  Object.assign(config, { motion: base.motion, hoverIntensity: base.hoverIntensity });
 });
 
 test("one look for all four panels: each its own width scaled, the rest the same", () => {
@@ -401,7 +447,8 @@ test("every option has its name in both languages", () => {
       if (s.kind === "choice") for (const o of s.options) keys.push(`panels.options.choice.${id}.${key}.${o}`);
     }
   }
-  for (const [key, s] of Object.entries(lookSpecs())) {
+  // The drop's are named on the settings' Effects page.
+  for (const [key, s] of Object.entries(lookSpecs()).filter(([key]) => !(DROP_KEYS as readonly string[]).includes(key))) {
     keys.push(`panels.options.look.${key}`);
     if (s.kind === "choice") for (const o of s.options) keys.push(`panels.options.lookChoice.${key}.${o}`);
   }

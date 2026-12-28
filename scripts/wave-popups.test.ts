@@ -40,6 +40,7 @@ const setup = `
     const real = { ...win32 };
     mock.module("./src/native/win32.ts", () => ({
       ...real,
+      askPaint: () => {},
       setClickThrough: () => {},
       foregroundWindow: () => null,
       activateWindow: () => {},
@@ -108,12 +109,12 @@ const setup = `
 
 type Placed = { bounds: { x: number; y: number; width: number; height: number }; near: number; wanted: number | null; over: number; room: number; drops: boolean; past: number };
 
-test("with the wave, what the bar opens rests max(8, height + 4) px from its straight edge, on every edge, at 6, 12 and 24 px, at 100, 125 and 150 %", () => {
+test("with the wave, what the bar opens rests max(8, height + 4) px from its straight edge, on every edge, at each of its heights (8, 12 and 18 px), at 100, 125 and 150 %", () => {
   const got = run<Record<string, Placed>>(`${setup}
     const all = {};
     for (const edge of ["bottom", "top", "left", "right"])
       for (const s of [1, 1.25, 1.5])
-        for (const height of [6, 12, 24]) {
+        for (const height of [8, 12, 18]) {
           taskbarPrefs.edge = edge;
           scale = s;
           config.barEdge = "wave";
@@ -135,7 +136,7 @@ test("with the wave, what the bar opens rests max(8, height + 4) px from its str
   expect(got["bottom-1-12"]!.near).toBe(16);
 });
 
-test("the crest, its overshoot and the app's colour it stands on included, stays 4 px clear of what the bar opens: every edge, 100–225 %, 6–24 px, full and floating; at 12 px it rests 16–19 px from where the crest stands", () => {
+test("the crest, its overshoot and the app's colour it stands on included, stays 4 px clear of what the bar opens: every edge, 100–225 %, each of its heights, full and floating; at 12 px it rests 16–19 px from where the crest stands", () => {
   type Clear = { name: string; s: number; near: number; crest: number };
   const got = run<{ clear: Clear[]; rest: Record<string, number> }>(`${setup}
     const { Wave } = await import("./src/dock/wave.ts");
@@ -172,7 +173,7 @@ test("the crest, its overshoot and the app's colour it stands on included, stays
     for (const [look, set] of Object.entries(looks))
       for (const edge of ["bottom", "top", "left", "right"])
         for (const s of [1, 1.25, 1.5, 1.75, 2, 2.25])
-          for (const height of [6, 12, 24]) {
+          for (const height of [8, 12, 18]) {
             Object.assign(config, set, { waveHeight: height });
             taskbarPrefs.edge = edge;
             const { near, crest } = await clearOf(s);
@@ -204,7 +205,7 @@ test("with the straight edge a popup lies where it always did", () => {
         scale = s;
         config.mode = mode;
         config.barEdge = "straight";
-        config.waveHeight = 20;
+        config.waveHeight = 18;
         const placed = await measure();
         // placePopup as it was: GAP from the dock's window, centred on the tile.
         const gap = Math.round(8 * s);
@@ -242,7 +243,7 @@ test("the room for a tall panel ends 8 px under the screen's top as ever, the wa
         taskbarPrefs.edge = edge;
         scale = 1.5;
         config.barEdge = wave;
-        config.waveHeight = 20;
+        config.waveHeight = 18;
         all[edge + "-" + wave] = await measure();
       }
     console.log(JSON.stringify(all));`);
@@ -274,7 +275,7 @@ test("turning the wave on or off, or changing its height, places the next openin
     config.barEdge = "wave";
     config.waveHeight = 12;
     all.on = await measure();
-    config.waveHeight = 20;
+    config.waveHeight = 18;
     all.higher = await measure();
     config.barEdge = "straight";
     all.off = await measure();
@@ -289,7 +290,7 @@ test("turning the wave on or off, or changing its height, places the next openin
     all.before = { bounds: before };
     console.log(JSON.stringify(all));`);
   expect(got.on!.near).toBe(16);
-  expect(got.higher!.near).toBe(24);
+  expect(got.higher!.near).toBe(22);
   expect(got.higher!.near).toBeGreaterThan(got.on!.near);
   expect(got.off!.bounds).toEqual(got.straight!.bounds);
   expect(got.stayed!.bounds).toEqual(got.before!.bounds);

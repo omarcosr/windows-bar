@@ -2,11 +2,11 @@ import { Image, Pressable, Row, Text, View, store, type Child, type ImageRgbaSou
 import { Window } from "../window";
 import { config, followsAppColor, glassBar, lightBar, pearlBar, reservesSpace, waveBar, type WidgetInstance } from "../config";
 import { refreshGlass } from "../glass/glass-window";
-import { STRIP_BOX, STRIP_FULL, barComesOrGoes, crestCut, crestRimPicture, crestRims, refreshWave, waveColour } from "./wave-window";
+import { RIM_REACH, STRIP_BOX, STRIP_FULL, barComesOrGoes, crestCut, crestRimPicture, crestRims, refreshWave, rimCovered, waveColour } from "./wave-window";
 import { PearlLayer } from "../glass/pearl";
 import { GLASS_BAR, glassOverApps, glassRims, pearlOverApps, glassUi } from "../glass/state";
 import { DockWindow } from "../native/dock-window";
-import { acrylicTint, dockBackground, barOverlapPx, takesInk, ui, veil, windowOverlapPx } from "../theme";
+import { acrylicTint, dockBackground, barOverlapPx, devicePx, takesInk, ui, veil, windowOverlapPx } from "../theme";
 import { mountWidget } from "../widgets/host";
 import { COMPACT_PAD, dockButton } from "../widgets/ui";
 import { setFullForm } from "../widgets/form";
@@ -96,19 +96,27 @@ function rimsImage(src: ImageRgbaSource, at: { x: number; y: number; width: numb
 }
 
 /**
- * That picture while the wave's crest stands: without its rim along the bar's inner edge (glassRims.bare),
- * which goes in a picture of its own (crestRims), each px of it going into the bar's row inside it as
- * the crest over it rises.
+ * That picture while the wave's crest stands: a full bar's hairline covered where the crest has raised it
+ * (crestCut.rim); else without its rim along the bar's inner edge (glassRims.bare), which goes in a
+ * picture of its own (crestRims), each px of it going into the bar's row inside it as the crest over it rises.
  */
 function RimsAroundCrest(props: { src: ImageRgbaSource; at: { x: number; y: number; width: number; height: number }; opacity: number }) {
+  // The bar's inner side, which the strip's wipe starts from.
+  const side = SWEEP_FROM[dockEdge()][0];
+  const across = side === "left" || side === "right";
+  if (rimCovered(props.opacity)) {
+    return (
+      <>
+        {rimsImage(props.src, props.at, props.opacity)}
+        <View style={{ position: "absolute", [side]: 0, [across ? "top" : "left"]: -RIM_REACH, [across ? "height" : "width"]: 2 * RIM_REACH, [across ? "width" : "height"]: devicePx(1), radius: 0, pointerEvents: "none", opacity: props.opacity, background: crestCut.rim.background, transform: crestCut.rim.at }} />
+      </>
+    );
+  }
   void crestRims.n;
   const rim = crestRimPicture();
   const bare = glassRims.bare;
   if (!rim || !bare) return rimsImage(props.src, props.at, props.opacity);
   const scale = DockWindow.scale();
-  // The bar's inner side, which the strip's wipe starts from.
-  const side = SWEEP_FROM[dockEdge()][0];
-  const across = side === "left" || side === "right";
   return (
     <>
       {rimsImage(bare, props.at, props.opacity)}

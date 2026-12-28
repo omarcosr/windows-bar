@@ -1,6 +1,6 @@
-import { View, memo, signal, viewport, type AppHandle, type CanvasRenderingContext2D, type Reactive, type Style, type Transform } from "@tarve/core";
+import { View, memo, signal, viewport, type AppHandle, type CanvasRenderingContext2D, type Gradient, type Reactive, type Style, type Transform } from "@tarve/core";
 import { config, followsAppColor, glassBar, reservesSpace } from "../config";
-import { waveFront, waveReach } from "../dock/wave-window";
+import { barAlong, barHairline, barPools, overBar, waveFront, waveReach } from "../dock/wave-window";
 import { GLASS_BAR, glassOf } from "../glass/state";
 import { DockWindow } from "../native/dock-window";
 import { monitorOf, screenPicture, type Rect } from "../native/win32";
@@ -8,8 +8,10 @@ import { surfaceLook } from "../panels/options";
 import { appColor } from "../services/app-color";
 import { dockEdge } from "../services/taskbar-prefs";
 import { ui } from "../theme";
+import { POOL_AT, POOL_MID } from "../widgets/lights";
+import { lookNow } from "./look";
 import { MARGIN, barOpacity, barTone, glassPictureOpacity, popupFrame, surfacePaint, surfaceShadow } from "./popup";
-import { INTO_BAR, SNAP, colourOf, css, dropBody, dropMotion, dropPace, dropShape, dropSpan, dropsNow, fillStyle, layerShare, liftOf, paintAt, parsePaint, pastBody, type Box, type DropFrame, type DropPath, type DropShown, type Edge, type Paint, type Rgba } from "./drop-shape";
+import { INTO_BAR, SNAP, barShare, colourOf, css, dropBody, dropMotion, dropPace, dropShape, dropSpan, dropsNow, fillStyle, gradientOf, liftOf, paintAt, parsePaint, pastBody, type Box, type DropFrame, type DropPath, type DropShown, type Edge, type Paint, type Rgba } from "./drop-shape";
 
 /**
  * The look's "drop" opening (panels/options.ts): a popup is born out of the bar as a swell of it at the
@@ -19,8 +21,8 @@ import { INTO_BAR, SNAP, colourOf, css, dropBody, dropMotion, dropPace, dropShap
  *
  * All of it is drawn in the popup's own window (createPopup), whose room reaches the bar, and past
  * the surface's far side as far as the body lifts: a canvas under the surface draws the silhouette
- * and the surface goes from transparent to whole over it, moved and sized as the silhouette's body is,
- * so that they are one outline. One value moves it, from where it is to where it heads, so a close
+ * and the surface's content goes from transparent to whole over it, moved and sized as the
+ * silhouette's body is; its own fill and border show only at rest, where they and the silhouette are one. One value moves it, from where it is to where it heads, so a close
  * turned around or an opening cut short goes on from where it shows. Only the canvas, two opacities
  * and the surface's transform change per frame: the popup's view is not rendered for it.
  */
@@ -49,13 +51,35 @@ export interface DropHost {
 /** The farthest from the bar's edge (logical px) a surface is still beside it, from the top of its wave's crest where it has one: farther, it has nothing to hang from. */
 const BESIDE = 24;
 /** How far up from the bar (logical px) a body still fused to it turns from the bar's colour to its own. */
-const FOOT_BLEND = 8;
+const FOOT_BLEND = 20;
+/** How far past its feet (logical px) a drop goes on over the bar's edge, fading out: it ends in no line there, and what the bar shows a frame later or lit otherwise passes into it. */
+const SKIRT = 14;
+/** Steps the bar's pixels fade out in up that foot. */
+const FOOT_STEPS = 5;
 /** Physical px between the stops a drop paints the bar's pixels it reaches over with. */
 const ROW_STEP = 6;
-/** Physical px either side of the neck whose middle colour on the bar it turns from: a mark on the bar (an icon's glow) does not make its colour. */
-const NECK_READ = 6;
+/** Logical px either side the bar's colour is taken over for a drop's body, and between the points it is taken at: what it is made of where it comes out, without the stripes a light or the wallpaper lays on it. */
+const BODY_AROUND = 84;
+const BODY_STEP = 12;
+/** How far up a drop the lights on the bar's edge go on in it, by its height: drawn out with it as far as they are round, and never less than they fall into the bar. */
+const LIGHT_UP = 0.8;
+/** Steps such a light is drawn in from its middle out: it is laid as the screen lays it over the bar (overBar), which no two stops tell. */
+const LIGHT_STEPS = 10;
+/** Logical px between the points the line along the bar's edge is taken at for a drop's outline. */
+const LINE_STEP = 8;
+/** Physical px either side each of them is taken over. */
+const ROW_AROUND = 16;
 /** Physical px between the points along the bar a drop follows the wave's front at: closer than the wave's outline is drawn through (wave-paint.ts pointsFor). */
 const WAVE_STEP = 4;
+
+const mixed = (a: Rgba, b: Rgba, share: number) => a.map((v, c) => v + (b[c]! - v) * share) as Rgba;
+
+/** A surface's fill and border as CSS (popup.ts surfacePaint). */
+interface SurfacePaints {
+  fill: string;
+  border: string;
+}
+const CLEAR = gradientOf("rgba(0,0,0,0)");
 
 /** The surface where it rests. */
 const AT_REST: Transform = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
@@ -123,6 +147,17 @@ export function createDrop(host: DropHost) {
   let shadowAtRest: SurfaceShadow = [];
   let casts = true;
   const surfaceShadow = signal<SurfaceShadow>([]);
+  /** The surface's fill and border as its view draws them, and whether it wears them now: not while the silhouette is drawn, across whose neck they would show. */
+  let paintAtRest: SurfacePaints = { fill: "", border: "" };
+  let wears = true;
+  const surfaceFill = signal<Gradient>(CLEAR);
+  const surfaceBorder = signal<Gradient>(CLEAR);
+  const wear = (on: boolean) => {
+    if (wears === on) return;
+    wears = on;
+    surfaceFill.value = on ? gradientOf(paintAtRest.fill) : CLEAR;
+    surfaceBorder.value = on ? gradientOf(paintAtRest.border) : CLEAR;
+  };
   const layerOpacity = signal(0);
   const layerWidth = signal(1);
   const layerHeight = signal(1);
@@ -136,26 +171,6 @@ export function createDrop(host: DropHost) {
    */
   let bar: { edge: Edge; line: number; start: number; span: DropFrame["bar"]; colour: Rgba; row: { from: number; colours: Rgba[] } | null; rect: Rect | null; from: number } | null = null;
   let reads = 0;
-  /**
-   * Over a wave: the part of the screen across it along `read`'s row, and at each point along (from 0)
-   * the line across it half way up its front as the front lies now, where it shows the bar's colours;
-   * null with a straight edge.
-   */
-  const waveRows = (read: NonNullable<typeof bar>) => {
-    const { edge, line, rect } = read;
-    const scale = host.scale();
-    const along = edge === "bottom" || edge === "top" ? rect!.right - rect!.left : rect!.bottom - rect!.top;
-    const heights = new Float32Array(along);
-    if (!waveFront((read.from - read.start) / scale, (along - 1) / scale, along, heights)) return null;
-    const half = Array.from(heights, (h) => Math.max(1, Math.round((h * scale) / 2)));
-    const deep = Math.max(...half);
-    const box =
-      edge === "bottom" ? { ...rect!, top: line - deep, bottom: line }
-      : edge === "top" ? { ...rect!, top: line, bottom: line + deep }
-      : edge === "left" ? { ...rect!, left: line, right: line + deep }
-      : { ...rect!, left: line - deep, right: line };
-    return { rect: box, at: (k: number) => (edge === "bottom" || edge === "right" ? deep - half[k]! : half[k]! - 1) };
-  };
   /** The bar `surface` hangs from (barBeside: `beside`), its colour as reckoned, and the row of its pixels to read along the surface and the room past it. */
   const barBy = (surface: Box, beside: NonNullable<ReturnType<typeof barBeside>>, scale: number): NonNullable<typeof bar> => {
     const { edge, line } = beside;
@@ -168,21 +183,23 @@ export function createDrop(host: DropHost) {
     const rect = to - from > 1 ? (across ? { left: from, top: at, right: to, bottom: at + 1 } : { left: at, top: from, right: at + 1, bottom: to }) : null;
     return { edge, line, start: beside.from, span: { from: beside.from, to: beside.to, radius: beside.radius, thick: beside.thick }, colour: barColour(), row: null, rect, from };
   };
-  /** Reads what the screen shows of the bar where the drop meets it (its wave, where it has one); drawn with it from the next frame on. */
+  /** Reads what the screen shows of the bar along the drop, inside its edge: its wave goes on in those colours, and lies elsewhere by the time the picture comes. Drawn with it from the next frame on. */
   const readBar = () => {
     const read = bar;
     if (!read?.rect) return;
     const mine = ++reads;
-    const over = waveRows(read);
-    void dropScreen.read(over?.rect ?? read.rect).then(
+    void dropScreen.read(read.rect).then(
       (picture) => {
         if (mine !== reads || bar !== read || !picture) return;
         const across = read.edge === "bottom" || read.edge === "top";
         const colours: Rgba[] = [];
-        for (let k = 0; k < (across ? picture.width : picture.height); k++) {
-          const d = over?.at(k) ?? 0;
-          const i = (across ? d * picture.width + k : k * picture.width + d) * 4;
-          colours.push([picture.data[i]!, picture.data[i + 1]!, picture.data[i + 2]!, 1]);
+        const length = across ? picture.width : picture.height;
+        for (let k = 0; k < length; k++) {
+          // Over a few px: its grain drawn out up the drop would show as stripes.
+          const sum = [0, 0, 0];
+          let n = 0;
+          for (let j = Math.max(0, k - ROW_AROUND); j <= Math.min(length - 1, k + ROW_AROUND); j++, n++) for (let c = 0; c < 3; c++) sum[c] = sum[c]! + picture.data[j * 4 + c]!;
+          colours.push([sum[0]! / n, sum[1]! / n, sum[2]! / n, 1]);
         }
         read.row = { from: read.from, colours };
         drawnKey = "";
@@ -190,7 +207,7 @@ export function createDrop(host: DropHost) {
       () => {},
     );
   };
-  let paints: { fill: Paint; border: Paint; alpha: number; radius: number; lift: number } | null = null;
+  let paints: { fill: Paint; border: Paint; radius: number; lift: number } | null = null;
   /** Physical px its window reaches past its margin this opening: towards the bar, and away from it as far as the body lifts. */
   let reach = { near: 0, far: 0 };
   /** The monitor it opens on: its body stays inside. */
@@ -211,16 +228,6 @@ export function createDrop(host: DropHost) {
     next[AWAY[edge]] += far;
     const now = padding.value;
     if (now.top !== next.top || now.right !== next.right || now.bottom !== next.bottom || now.left !== next.left) padding.value = next;
-  };
-
-  /** The bar's colour at `x` along it (physical px on screen): as read, the middle one of those around it, until then as reckoned. */
-  const barAt = (x: number): Rgba => {
-    const row = bar!.row;
-    if (!row?.colours.length) return bar!.colour;
-    const at = Math.max(0, Math.min(row.colours.length - 1, Math.round(x - row.from)));
-    const near = row.colours.slice(Math.max(0, at - NECK_READ), at + NECK_READ + 1);
-    const middle = (c: number) => near.map((v) => v[c]!).sort((a, b) => a - b)[near.length >> 1]!;
-    return [middle(0), middle(1), middle(2), 1];
   };
 
   let fronts = new Float32Array(0);
@@ -283,6 +290,7 @@ export function createDrop(host: DropHost) {
       beyond,
       room: Math.max(0, Math.round(MARGIN * scale) - scale),
       bar: span,
+      skirt: SKIRT * scale,
     };
   };
 
@@ -315,14 +323,13 @@ export function createDrop(host: DropHost) {
   };
 
   /**
-   * Draws the silhouette as it shows now in frame `f` (`wave`: the front it comes out of), its body
-   * `share` as opaque as the surface's fill, as the surface fades in over it, and the rest of it whole.
+   * Draws the silhouette as it shows now in frame `f` (`wave`: the front it comes out of).
    */
-  const draw = (shown: DropShown, share: number, f: DropFrame, win: Box, wave: ReturnType<typeof waveUnder>) => {
+  const draw = (shown: DropShown, f: DropFrame, win: Box, wave: ReturnType<typeof waveUnder>) => {
     const surface = host.surface();
     if (!ctx || !bar || !paints || !surface) return;
     const scale = f.scale;
-    const key = `${shown.at},${shown.springs},${share},${win.x},${win.y},${win.width},${win.height},${surface.x},${surface.y},${surface.width},${surface.height}${wave ? `,${wave.sum}` : ""}`;
+    const key = `${shown.at},${shown.springs},${win.x},${win.y},${win.width},${win.height},${surface.x},${surface.y},${surface.width},${surface.height}${wave ? `,${wave.sum}` : ""}`;
     if (key === drawnKey) return;
     if (ctx.width !== win.width || ctx.height !== win.height) {
       ctx.resize(win.width, win.height);
@@ -380,53 +387,166 @@ export function createDrop(host: DropHost) {
       c.fill();
       c.restore();
     };
-    if (share > 0) fillIn(side(cut, false), fillStyle(c, paints.fill, bodyBox), share);
+    fillIn(side(cut, false), fillStyle(c, paints.fill, bodyBox), 1);
     const [bx, by] = map(shape.neck, 0);
+    // Over a wave the bar tells its colours, the very ones its crest is drawn in; else as read off the screen.
+    const known = wave && bar.rect ? barAlong(bar.from - bar.start, Math.floor((across ? bar.rect.right - bar.rect.left - 1 : bar.rect.bottom - bar.rect.top - 1) / ROW_STEP) + 1, ROW_STEP) : null;
+    const told = (list: Rgba[], x: number) => list[Math.max(0, Math.min(list.length - 1, Math.round((x - bar!.from) / ROW_STEP)))]!;
+    const row = known ? { from: bar.from, colours: known.body, step: ROW_STEP } : bar.row && { ...bar.row, step: 1 };
+    // What it is made of: the bar's colours along it, where each part of it comes out, in broad strokes. The lights on the bar go on in it apart, below, round as they are on the bar: in these colours they would stand in it as columns.
+    const made = known ? known.bare : row?.colours;
+    const own = (x: number): Rgba => {
+      if (!row || !made?.length) return bar!.colour;
+      const at = (px: number) => Math.max(0, Math.min(made.length - 1, Math.round((px - row.from) / row.step)));
+      // Less the further off: of all alike, each one coming in or going out would show as a fold.
+      const reach = Math.ceil((BODY_AROUND * scale) / row.step);
+      const every = Math.max(1, Math.round((4 * scale) / row.step));
+      const sum = [0, 0, 0];
+      let all = 0;
+      for (let d = -reach; d <= reach; d += every) {
+        const weight = 1 - Math.abs(d) / (reach + 1);
+        const colour = made[at(x + d * row.step)]!;
+        for (let k = 0; k < 3; k++) sum[k] = sum[k]! + colour[k]! * weight;
+        all += weight;
+      }
+      return [sum[0]! / all, sum[1]! / all, sum[2]! / all, 1];
+    };
     const neck = c.createLinearGradient(bx, by, sx, sy);
-    neck.addColorStop(0, css(barAt(shape.neck)));
+    neck.addColorStop(0, css(own(shape.neck)));
     neck.addColorStop(1, css(paintAt(paints.fill, bodyBox, sx, sy)));
     fillIn(side(cut, true), neck, 1);
-    // Where it reaches into the bar (its wave): the bar's own pixels there as read, so it shows as the bar does.
-    const row = bar.row;
-    if (row && row.colours.length > 1) {
-      const [ax, ay] = map(row.from, 0);
-      const [zx, zy] = map(row.from + row.colours.length - 1, 0);
-      const along = c.createLinearGradient(ax, ay, zx, zy);
-      const last = row.colours.length - 1;
-      for (let i = 0; i <= last; i += Math.min(ROW_STEP, last - i || 1)) along.addColorStop(i / last, css(row.colours[i]!));
-      fillIn(wave ? beyond(0, true) : side(Math.round(across ? ay : ax), true), along, 1);
+    /** The window's part on the bar's side of `y` past its front. */
+    const under = (y: number) => {
+      if (wave) return beyond(y, true);
+      const [ux, uy] = map(0, y);
+      return side(Math.round(across ? uy : ux), true);
+    };
+    // It is born in the bar's colour, and turns into the surface's as it grows. What the bar shows along
+    // its edge goes on in it, whole where it reaches into the bar (its wave) and less and less up its foot.
+    const born = barShare(shown.at);
+    if (born > 0) {
+      const [x0, x1] = [f.left, f.right];
+      const body = c.createLinearGradient(...map(x0, 0), ...map(x1, 0));
+      const steps = Math.max(1, Math.ceil((x1 - x0) / (BODY_STEP * scale)));
+      for (let i = 0; i <= steps; i++) body.addColorStop(i / steps, css(own(x0 + ((x1 - x0) * i) / steps)));
+      fillIn(under(W + H), body, born);
+      for (const pool of wave ? barPools() : []) {
+        const x = bar.start + pool.at;
+        const front = wave!.at(x);
+        const [r, g, b, a] = pool.colour;
+        c.save();
+        c.globalAlpha = born;
+        c.beginPath();
+        trace(c, shape.fill, map);
+        c.clip();
+        c.beginPath();
+        under(W + H)();
+        c.clip();
+        c.translate(...map(x, front));
+        c.scale(pool.reach, Math.max(pool.deep, Math.min(pool.reach, (shape.body.far - front) * LIGHT_UP)));
+        const light = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+        const base = own(x);
+        for (let i = 0; i <= LIGHT_STEPS; i++) {
+          const d = i / LIGHT_STEPS;
+          const share = d < POOL_AT ? 1 - ((1 - POOL_MID) * d) / POOL_AT : (POOL_MID * (1 - d)) / (1 - POOL_AT);
+          const seen = overBar(base, [r, g, b, a * share]);
+          // The least of a colour that lays it over the body as that shows: what the body has along the bar goes on under it.
+          const alpha = Math.max(...[0, 1, 2].map((c) => (seen[c]! > base[c]! ? (seen[c]! - base[c]!) / Math.max(1, 255 - base[c]!) : (base[c]! - seen[c]!) / Math.max(1, base[c]!))));
+          light.addColorStop(d, css(alpha > 0.002 ? ([0, 1, 2].map((c) => base[c]! + (seen[c]! - base[c]!) / alpha).concat(alpha) as Rgba) : [r, g, b, 0]));
+        }
+        c.fillStyle = light;
+        c.fillRect(-1, -1, 2, 2);
+        c.restore();
+      }
     }
-    // The border inside the silhouette, as a surface's lies inside its box; none where it is joined to
-    // the bar, which would draw a seam there.
+    if (row && row.colours.length > 1) {
+      const last = row.colours.length - 1;
+      const [ax, ay] = map(row.from, 0);
+      const [zx, zy] = map(row.from + last * row.step, 0);
+      const along = c.createLinearGradient(ax, ay, zx, zy);
+      const every = ROW_STEP / row.step;
+      for (let i = 0; i <= last; i += Math.min(every, last - i || 1)) along.addColorStop(i / last, css(row.colours[i]!));
+      const rise = Math.max(0, foot - (wave?.at(shape.neck) ?? 0));
+      let over = 0;
+      for (let n = FOOT_STEPS; n >= 0; n--) {
+        const shows = 1 - n / (FOOT_STEPS + 1);
+        fillIn(under((rise * n) / FOOT_STEPS), along, 1 - (1 - shows) / (1 - over));
+        over = shows;
+      }
+    }
+    // The border inside the silhouette, as a surface's lies inside its box. The line along a glass bar's
+    // edge goes on in it from each foot up; another bar has none, and there it ends where it joins the bar.
+    const hairs = shape.feet.map((x) => barHairline(x - bar!.start) && (known ? told(known.line, x) : barHairline(x - bar!.start)));
+    const hair = hairs[0] && hairs[1] ? (hairs as [Rgba, Rgba]) : null;
     const [lx, ly] = map(0, 1.5 * scale);
-    const off = wave ? beyond(1.5 * scale, false) : side(Math.round(across ? ly : lx), false);
+    const off = hair ? null : wave ? beyond(1.5 * scale, false) : side(Math.round(across ? ly : lx), false);
     const border = fillStyle(c, paints.border, bodyBox);
-    const stroke = (part: (() => void) | null, alpha: number) => {
+    const stroke = (part: () => void, style: typeof border, alpha: number) => {
       c.save();
       c.globalAlpha = alpha;
       c.beginPath();
       trace(c, shape.fill, map);
       c.clip();
-      c.beginPath();
-      off();
-      c.clip();
-      if (part) {
+      for (const inside of [off, part]) {
+        if (!inside) continue;
         c.beginPath();
-        part();
+        inside();
         c.clip();
       }
       c.beginPath();
       trace(c, shape.edge, map);
       c.lineWidth = 2 * scale;
       c.lineJoin = "round";
-      c.strokeStyle = border;
+      c.strokeStyle = style;
       c.stroke();
       c.restore();
     };
-    if (share >= 1) stroke(null, 1);
-    else {
-      if (share > 0) stroke(side(cut, false), share);
-      stroke(side(cut, true), 1);
+    stroke(side(cut, false), border, 1);
+    if (hair) {
+      const [nx, ny] = map(shape.neck, 0);
+      // As it shows over the drop there: from a solid line to a see-through one it would brighten on the way.
+      const [ar, ag, ab, aa] = paintAt(paints.border, bodyBox, sx, sy);
+      const shows = mixed([...paintAt(paints.fill, bodyBox, sx, sy).slice(0, 3), 1] as Rgba, [ar, ag, ab, 1], aa);
+      for (const [i, colour] of hair.entries()) {
+        const [hx, hy] = map(shape.neck, wave?.at(shape.feet[i]!) ?? 0);
+        const line = c.createLinearGradient(hx, hy, sx, sy);
+        line.addColorStop(0, css(colour));
+        line.addColorStop(1, css(mixed(shows, colour, born)));
+        // Its half of the outline, on the bar's side of the cut.
+        const half = () => {
+          const middle = Math.round(across ? nx : ny);
+          const [u0, u1] = i === 0 ? [0, middle] : [middle, across ? W : H];
+          const [v0, v1] = edge === "bottom" || edge === "right" ? [cut, across ? H : W] : [0, cut];
+          if (across) c.rect(u0, v0, u1 - u0, v1 - v0);
+          else c.rect(v0, u0, v1 - v0, u1 - u0);
+        };
+        stroke(half, line, 1);
+      }
+      if (born > 0) {
+        // The bar's line goes on along all of it with the lights on it (the pointer's, an app's), each where it lies along the bar, as on the wave.
+        const ends = [f.left, f.right] as const;
+        const lit = c.createLinearGradient(...map(ends[0], 0), ...map(ends[1], 0));
+        const steps = known ? Math.max(1, Math.ceil((ends[1] - ends[0]) / (LINE_STEP * scale))) : 1;
+        for (let i = 0; i <= steps; i++) lit.addColorStop(i / steps, css(known ? told(known.line, ends[0] + ((ends[1] - ends[0]) * i) / steps) : mixed(hair[0], hair[1], 0.5)));
+        stroke(side(0, edge === "bottom" || edge === "right"), lit, born);
+      }
+    } else stroke(side(cut, true), border, 1);
+    for (const i of [0, 1] as const) {
+      const [foot, end] = [shape.feet[i], shape.ends[i]];
+      if (foot === end) continue;
+      const fade = c.createLinearGradient(...map(foot, 0), ...map(end, 0));
+      fade.addColorStop(0, "rgba(0,0,0,0)");
+      fade.addColorStop(1, "#000");
+      const past = boxIn(map, foot, -INTO_BAR * scale - pad, end + Math.sign(end - foot) * pad, shape.bounds.y1 + pad);
+      c.save();
+      c.beginPath();
+      // What hangs over its skirt stays.
+      under(2 * scale)();
+      c.clip();
+      c.globalCompositeOperation = "destination-out";
+      c.fillStyle = fade;
+      c.fillRect(past.x, past.y, past.width, past.height);
+      c.restore();
     }
   };
 
@@ -449,17 +569,17 @@ export function createDrop(host: DropHost) {
 
   /**
    * The surface and the silhouette as `shown`: the silhouette drawn anew where its shape changed, while
-   * the surface is not whole or anything of the drop shows past its body; the surface over the body,
-   * about its middle (logical px), while its content shows.
+   * the surface is not whole or anything of the drop shows past its body, the surface wearing its own
+   * fill and border after that; the surface over the body, about its middle (logical px), while its content shows.
    */
   const show = (shown: DropShown) => {
-    const share = layerShare(shown.content, paints?.alpha ?? 1);
-    const drawing = share > 0 || pastBody(shown);
+    const drawing = shown.content < 1 || pastBody(shown);
     if (surfaceOpacity.value !== shown.content) surfaceOpacity.value = shown.content;
     const layer = drawing ? 1 : 0;
     if (layerOpacity.value !== layer) layerOpacity.value = layer;
     const win = host.window();
     const surface = host.surface();
+    wear(!drawing || !ctx || !bar || !paints || !win || !surface);
     if (!bar || !paints || !win || !surface) {
       place(AT_REST);
       host.content?.(shown.content, null);
@@ -469,7 +589,7 @@ export function createDrop(host: DropHost) {
     // Over a wave, while it is out of it (or an end draws back into it): it comes out of the front as it lies now.
     const wave = pastBody(shown) ? waveUnder(placed) : null;
     const f = wave ? { ...placed, front: wave.at } : placed;
-    if (drawing) draw(shown, share, f, win, wave);
+    if (drawing) draw(shown, f, win, wave);
     else if (drawn) clear();
     if (!(shown.content > 0)) {
       place(AT_REST);
@@ -523,6 +643,16 @@ export function createDrop(host: DropHost) {
     surfaceOpacity,
     surfaceTransform,
     surfaceShadow,
+    surfaceFill,
+    surfaceBorder,
+    /** The surface's fill and border as its view draws them now. */
+    paintIs(value: SurfacePaints) {
+      if (value.fill === paintAtRest.fill && value.border === paintAtRest.border) return;
+      paintAtRest = value;
+      if (!wears) return;
+      wears = false;
+      wear(true);
+    },
     /** The surface's shadow as its view draws it now. */
     shadowIs(value: SurfaceShadow) {
       if (JSON.stringify(value) === JSON.stringify(shadowAtRest)) return;
@@ -572,6 +702,7 @@ export function createDrop(host: DropHost) {
         setPadding(dockEdge(), 0, 0);
         if (surfaceOpacity.value !== 1) surfaceOpacity.value = 1;
         if (layerOpacity.value !== 0) layerOpacity.value = 0;
+        wear(true);
         host.content?.(1, null);
         return null;
       }
@@ -584,7 +715,7 @@ export function createDrop(host: DropHost) {
       const own = surfacePaint(look);
       const across = bar.edge === "bottom" || bar.edge === "top";
       const lift = liftOf(across ? surface.height : surface.width, scale, look.dropAmount, near - Math.ceil(waveReach() * scale));
-      paints = { fill: parsePaint(own.background), border: parsePaint(own.border), alpha: own.alpha, radius: look.radius, lift };
+      paints = { fill: parsePaint(own.background), border: parsePaint(own.border), radius: look.radius, lift };
       pace = dropPace(look, Math.sqrt(surface.width * surface.height) / scale);
       // To the bar's body, and into it as far as the silhouette reaches into it; on the other side, as far as the body lifts.
       reach = {
@@ -671,21 +802,23 @@ const DropLayer = memo((props: { drop: Drop }) => (
 /**
  * What a popup window's view adds for `drop` while openings drop (dropsNow), read as it renders:
  * its frame's padding (`frame`, over popupFrame), the silhouette under its surface (`layer`, first in
- * the window) and its surface's opacity, transform and shadow (`surface`, spread into its style after
- * popupSurface's; for a node holding the surface, without its shadow, which `shadow` gives the
- * surface inside); with the drop off, the window as it was.
+ * the window) and its surface's opacity, transform and paints (`surface`, spread into its style after
+ * popupSurface's; for a node holding the surface, without its fill, border and shadow, which `dress`
+ * gives the surface inside); with the drop off, the window as it was.
  */
 export function dropView(drop: Drop) {
   const on = () => dropsNow(surfaceLook(), viewport().reducedMotion);
-  const shadow = (): Reactive<Style> => {
+  const dress = (): Reactive<Style> => {
     if (!on()) return {};
+    const own = surfacePaint(lookNow());
     drop.shadowIs(surfaceShadow());
-    return { boxShadow: drop.surfaceShadow };
+    drop.paintIs({ fill: own.background, border: own.border });
+    return { background: drop.surfaceFill, borderColor: drop.surfaceBorder, boxShadow: drop.surfaceShadow };
   };
   return {
     frame: (): Reactive<Style> => (on() ? { ...popupFrame, padding: drop.padding } : popupFrame),
     layer: () => (on() ? <DropLayer drop={drop} /> : null),
-    surface: (casts = true): Reactive<Style> => (on() ? { opacity: drop.surfaceOpacity, transform: drop.surfaceTransform, ...(casts ? shadow() : {}) } : {}),
-    shadow,
+    surface: (dressed = true): Reactive<Style> => (on() ? { opacity: drop.surfaceOpacity, transform: drop.surfaceTransform, ...(dressed ? dress() : {}) } : {}),
+    dress,
   };
 }

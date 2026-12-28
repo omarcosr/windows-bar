@@ -304,7 +304,7 @@ export function GridPanel(props: { items: DockMenuItem[]; iconSize?: number }) {
   const rows: DockMenuItem[][] = [];
   for (let i = 0; i < props.items.length; i += GRID.columns) rows.push(props.items.slice(i, i + GRID.columns));
   return (
-    <Column style={{ ...popupSurface({ padding, gap }), ...popup.shadow() }}>
+    <Column style={{ ...popupSurface({ padding, gap }), ...popup.dress() }}>
       {rows.map((row, i) => (
         <Row key={i} style={{ gap }}>
           {row.map((item, j) => (
@@ -347,7 +347,7 @@ function MenuView() {
                   ...(spec.title ? { width } : { minWidth: textWidth(200), maxWidth: width }),
                   padding: space(5),
                 }),
-                ...popup.shadow(),
+                ...popup.dress(),
               }}
             >
               {spec.title ? (

@@ -3,7 +3,7 @@ import { Window } from "../window";
 import { config, followsAppColor, glassBar, onConfigSaved, pearlBar, reservesSpace, waveBar } from "../config";
 import { acrossShift, dockUi } from "../dock/state";
 import { POPUP_RENDERER } from "../dock/surfaces";
-import { restackWave } from "../dock/wave-window";
+import { refreshWave, restackWave } from "../dock/wave-window";
 import { wallpaperPixels } from "../native/desktop-picture";
 import { DockWindow, cloak } from "../native/dock-window";
 import { onShellEvent, onWatchChange, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA } from "../native/shell-events";
@@ -15,7 +15,7 @@ import { ui } from "../theme";
 import { raster, toneOf, type Body, type Raster, type Side } from "./crystal";
 import { PearlLayer, pearlOf, setPearl } from "./pearl";
 import { sceneOf } from "./scene-worker";
-import { GLASS_BAR, edgeRow, glassOf, glassRims, glassUi, rimDepth, setGlassEdge, withoutEdge } from "./state";
+import { GLASS_BAR, edgeDetail, edgeRow, glassEdge, glassOf, glassRims, glassUi, rimDepth, setGlassEdge, withoutEdge } from "./state";
 
 /**
  * The bar's glass. It lies in a window of its own right behind the dock's, which then draws only its
@@ -81,15 +81,27 @@ let built = "";
 let made: Raster | null = null;
 let edgeFor = "";
 
-/** Gives the wave (dock/wave-window.tsx) the rows of the picture along its rim on its `facing` side, the row just inside it, and the picture without that rim, while the bar's edge is a wave. */
+/** Gives the wave (dock/wave-window.tsx) the rows of the picture along its rim on its `facing` side, the row just inside it with its grain, and the picture without that rim; with a straight edge that rim alone, which the drops go on in (menu/drop.tsx). */
 function noteEdge(facing: Side, slab: boolean, scale: number) {
-  const key = waveBar() && made && bar ? JSON.stringify([built, bar, facing, slab, scale]) : "";
+  const wave = waveBar();
+  const key = made && bar ? JSON.stringify([built, bar, facing, slab, scale, wave]) : "";
   if (key === edgeFor) return;
   edgeFor = key;
   const depth = rimDepth(scale, slab);
-  glassRims.bare = key ? withoutEdge(made!, bar!, facing, depth) : null;
-  setGlassEdge("rim", key ? edgeRow(made!, bar!, facing, 0, depth) : null);
-  setGlassEdge("picture", key ? edgeRow(made!, bar!, facing, depth) : null);
+  const [from, body] = [made!, bar!];
+  glassRims.bare = key && wave ? withoutEdge(from, body, facing, depth) : null;
+  glassEdge.detail = key && wave ? (rows) => edgeDetail(from, body, facing, depth, rows) : null;
+  setGlassEdge("rim", key ? edgeRow(from, body, facing, 0, depth) : null);
+  setGlassEdge("picture", key && wave ? edgeRow(from, body, facing, depth) : null);
+}
+
+let drawnBy = "";
+/** The wave covers the glass's rim where this window shows it, and not where the dock draws the glass: it takes its place anew when that changes. */
+function waveFollows() {
+  const by = JSON.stringify([glassUi.refracting, !!glassUi.rims, !!glassUi.strip]);
+  if (by === drawnBy) return;
+  drawnBy = by;
+  refreshWave();
 }
 
 type Box = { x: number; y: number; borderWidth: number; borderHeight: number };
@@ -231,6 +243,7 @@ export function refreshGlass(wallpaper = false) {
         console.error("[glass]", error);
       }
     }
+    waveFollows();
     updating = false;
     for (const done of waiting.splice(0)) done();
   })();
@@ -296,8 +309,12 @@ async function update() {
     glassUi.rims = { x: -barBox.x, y: -barBox.y, width: width / next.scale, height: height / next.scale };
     glassUi.strip = strip;
     setPearl(pearl ? dock! : null, { ...colours, x: 0, y: 0 });
-    if (strip) onceDrawn(dock!, () => built === key && hideWindow());
-    else hideWindow();
+    const alone = () => {
+      hideWindow();
+      waveFollows();
+    };
+    if (strip) onceDrawn(dock!, () => built === key && alone());
+    else alone();
     return;
   }
   await showWindow(next.rect);
@@ -312,6 +329,7 @@ async function update() {
   const uncover = () => {
     glassUi.rims = null;
     glassUi.strip = null;
+    waveFollows();
   };
   if (glassUi.strip) onceDrawn(handle!, () => built === key && uncover());
   else uncover();
@@ -372,6 +390,7 @@ function retire() {
   made = null;
   edgeFor = "";
   glassRims.bare = null;
+  glassEdge.detail = null;
   setGlassEdge("rim", null);
   setGlassEdge("picture", null);
   glassUi.rims = null;

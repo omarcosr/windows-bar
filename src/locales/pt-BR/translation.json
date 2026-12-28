@@ -330,9 +330,6 @@
         "accentColor": "Cor",
         "animation": "Animação",
         "speed": "Velocidade",
-        "opening": "Abertura",
-        "dropAmount": "Esticar da gota",
-        "dropSpeed": "Velocidade da gota",
         "openOn": "Abrir",
         "maxHeight": "Altura máxima"
       },
@@ -344,7 +341,6 @@
         "transparency": { "bar": "Como a barra", "custom": "Própria" },
         "accent": { "windows": "Como o Windows", "custom": "Própria" },
         "animation": { "bar": "Como a barra", "smooth": "Suave", "elastic": "Elástica", "none": "Nenhuma" },
-        "opening": { "rise": "Subir", "drop": "Gota" },
         "openOn": { "click": "Ao clicar", "hover": "Também ao passar o mouse" }
       }
     }
@@ -421,6 +417,28 @@
       "customise": "Personalizar…"
     }
   },
+  "effects": {
+    "title": "Efeitos",
+    "reset": "Restaurar efeitos",
+    "wave": "Onda da barra",
+    "waveDescription": "O mouse levanta uma onda na borda da barra.",
+    "waveStillWindows": "Com os efeitos de animação do Windows desligados, a borda da barra fica reta.",
+    "waveStillPanels": "Com a animação dos painéis em Nenhuma, a borda da barra fica reta.",
+    "height": "Altura",
+    "heightLow": "Baixa",
+    "heightMedium": "Média",
+    "heightHigh": "Alta",
+    "width": "Largura",
+    "speed": "Velocidade",
+    "motion": "Movimento",
+    "motionBar": "Como a barra",
+    "drop": "Gota",
+    "dropDescription": "Tudo o que abre da barra sai dela como uma gota. Desligada, abre subindo.",
+    "dropStillWindows": "Com os efeitos de animação do Windows desligados, o que abre da barra aparece sem a gota.",
+    "dropStillPanels": "Com a animação dos painéis em Nenhuma, o que abre da barra aparece sem a gota.",
+    "stretch": "Esticar",
+    "panelsStill": "A animação dos painéis está em Nenhuma."
+  },
   "settings": {
     "automaticUpdatesWorkIn": "Atualizações automáticas funcionam na versão instalada pelo instalador.",
     "checking": "Procurando…",
@@ -436,11 +454,6 @@
     "style": "Estilo",
     "floating": "Flutuante",
     "fullBar": "Barra inteira",
-    "edgeStraight": "Reta",
-    "edgeWave": "Onda",
-    "wave": "Onda",
-    "waveHeight": "Altura",
-    "waveStill": "Com as animações desligadas (no Windows, ou com a animação dos painéis em Nenhuma), a borda fica reta.",
     "height": "Altura",
     "sameAsWindowsTaskbar": "Altura da barra do Windows",
     "corners": "Cantos",

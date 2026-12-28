@@ -1,7 +1,7 @@
 import { Image, View, store, type Child, type ImageRgbaSource } from "@tarve/core";
 import { config, glassPresets, waveHeight, type BarMaterial } from "../config";
 import { Wave, crestTop } from "../dock/wave";
-import { paintCrest } from "../dock/wave-paint";
+import { outOfBar, paintCrest } from "../dock/wave-paint";
 import { raster, toneOf, type Raster } from "../glass/crystal";
 import { nacreOver, pearlOf } from "../glass/pearl";
 import { sceneOf } from "../glass/scene-worker";
@@ -171,6 +171,7 @@ interface Look {
 
 /** By what it is drawn from: the crest the pointer raises on the bar, in a layer of the picture's size. */
 const crests = new Map<string, ImageRgbaSource>();
+const PICTURE_RISE_MS = 300;
 
 /**
  * The crest under the bar's second icon, as dock/wave-window.tsx draws it on the bar: the bar's row
@@ -178,19 +179,19 @@ const crests = new Map<string, ImageRgbaSource>();
  * wallpaper `back`; under it the rim goes. The picture's bar is smaller than the bar, and so is the crest.
  */
 function crestOf(width: number, height: number, bar: Bar, back: ImageRgbaSource, glass: ImageRgbaSource | null, background: string | undefined, opacity: number) {
-  const key = JSON.stringify([back.cacheKey, glass?.cacheKey ?? background, glass ? opacity : 1, bar, waveHeight()]);
+  const k = bar.height / ui.dock.height;
+  // Risen and at rest: its pace does not show; at this one it settles within the steps below.
+  const settings = { height: waveHeight() * k, reach: waveCrest().reach * k, rise: PICTURE_RISE_MS, bounce: 0, still: false };
+  const key = JSON.stringify([back.cacheKey, glass?.cacheKey ?? background, glass ? opacity : 1, bar, settings.height, settings.reach]);
   const known = crests.get(key);
   if (known) return known;
   if (crests.size > 40) crests.clear();
   const s = systemScale();
   const { width: w, height: h } = back;
-  const k = bar.height / ui.dock.height;
-  const crest = waveCrest();
-  const settings = { height: waveHeight() * k, reach: crest.reach * k, rise: crest.rise, bounce: 0, still: false };
   const left = bar.full ? 0 : (width - bar.width) / 2;
   const span = { start: left, length: bar.full ? width : bar.width, corner: bar.full ? 0 : bar.radius };
   const wave = new Wave(settings);
-  // Icons 16 px wide, 6 apart, in the middle of the bar (Settings.tsx PictureOption).
+  // Icons 16 px wide, 6 apart, in the middle of the bar (Settings.tsx pictureIcons).
   wave.pointer(span.start + span.length / 2 - 11);
   for (let i = 0; i < 400 && wave.step(0.005); i++);
   const room = Math.ceil(crestTop(settings) * s) + 2;
@@ -206,6 +207,9 @@ function crestOf(width: number, height: number, bar: Bar, back: ImageRgbaSource,
       for (let c = 0; c < 4; c++) top[x * 4 + c] = glass.rgba[p + c]! * opacity;
     } else if (flat) top.set([flat[0] * flat[3], flat[1] * flat[3], flat[2] * flat[3], 255 * flat[3]], x * 4);
   }
+  const strip = raster(w, room);
+  strip.data.set(back.rgba.subarray(line * w * 4, (line + room) * w * 4));
+  const behind = outOfBar(strip, "bottom");
   const pixels = new Uint32Array(w * h);
   const from = line - room;
   paintCrest(pixels.subarray(from * w), w, {
@@ -216,7 +220,7 @@ function crestOf(width: number, height: number, bar: Bar, back: ImageRgbaSource,
     inside,
     heights,
     top,
-    under: { kind: "picture", rgba: back.rgba, width: w, height: h, x: 0, y: 0 },
+    under: { kind: "picture", rgba: behind.data, width: w, height: behind.height, x: 0, y: line - room },
     left: 0,
     topEdge: from,
     light: null,

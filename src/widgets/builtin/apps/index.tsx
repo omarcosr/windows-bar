@@ -7,6 +7,7 @@ import { dockVertical, taskbarPrefs } from "../../../services/taskbar-prefs";
 import { taskbarPins, watchTaskbarPins } from "../../../services/taskbar-pins";
 import { elastic } from "../../../motion";
 import { SlidingPlate } from "../../ui";
+import { plateGoes } from "../../../dock/wave-window";
 import { appRoom, dockIndex, setAppCount, spreading } from "../../magnify";
 import { defineWidget } from "../../types";
 import { t as tr } from "../../../i18n";
@@ -225,9 +226,10 @@ export default defineWidget({
             plate={ui.app.plate}
             height={ui.tile.height}
             out={ui.app.plateOut}
+            onGo={(shown, ms) => plateGoes(ctx.instanceId, shown, ms)}
             look={activePlate(front < 0 ? "" : iconPath(visible[front]!.item))}
           >
-            {front < 0 ? null : frontLights(visible[front]!.item)}
+            {front < 0 ? null : frontLights(visible[front]!.item, ctx.instanceId)}
           </SlidingPlate>
         ) : null}
         {visible.map(({ item, win }, index) =>

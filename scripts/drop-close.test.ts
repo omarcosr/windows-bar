@@ -41,6 +41,7 @@ const setup = (opening: "drop" | "rise") => `
     const calls = [];
     mock.module("./src/native/win32.ts", () => ({
       ...real,
+      askPaint: () => {},
       setClickThrough: (hwnd, on, keep) => calls.push(on ? "through" : keep ? "solid-layered" : "solid"),
       foregroundWindow: () => front,
       activateWindow: (hwnd) => calls.push("activate " + hwnd),
@@ -309,7 +310,8 @@ test("a popup moved while open reads the bar for its close where it is", () => {
     tick(2);
     reads.length = 0;
     popup.leave();
-    console.log(JSON.stringify(reads.map((r) => ({ left: r.left, right: r.right }))));`);
+    console.log(JSON.stringify(reads.map((r) => ({ left: r.left, right: r.right }))));
+    popup.hide();`);
   expect(got).toEqual([{ left: 800 - 8, right: 1000 + 8 }]);
 });
 
@@ -360,6 +362,7 @@ test("a window preview's live thumbnails lie on their cards on every edge, dropp
     const realWin32 = { ...win32 };
     mock.module("./src/native/win32.ts", () => ({
       ...realWin32,
+      askPaint: () => {},
       setClickThrough: () => {},
       setWindowShape: () => {},
       setNoActivate: () => {},

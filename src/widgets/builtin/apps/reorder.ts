@@ -1,11 +1,13 @@
-import { store } from "@tarve/core";
 import { hidePreview } from "../../../menu/window-preview";
 import { ui } from "../../../theme";
 import { widgetDragProps } from "../../../dock/state";
 import { DockWindow } from "../../../native/dock-window";
 import { cursorPos, windowRect } from "../../../native/win32";
+import { appDrag } from "./drag-state";
 import { dragTimer } from "./file-drop";
 import type { Item } from "./item";
+
+export { appDrag };
 
 /**
  * Reordering by dragging a button sideways, as on the taskbar. Windows keeps the order of its pins
@@ -14,8 +16,6 @@ import type { Item } from "./item";
  * be written to the Windows taskbar from here. The dock keeps its own order instead, in the widget's
  * `order` (pins, dock pins and open apps alike); buttons it does not know keep Windows' place.
  */
-export const appDrag = store({ instance: "", source: "", over: "" });
-
 export function appDragProps(instance: string, item: Item, onMove: (source: string, target: string) => void) {
   const key = item.orderKey;
   // The buttons cover this widget's slot and the innermost drop target takes a drop, so a widget

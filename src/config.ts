@@ -48,6 +48,11 @@ export type DockAlign = "system" | "center" | "left";
 /** The bar's inner edge: a straight line, or one the pointer raises a liquid crest on (dock/wave-window.tsx). */
 export type BarEdge = "straight" | "wave";
 
+export type WaveLevel = "low" | "medium" | "high";
+
+/** How the crest rises and sinks: as the bar moves (config.motion), or its own way. */
+export type WaveMotion = "bar" | "smooth" | "elastic";
+
 export type AutoHideAnimation = "slide" | "spring" | "fade" | "none";
 
 export type AttentionStyle = "windows" | "orange" | "custom";
@@ -168,8 +173,14 @@ export interface DockConfig {
   pearlColour: number;
   /** The bar's inner edge (the top of a bottom bar). */
   barEdge: BarEdge;
-  /** How high the pointer's crest rises over that edge, in logical px. */
+  /** How high the pointer's crest rises over that edge, in logical px: one of WAVE_HEIGHTS. */
   waveHeight: number;
+  /** Its width, in % of the icons' wave (75–200). */
+  waveWidth: number;
+  /** How fast it rises and sinks, in % of the bar's own pace (25–300). */
+  waveSpeed: number;
+  /** How it moves: "bar" as the bar's own motion, "smooth", or "elastic" whatever the bar's (read through waveMotion()). */
+  waveMotion: WaveMotion;
   /** The dock slides away when the pointer leaves and comes back at the screen edge; no space is reserved. */
   autoHide: boolean;
   /** How long the pointer stays at the screen edge before the hidden dock comes back, in ms. */
@@ -255,6 +266,9 @@ export const defaultConfig = (): DockConfig => ({
   pearlColour: 60,
   barEdge: "straight",
   waveHeight: 12,
+  waveWidth: 100,
+  waveSpeed: 100,
+  waveMotion: "bar",
   autoHide: false,
   autoHideShowDelay: 0,
   autoHideHideDelay: 400,
@@ -551,14 +565,35 @@ export function followsAppColor() {
   return config.mode === "full" ? config.fullFollowsApp && !pearlBar() : config.stripFollowsApp;
 }
 
-export const WAVE_HEIGHT_MIN = 6;
-export const WAVE_HEIGHT_MAX = 24;
+/** The heights the crest rises to, in logical px. */
+export const WAVE_HEIGHTS: Record<WaveLevel, number> = { low: 8, medium: 12, high: 18 };
 
 /** The bar's inner edge is a wave: the pointer raises a crest on it (dock/wave-window.tsx). */
 export const waveBar = () => config.barEdge === "wave";
 
-/** How high that crest rises, in logical px, as set (WAVE_HEIGHT_MIN–MAX). */
-export const waveHeight = () => Math.max(WAVE_HEIGHT_MIN, Math.min(WAVE_HEIGHT_MAX, Math.round(Number(config.waveHeight) || 12)));
+/** The height set, as the nearest of WAVE_HEIGHTS: a config may hold any px. */
+export function waveLevel(): WaveLevel {
+  const px = Number(config.waveHeight) || WAVE_HEIGHTS.medium;
+  return (Object.keys(WAVE_HEIGHTS) as WaveLevel[]).reduce((best, level) => (Math.abs(WAVE_HEIGHTS[level] - px) < Math.abs(WAVE_HEIGHTS[best] - px) ? level : best));
+}
+
+/** How high that crest rises, in logical px. */
+export const waveHeight = () => WAVE_HEIGHTS[waveLevel()];
+
+/** Narrower, a high crest's sides are too steep to be drawn smooth. */
+export const WAVE_WIDTH = { min: 75, max: 200 };
+export const WAVE_SPEED = { min: 25, max: 300 };
+const percentIn = (value: unknown, { min, max }: { min: number; max: number }) => Math.max(min, Math.min(max, Math.round(Number(value) || 100)));
+
+/** The crest's width and speed as set, in %. */
+export const waveWidth = () => percentIn(config.waveWidth, WAVE_WIDTH);
+export const waveSpeed = () => percentIn(config.waveSpeed, WAVE_SPEED);
+
+/** How the crest moves as set: anything else a config holds (an earlier build's "always") is "bar". */
+export const waveMotion = (): WaveMotion => (config.waveMotion === "smooth" || config.waveMotion === "elastic" ? config.waveMotion : "bar");
+
+/** The settings of the bar's wave (the settings' Effects page). */
+export const WAVE_KEYS = ["barEdge", "waveHeight", "waveWidth", "waveSpeed", "waveMotion"] as const satisfies readonly (keyof DockConfig)[];
 
 export function newInstanceId(type: string) {
   return `${type}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;

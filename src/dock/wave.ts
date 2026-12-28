@@ -139,6 +139,9 @@ export class Wave {
     this.#lean.to = Math.max(-1, Math.min(1, this.#at.s / LEAN_SPEED));
     pull(this.#lean, LEAN_MS, 1, dt);
     pull(this.#risen, rise, 1 - Math.max(0, Math.min(0.95, bounce)), dt);
+    // Raised again while it sinks, it would swing past crestTop, all the room its window has.
+    const most = 1 + overshoot(bounce);
+    if (this.#risen.v > most) Object.assign(this.#risen, { v: most, s: Math.min(0, this.#risen.s) });
     const rest = [rests(this.#at, 0.05), rests(this.#lean, 0.002), rests(this.#risen, 0.002)];
     this.#moving = !rest.every(Boolean);
     if (!this.#moving && this.#pointer === null) this.settle();

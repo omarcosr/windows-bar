@@ -896,20 +896,23 @@ export function pressLook(): Style {
 
 /** Where each sliding plate is, and which way it last went; `jump`: it appears there instead of going. */
 const plates = new Map<string, { key: string; at: number; forward: boolean; jump: boolean; hiddenAt: number; look: Style; children?: Child }>();
+const PLATE_GO_MS = 400;
+const PLATE_FADE_MS = 120;
 /** Room past any row, which the plate's far side is measured from: it stays put when the row grows. */
 const PLATE_FIELD = 6000;
 
 /**
  * The plate behind the selected icon of a row, one for all of them: on another icon it goes there
  * on springs, the side ahead first, so it stretches on the way. `selected` is that icon's key and
- * its slot, or null while none is.
+ * its slot, or null while none is. `onGo` hears that it sets out, whether to be shown, and how long it takes (ms).
  */
-export function SlidingPlate(props: { id: string; selected: { key: string; at: number } | null; slot: number; plate: number; height: number; out?: number; look: Style; children?: Child }) {
+export function SlidingPlate(props: { onGo?: (shown: boolean, ms: number) => void; id: string; selected: { key: string; at: number } | null; slot: number; plate: number; height: number; out?: number; look: Style; children?: Child }) {
   const now = performance.now();
   let state = plates.get(props.id);
   const { selected } = props;
   if (!selected) {
     if (!state) return null;
+    if (!state.hiddenAt) props.onGo?.(false, PLATE_FADE_MS);
     state.hiddenAt ||= now;
   } else if (!state || state.key !== selected.key || state.at !== selected.at) {
     // Not when the same icon got another place (an app closed before it): the icons jump there too.
@@ -917,15 +920,19 @@ export function SlidingPlate(props: { id: string; selected: { key: string; at: n
     const gone = !state || (state.hiddenAt > 0 && now - state.hiddenAt > 400);
     state = { key: selected.key, at: selected.at, forward: selected.at > (state?.at ?? 0), jump: gone || state!.key === selected.key, hiddenAt: 0, look: props.look };
     plates.set(props.id, state);
-  } else state.hiddenAt = 0;
+    props.onGo?.(true, state.jump || !elastic() ? PLATE_FADE_MS : PLATE_GO_MS);
+  } else {
+    if (state.hiddenAt) props.onGo?.(true, PLATE_FADE_MS);
+    state.hiddenAt = 0;
+  }
   // With none selected it fades out as it was.
   if (selected) Object.assign(state, { look: props.look, children: props.children });
   const left = state.at * props.slot + (props.slot - props.plate) / 2;
   // No bounce: past its place it would lie crooked around the icon.
   const ahead = move(0, 260, 0);
-  const behind = move(0, 400, 0);
+  const behind = move(0, PLATE_GO_MS, 0);
   const transition: Style["transition"] = {
-    opacity: { duration: 120, easing: "easeOut" },
+    opacity: { duration: PLATE_FADE_MS, easing: "easeOut" },
     ...(state.jump || !elastic() ? {} : { background: { duration: 260, easing: "easeOut" }, borderColor: { duration: 260, easing: "easeOut" } }),
     ...(state.jump ? {} : { left: state.forward ? behind : ahead, right: state.forward ? ahead : behind }),
   };

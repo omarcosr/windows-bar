@@ -1,19 +1,28 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { toRaw } from "@tarve/core";
 import { ownProcess } from "./own-process";
 
 /**
  * Settings vs effect, over every material, mode, straight or wavy edge, screen edge, reserved space,
- * Windows transparency, the glass's wallpaper and the panels' own springs: each control the bar's
+ * Windows transparency, the glass's wallpaper and the panels' own springs and drop: each control the bar's
  * settings pages show either changes what the bar draws for its key (the probe below, from the functions the bar draws with), or
  * is disabled with a reason; and a key whose control is hidden draws nothing different either. Keys
  * whose effect is the window's place or behaviour (alignment, auto-hide, previews…) have no probe.
+ * The look's values the Effects page sets (the drop) are keys `look.<name>`.
  * It draws the settings pages: behind scripts/no-effects.ts, in a process of its own.
  */
 const own = ownProcess(import.meta.path, { walls: "walls", timeout: 900_000 });
 
+/** Windows' animation effects as the bar reads them (motion.ts stillMotion): turned off by a test. */
+const windows = { still: false };
+if (own) {
+  const real = { ...(await import("../src/motion")) };
+  mock.module("../src/motion", () => ({ ...real, stillMotion: () => windows.still || real.stillMotion() }));
+}
+
 const { config, glassPresets, glassBar, lightBar, pearlBar, followsAppColor, reservesSpace, waveHeight } = own ? await import("../src/config") : ({} as never);
 const Settings = own ? await import("../src/gallery/Settings") : ({} as never);
+const Effects = own ? await import("../src/gallery/Effects") : ({} as never);
 const popup = own ? await import("../src/menu/popup") : ({} as never);
 const theme = own ? await import("../src/theme") : ({} as never);
 const state = own ? await import("../src/glass/state") : ({} as never);
@@ -26,6 +35,8 @@ const attention = own ? await import("../src/widgets/builtin/apps/attention") : 
 const motion = own ? await import("../src/motion") : ({} as never);
 const options = own ? await import("../src/panels/options") : ({} as never);
 const wave = own ? await import("../src/dock/wave-window") : ({} as never);
+const dropShape = own ? await import("../src/menu/drop-shape") : ({} as never);
+const { t } = own ? await import("../src/i18n") : ({} as never);
 const { taskbarPrefs } = own ? await import("../src/services/taskbar-prefs") : ({} as never);
 const { media } = own ? await import("../src/services/media") : ({} as never);
 
@@ -33,7 +44,15 @@ type Any = Record<string, any>;
 const json = (v: unknown) => JSON.stringify(v, (_k, x) => (typeof x === "function" ? (x.name || "fn") : x));
 const opacityNow = () => (popup as Any).barOpacity?.() ?? config.opacity;
 const refracts = () => ((glassWindow as Any).refractsWallpaper ? (glassWindow as Any).refractsWallpaper(null) : (config.glassWallpaper || pearlBar()) && reservesSpace());
+/** What the bar opens drops out of it (menu/drop.tsx). */
+const drops = () => dropShape.dropsNow(options.surfaceLook(), motion.stillMotion());
+/** The crest the bar raises, while it does. */
+const crest = () => (wave.waveLive() ? magnify.waveCrest() : null);
 
+/** A key's value: a setting, or (`look.<name>`) the look's. */
+const LOOK = "look.";
+const valueOf = (key: string) => (key.startsWith(LOOK) ? (options.sharedLook() as Any)[key.slice(LOOK.length)] : (config as Any)[key]);
+const setValueOf = (key: string, value: unknown) => (key.startsWith(LOOK) ? options.updateLook((l) => options.setLook(l, key.slice(LOOK.length) as never, value)) : ((config as Any)[key] = value));
 /** What the bar draws for each key, from the functions it draws with. */
 const PROBES: Record<string, () => unknown> = {
   opacity: () => [opacityNow(), theme.acrylicTint(config.opacity), theme.dockBackground(config.opacity), glassBar() ? (pearlBar() ? state.pearlOverApps(false, opacityNow()) : state.glassOverApps(opacityNow())) : null],
@@ -58,7 +77,7 @@ const PROBES: Record<string, () => unknown> = {
   fullFollowsApp: () => followsAppColor(),
   reserveSpace: () => reservesSpace(),
   motion: () => [motion.move(100, 300), options.surfaceLook().motion],
-  elasticity: () => [motion.move(100, 300), options.lookMove(options.surfaceLook(), 100, 300)],
+  elasticity: () => [motion.move(100, 300), options.lookMove(options.surfaceLook(), 100, 300), crest()?.bounce ?? null],
   hoverEffect: () => [ui.iconHover({ magnified: true, plate: true }), ui.iconHover(), ui.windowsHighlight(), magnify.spreading(), magnify.waving()],
   hoverIntensity: () => [ui.iconHover({ magnified: true, plate: true }), ui.iconHover(), ui.windowsHoverPlate()],
   hoverSpeed: () => [ui.iconHover({ magnified: true, plate: true }), ui.iconHover(), ui.windowsHoverPlate()],
@@ -77,7 +96,15 @@ const PROBES: Record<string, () => unknown> = {
   attentionBorder: () => attention.attentionLook(),
   attentionPillLength: () => attention.attentionLook(),
   attentionMotion: () => attention.attentionMotion(true),
+  barEdge: () => wave.waveLive(),
   waveHeight: () => (wave.waveLive() ? waveHeight() : null),
+  waveWidth: () => crest()?.reach ?? null,
+  waveSpeed: () => crest()?.rise ?? null,
+  waveMotion: () => (crest() ? [crest()!.rise, crest()!.bounce] : null),
+  "look.opening": () => drops(),
+  // Clear of the neck's least: the lift as the stretch sets it.
+  "look.dropAmount": () => (drops() ? dropShape.liftOf(100, 1, options.surfaceLook().dropAmount, 1000) : null),
+  "look.dropSpeed": () => (drops() ? dropShape.dropPace(options.surfaceLook(), 200) : null),
 };
 
 /** Another value for each probed key, to try on a key whose control is hidden. */
@@ -112,8 +139,18 @@ const ALT: Record<string, (v: any) => unknown> = {
   attentionSpeed: (v) => (v > 1000 ? 400 : 1600),
   attentionBorder: (v) => (v === "thick" ? "none" : "thick"),
   attentionMotion: (v) => (v === "bounce" ? "none" : "bounce"),
+  barEdge: (v) => (v === "wave" ? "straight" : "wave"),
   waveHeight: (v) => (v > 12 ? 8 : 18),
+  waveWidth: (v) => (v > 100 ? 80 : 180),
+  waveSpeed: (v) => (v > 100 ? 50 : 200),
+  waveMotion: (v) => (v === "elastic" ? "smooth" : "elastic"),
+  "look.opening": (v) => (v === "drop" ? "rise" : "drop"),
+  "look.dropAmount": (v) => (v > 100 ? 40 : 180),
+  "look.dropSpeed": (v) => (v > 100 ? 50 : 200),
 };
+
+/** The keys the Effects page sets. */
+const EFFECT_KEYS = ["barEdge", "waveHeight", "waveWidth", "waveSpeed", "waveMotion", "look.opening", "look.dropAmount", "look.dropSpeed"];
 
 interface Control {
   label: string;
@@ -142,13 +179,13 @@ function controls(page: string, node: unknown, setting?: { label: string; descri
     out.push({ label: props.label, page, description: props.description, disabled: props.disabled, tries: [value !== props.max ? props.max : props.min], change: props.onChange });
   } else if (props.onChange && (props.options || props.colors) && setting) {
     const all = (props.options ?? props.colors).map((o: Any) => o.value).filter((v: unknown) => v !== props.value);
-    out.push({ label: setting.label, page, description: setting.description, tries: all, change: props.onChange });
+    out.push({ label: setting.label, page, description: setting.description, disabled: props.disabled, tries: all, change: props.onChange });
   }
   controls(page, props.children, setting, out);
   return out;
 }
 
-const PAGES = own ? ({ appearance: Settings.AppearancePage, position: Settings.PositionPage, icons: Settings.IconsPage, alerts: Settings.AlertsPage } as const) : ({} as never);
+const PAGES = own ? ({ appearance: Settings.AppearancePage, effects: Effects.EffectsPage, position: Settings.PositionPage, icons: Settings.IconsPage, alerts: Settings.AlertsPage } as const) : ({} as never);
 
 const snapshot = () => structuredClone(toRaw(config)) as Any;
 const restore = (saved: Any) => {
@@ -156,8 +193,72 @@ const restore = (saved: Any) => {
 };
 /** Every probe's drawing now. */
 const drawing = () => Object.fromEntries(Object.entries(PROBES).map(([k, p]) => [k, json(p())]));
+/** The keys whose value differs from `was` (a snapshot) and `wasLook`. */
+const changedSince = (was: Any, wasLook: Any) => [
+  ...Object.keys(was).filter((k) => json(was[k]) !== json((config as Any)[k])),
+  ...options.DROP_KEYS.filter((k) => json(wasLook[k]) !== json((options.sharedLook() as Any)[k])).map((k) => LOOK + k),
+];
 
 const MATERIALS = ["default", "pearl", "pearlDark", "light", "crystal", "ice", "smoke"] as const;
+
+/**
+ * The scene as set now, on `pages`: each control shown changes what is drawn or is disabled with a reason; each key of
+ * `hidden` whose control is not shown draws nothing different at another value. Into `failures`.
+ */
+function audit(scene: string, pages: Record<string, () => unknown>, hidden: string[], failures: string[]) {
+  const start = snapshot();
+  const seenKeys = new Set<string>();
+  const shown = () => json(Object.values(pages).map((P) => controls("", P()).map((c) => c.label)));
+  for (const [page, Page] of Object.entries(pages)) {
+    for (const control of controls(page, Page())) {
+      const where = `${scene} ${page} "${control.label}"`;
+      if (control.disabled) {
+        if (!control.description) failures.push(`${where}: disabled without a reason`);
+        continue;
+      }
+      // A choice works when its other options draw something else (one of them may be what the current resolves to, as "Follow Windows").
+      const inert: unknown[] = [];
+      let probedAny = false;
+      for (const value of control.tries) {
+        const before = drawing();
+        const shownBefore = shown();
+        const was = snapshot();
+        const wasLook = { ...options.sharedLook() };
+        control.change(value);
+        const changed = changedSince(was, wasLook);
+        const after = drawing();
+        // A switch that brings out its own options (its slider) does something too.
+        const reveals = shown() !== shownBefore;
+        restore(start);
+        const probed = changed.filter((k) => k in PROBES);
+        for (const k of changed) seenKeys.add(k);
+        if (!probed.length) continue;
+        probedAny = true;
+        if (!reveals && !probed.some((k) => before[k] !== after[k])) inert.push(value);
+      }
+      if (probedAny && inert.length === control.tries.length) failures.push(`${where} = ${json(inert)}: draws nothing different`);
+    }
+  }
+  // Keys whose control is hidden here: another value draws nothing different.
+  for (const key of hidden) {
+    if (seenKeys.has(key)) continue;
+    const before = drawing()[key];
+    setValueOf(key, ALT[key]!(valueOf(key)));
+    const after = drawing()[key];
+    restore(start);
+    if (before !== after) failures.push(`${scene}: "${key}" is hidden but draws differently`);
+  }
+}
+
+/** One line per control and problem, with the first setup it shows in. */
+function kindsOf(failures: string[]) {
+  const kinds = new Map<string, string>();
+  for (const f of failures) {
+    const kind = f.replace(/^\S+ /, "");
+    if (!kinds.has(kind)) kinds.set(kind, f);
+  }
+  return [...kinds.values()];
+}
 
 test.if(own)("every control shown changes what the bar draws, or is disabled with a reason; a hidden one draws nothing", () => {
   const failures: string[] = [];
@@ -169,59 +270,38 @@ test.if(own)("every control shown changes what the bar draws, or is disabled wit
           for (const transparency of [true, false])
             for (const glassWallpaper of [true, false])
               for (const panelsElastic of [false, true]) {
-                const scene = `${material}/${mode}${barEdge === "wave" ? "/wave" : ""}/${edge}/${reserveSpace ? "reserve" : "overApps"}/${transparency ? "transp" : "opaque"}/${glassWallpaper ? "wall" : "nowall"}${panelsElastic ? "/panelsElastic" : ""}`;
-                const base = { ...(material in glassPresets ? glassPresets[material as keyof typeof glassPresets] : {}), material, mode, barEdge, reserveSpace, glassWallpaper, autoHide: false, hideNativeTaskbar: true, attentionStyle: "custom", motion: "smooth", panels: panelsElastic ? { [options.LOOK_KEY]: { animation: "elastic" } } : {} };
+                const scene = `${material}/${mode}${barEdge === "wave" ? "/wave" : ""}/${edge}/${reserveSpace ? "reserve" : "overApps"}/${transparency ? "transp" : "opaque"}/${glassWallpaper ? "wall" : "nowall"}${panelsElastic ? "/panelsElastic+drop" : ""}`;
+                const base = { ...(material in glassPresets ? glassPresets[material as keyof typeof glassPresets] : {}), material, mode, barEdge, reserveSpace, glassWallpaper, autoHide: false, hideNativeTaskbar: true, attentionStyle: "custom", motion: "smooth", panels: panelsElastic ? { [options.LOOK_KEY]: { animation: "elastic", opening: "drop" } } : {} };
                 Object.assign(config, base);
                 Object.assign(taskbarPrefs, { edge, transparency, height: 48 });
-                const start = snapshot();
-                const seenKeys = new Set<string>();
-                for (const [page, Page] of Object.entries(PAGES)) {
-                  for (const control of controls(page, Page())) {
-                    const where = `${scene} ${page} "${control.label}"`;
-                    if (control.disabled) {
-                      if (!control.description) failures.push(`${where}: disabled without a reason`);
-                      continue;
-                    }
-                    // A choice works when its other options draw something else (one of them may be what the current resolves to, as "Follow Windows").
-                    const inert: unknown[] = [];
-                    let probedAny = false;
-                    for (const value of control.tries) {
-                      const before = drawing();
-                      const shownBefore = json(Object.values(PAGES).map((P) => controls("", P()).map((c) => c.label)));
-                      const was = snapshot();
-                      control.change(value);
-                      const changed = Object.keys(was).filter((k) => json(was[k]) !== json((config as Any)[k]));
-                      const after = drawing();
-                      // A switch that brings out its own options (its slider) does something too.
-                      const reveals = json(Object.values(PAGES).map((P) => controls("", P()).map((c) => c.label))) !== shownBefore;
-                      restore(start);
-                      const probed = changed.filter((k) => k in PROBES);
-                      for (const k of changed) seenKeys.add(k);
-                      if (!probed.length) continue;
-                      probedAny = true;
-                      if (!reveals && !probed.some((k) => before[k] !== after[k])) inert.push(value);
-                    }
-                    if (probedAny && inert.length === control.tries.length) failures.push(`${where} = ${json(inert)}: draws nothing different`);
-                  }
-                }
-                // Keys whose control is hidden here: another value draws nothing different.
-                for (const [key, alt] of Object.entries(ALT)) {
-                  if (seenKeys.has(key)) continue;
-                  const before = drawing()[key];
-                  (config as Any)[key] = alt((config as Any)[key]);
-                  const after = drawing()[key];
-                  restore(start);
-                  if (before !== after) failures.push(`${scene}: "${key}" is hidden but draws differently`);
-                }
+                audit(scene, PAGES, Object.keys(ALT), failures);
               }
-  // One line per control and problem, with the first setup it shows in.
-  const kinds = new Map<string, string>();
-  for (const f of failures) {
-    const kind = f.replace(/^\S+ /, "");
-    if (!kinds.has(kind)) kinds.set(kind, f);
-  }
-  expect([...kinds.values()]).toEqual([]);
+  expect(kindsOf(failures)).toEqual([]);
 }, 600_000);
+
+test.if(own)("with animations off, in Windows or as the panels' None, each effect's control is disabled with a reason and shows what is stored; an effect off hides the rest of its controls", () => {
+  const failures: string[] = [];
+  for (const cause of ["windows", "panels"] as const)
+    for (const barEdge of ["straight", "wave"] as const)
+      for (const opening of ["rise", "drop"] as const)
+        for (const material of ["default", "crystal"] as const) {
+          const scene = `${cause}/${barEdge}/${opening}/${material}`;
+          windows.still = cause === "windows";
+          Object.assign(config, { ...(material === "crystal" ? glassPresets.crystal : {}), material, mode: "floating", barEdge, motion: "smooth", panels: { [options.LOOK_KEY]: { opening, ...(cause === "panels" ? { animation: "none" } : {}) } } });
+          Object.assign(taskbarPrefs, { edge: "bottom", transparency: true, height: 48 });
+          const shown = controls("effects", Effects.EffectsPage());
+          for (const c of shown) if (!c.disabled) failures.push(`${scene} "${c.label}": not disabled`);
+          const toggle = (label: string) => shown.find((c) => c.label === label)?.tries[0];
+          if (toggle(t("effects.wave")) !== (barEdge !== "wave")) failures.push(`${scene}: the wave's switch does not show it ${barEdge === "wave" ? "on" : "off"}`);
+          if (toggle(t("effects.drop")) !== (opening !== "drop")) failures.push(`${scene}: the drop's switch does not show it ${opening === "drop" ? "on" : "off"}`);
+          const count = 2 + (barEdge === "wave" ? 4 : 0) + (opening === "drop" ? 2 : 0);
+          if (shown.length !== count) failures.push(`${scene}: ${shown.length} controls shown, not ${count}`);
+          audit(scene, { effects: Effects.EffectsPage }, EFFECT_KEYS, failures);
+        }
+  windows.still = false;
+  config.panels = {};
+  expect(kindsOf(failures)).toEqual([]);
+});
 
 test.if(own)("the opacity is offered in every material and mode, its top what the acrylic keeps", () => {
   const missing: string[] = [];

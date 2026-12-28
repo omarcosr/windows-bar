@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { SNAP, colourOf, dropMotion, dropPace, dropShape, dropSpan, layerShare, liftOf, paintAt, parsePaint, readableMs, type DropFrame, type DropShape, type DropShown } from "../src/menu/drop-shape";
+import { SNAP, colourOf, dropMotion, dropPace, dropShape, dropSpan, gradientOf, liftOf, paintAt, parsePaint, readableMs, type DropFrame, type DropShape, type DropShown } from "../src/menu/drop-shape";
 
 /**
  * The liquid drop's pure part (menu/drop-shape.ts): the surfaces' paints read back, the silhouette
@@ -36,15 +36,13 @@ test("paints read back as the surfaces draw them", () => {
   expect(parsePaint("rgba(222,226,240,0.17)")).toEqual({ angle: null, stops: [{ at: 0, colour: [222, 226, 240, 0.17] }] });
 });
 
-test("the silhouette under the fading surface composes to the surface's own alpha", () => {
-  for (const alpha of [1, 0.9, 0.6, 0.3])
-    for (const shown of [0, 0.1, 0.35, 0.5, 0.8, 0.99, 1]) {
-      const share = layerShare(shown, alpha);
-      // The surface at `shown` over the silhouette at `share`, the same colour: alpha as the surface alone at rest.
-      const total = alpha * shown + alpha * share * (1 - alpha * shown);
-      if (shown < 1) expect(total).toBeCloseTo(alpha, 9);
-      else expect(share).toBe(0);
-    }
+test("a surface's paint as a gradient object is the one its CSS draws; a plain colour is one of that colour alone", () => {
+  expect(gradientOf("linear-gradient(180deg, rgba(39,39,39,0.9), rgba(30,30,30,0.9) 70%)")).toEqual({
+    type: "linear",
+    angle: 180,
+    stops: [{ color: "rgba(39,39,39,0.9)", offset: 0 }, { color: "rgba(30,30,30,0.9)", offset: 0.7 }],
+  });
+  expect(gradientOf("rgba(222,226,240,0.17)")).toEqual({ type: "linear", angle: 180, stops: [{ color: "rgba(222,226,240,0.17)", offset: 0 }, { color: "rgba(222,226,240,0.17)", offset: 1 }] });
 });
 
 test("born as a round swell of the bar at its tile, it grows into the surface's box", () => {

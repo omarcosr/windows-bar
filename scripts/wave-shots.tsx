@@ -11,6 +11,9 @@
  *     --fleck    only the strip behind the crest, frame by frame at several speeds and through an app's colour: any px of the probe's green fails it
  *     --resize   only the bar changing size and colour under a crest (macOS icons, a widget growing, edit mode); --debug adds the crest on the screen against the wave's heights
  *     --below    where the bar under the rim differs from the straight edge's, 6x
+ *     --switch   only the app in front and the desktop taking turns behind a bar that stays laid as it is: the bar's hairline under the risen crest, against the row inside it
+ *     --front    only the app in front changing under a crest at rest, over the wallpaper: the crest's colour against the bar's right under it
+ *     --match    only the crest's colour against the bar's under it, in each scene and material after the other as a user turns through them
  *
  * REAL, not behind scripts/no-effects.ts: windows of its own on the screen (no AppBar, Windows'
  * taskbar untouched), no widget, no input (the pointer is told to the bar as its hover tells it), and
@@ -83,6 +86,7 @@ mock.module("../src/native/win32", () => ({ ...win32, topWindowAt: () => null, s
 const { Image, Row, Text, View, Window, createApp, store } = await import("@tarve/core");
 const { AppLights, litAppPlate } = await import("../src/widgets/lights");
 const { dockMetrics, magnifyRowProps, magnifyStyles } = await import("../src/widgets/magnify");
+const { SlidingPlate } = await import("../src/widgets/ui");
 const theme = await import("../src/theme");
 /** Where the app in front sits among the tiles, and its colour: its plate casts the app's light (widgets/lights.tsx AppLights). */
 const FRONT = 3;
@@ -90,6 +94,10 @@ let frontTile: import("@tarve/core").ElementHandle | null = null;
 let tileRow: import("@tarve/core").ElementHandle | null = null;
 const FRONT_COLOUR: [number, number, number] = [0, 120, 212];
 const ICONS = ["#e8a33d", "#2ea043", "#c239b3", "#0078d4", "#00b7c3", "#ff5f45", "#7160e8", "#3a96dd", "#d13438"];
+/** --front: the tile the plate slides to, as the apps' does (-1: none in front). */
+const sliding = argv.includes("--front");
+const front = store({ at: FRONT });
+const rgbOf = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
 /** A widget after the tiles, `grown` logical px wide: it grows while the crest stands (--resize). */
 const widget = store({ grown: 0 });
 const tileRowProps = magnifyRowProps("dock", () => ({ count: ICONS.length, slot: theme.ui.app.slot, inset: 0, anchor: 0.5 }));
@@ -100,21 +108,26 @@ function Tiles() {
   const m = dockMetrics();
   // Over FLECK nothing of the dock's own has much green: its icons rise past the bar's edge there.
   const probe = ground.probe;
-  const front: [number, number, number] = probe ? [176, 16, 156] : FRONT_COLOUR;
+  const colour: [number, number, number] = probe ? [176, 16, 156] : FRONT_COLOUR;
   return (
     <Row style={{ direction: vertical ? "column" : "row", align: "center" }}>
-      <Row ref={(h) => (tileRow = h ?? tileRow)} {...tileRowProps} style={{ direction: vertical ? "column" : "row", align: "center" }}>
-        {ICONS.map((colour, i) => {
+      <Row ref={(h) => (tileRow = h ?? tileRow)} {...tileRowProps} style={{ position: "relative", direction: vertical ? "column" : "row", align: "center" }}>
+        {sliding ? (
+          <SlidingPlate id="harness" selected={front.at < 0 ? null : { key: String(front.at), at: front.at }} slot={u.app.slot} plate={u.app.plate} height={u.tile.height} out={u.app.plateOut} onGo={(shown, ms) => plateGoes("harness", shown, ms)} look={litAppPlate(rgbOf(ICONS[Math.max(0, front.at)]!))}>
+            {front.at < 0 ? null : <AppLights colour={rgbOf(ICONS[front.at]!)} mark opened={false} plate="harness" />}
+          </SlidingPlate>
+        ) : null}
+        {ICONS.map((icon, i) => {
           const s = magnifyStyles("dock", i, m);
           return (
-            <View key={colour} ref={i === FRONT ? (h) => (frontTile = h ?? frontTile) : undefined} style={{ position: "relative", width: vertical ? u.tile.height : u.app.slot, height: vertical ? u.app.slot : u.tile.height, align: "center", justify: "center", ...s.slot }}>
-              {i === FRONT && !vertical ? (
-                <View style={{ position: "absolute", left: (u.app.slot - u.app.plate) / 2 + s.grow, top: -u.app.plateOut, width: u.app.plate, height: u.app.plate, ...litAppPlate(front) }}>
-                  <AppLights colour={front} mark opened={false} />
+            <View key={icon} ref={i === FRONT ? (h) => (frontTile = h ?? frontTile) : undefined} style={{ position: "relative", width: vertical ? u.tile.height : u.app.slot, height: vertical ? u.app.slot : u.tile.height, align: "center", justify: "center", ...s.slot }}>
+              {i === FRONT && !vertical && !sliding ? (
+                <View style={{ position: "absolute", left: (u.app.slot - u.app.plate) / 2 + s.grow, top: -u.app.plateOut, width: u.app.plate, height: u.app.plate, ...litAppPlate(colour) }}>
+                  <AppLights colour={colour} mark opened={false} />
                 </View>
               ) : null}
               <View style={s.box}>
-                <View style={{ ...s.icon, radius: 6, background: probe ? "#b0109c" : colour }} />
+                <View style={{ ...s.icon, radius: 6, background: probe ? "#b0109c" : icon }} />
               </View>
             </View>
           );
@@ -137,7 +150,7 @@ const { wallpaperPixels } = await import("../src/native/desktop-picture");
 const { DockView } = await import("../src/dock/Dock");
 const { dockUi } = await import("../src/dock/state");
 const { initGlass, refreshGlass } = await import("../src/glass/glass-window");
-const { initWave, refreshWave, restackWave } = await import("../src/dock/wave-window");
+const { barAlong, initWave, plateGoes, refreshWave, restackWave } = await import("../src/dock/wave-window");
 const { pointerLightProps } = await import("../src/widgets/lights");
 type BarMaterial = import("../src/config").BarMaterial;
 type Edge = "bottom" | "top" | "left" | "right";
@@ -164,6 +177,13 @@ const SCENES: Scene[] = [
   { name: "user-light-app", label: "His bar over a light app", config: USER, light: false, ground: "light", full: true },
   { name: "user-dark-app", label: "His bar over a dark app", config: USER, light: false, ground: "dark", full: true },
   { name: "user-wallpaper", label: "His bar over the wallpaper", config: USER, light: false, ground: "wall", full: true },
+  { name: "user-window", label: "His bar at 75 % over the wallpaper", config: { ...USER, opacity: 0.75 }, light: false, ground: "wall", full: true },
+  ...MATERIALS.flatMap((material) =>
+    (["wall", "dark"] as const).map((ground) => ({ name: `full-${material}-${ground}`, label: `${material}, full, over ${ground === "wall" ? "the wallpaper" : "an app"}`, config: { ...USER, material, opacity: 0.75 }, light: false, ground })),
+  ),
+  { name: "lights-half", label: "The light bar at 50 % opacity", config: { ...USER, opacity: 0.5 }, light: false, ground: "dark", full: true },
+  { name: "lights-strip", label: "The light bar floating, space kept, strip in the app's colour", config: { ...USER, mode: "floating", stripFollowsApp: true, opacity: 0.6 }, light: false, ground: "dark", full: true },
+  { name: "lights-top", label: "The light bar on the top edge", config: USER, light: false, edge: "top", ground: "dark", full: true },
   { name: "floating-strip", label: "Floating, space kept, strip in the app's colour (default, acrylic)", config: { ...USER, mode: "floating", material: "default", stripFollowsApp: true, opacity: 0.85 }, light: false, ground: "dark", full: true },
   { name: "floating-free", label: "Floating, no space kept (light glass)", config: { ...USER, mode: "floating", reserveSpace: false }, light: false, ground: "light", full: true },
   ...MATERIALS.flatMap((material) =>
@@ -240,6 +260,8 @@ const app = createApp(() => <DockView onSize={(w, h) => {
   if (hug) app.setBounds({ x: Math.round(hug.centre - px(w) / 2), y: hug.bottom - px(h), width: px(w), height: px(h), physical: true });
 }} onContextMenu={() => {}} />, {
   renderer: "auto",
+  // As main.tsx draws the dock.
+  msaa: 8,
   maxFps: null,
   renderAfterHandlers: false,
   onError: ({ error, source }) => console.error(`[${source}]`, error),
@@ -331,6 +353,20 @@ function grab(r: Rect): Grab {
     rgba[i + 2] = b;
     rgba[i + 3] = 255;
   }
+  return { rgba, w, h };
+}
+
+/**
+ * What goes to the monitor in `r`: desktop duplication, by ffmpeg. A grab reads the screen as Windows
+ * composes it for a display without HDR, whatever it shows: see-through windows lie over each other
+ * otherwise there (dock/blend.ts). Its values are the screen's, brighter than the sRGB ones with HDR.
+ */
+async function shown(r: Rect): Promise<Grab> {
+  const [w, h] = [r.right - r.left, r.bottom - r.top];
+  const args = ["ffmpeg", "-v", "error", "-filter_complex", `ddagrab=output_idx=0:framerate=30:video_size=${w}x${h}:offset_x=${r.left}:offset_y=${r.top}:draw_mouse=0,hwdownload,format=bgra`, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"];
+  const child = Bun.spawn(args, { stdout: "pipe", stderr: "inherit", windowsHide: true });
+  const rgba = new Uint8Array(await new Response(child.stdout).arrayBuffer());
+  if (rgba.length !== w * h * 4) throw new Error(`ffmpeg gave ${rgba.length} bytes of ${w}x${h}`);
   return { rgba, w, h };
 }
 
@@ -468,6 +504,54 @@ async function shoot(scene: Scene) {
   if (argv.includes("--resize")) {
     if (edge !== "bottom" || !scene.full) return;
     const result = await resize(scene, dock, around, inner);
+    numbers.push(result);
+    console.log(JSON.stringify(result));
+    return;
+  }
+  if (argv.includes("--match")) {
+    if (vertical) return;
+    const result = { scene: scene.name, ...(await matches(scene.name, dock, around, px(inner), offset, barLength)) };
+    numbers.push(result);
+    console.log(JSON.stringify(result));
+    return;
+  }
+  if (sliding) {
+    if (scene.name !== "user-window") return;
+    const result = { scene: scene.name, front: await frontChanges(dock, around, px(inner), offset) };
+    numbers.push(result);
+    console.log(JSON.stringify(result));
+    return;
+  }
+  if (argv.includes("--switch")) {
+    if (!config.fullFollowsApp || config.mode !== "full" || scene.ground === "wall") return;
+    const row = px(inner) + dock.top - around.top;
+    const colour = appColor.color;
+    const steps: Record<string, unknown>[] = [];
+    for (const [n, seen] of [colour, null, colour, null].entries()) {
+      appColor.color = seen;
+      // As main.tsx has the glass follow the app's colour.
+      refreshGlass();
+      await sleep(1200);
+      // Away from the app's light, which lies along the same row.
+      const along = barLength * 0.2;
+      const hold = setInterval(() => pointAt(along, vertical), 16);
+      await sleep(900);
+      const g = grab(around);
+      clearInterval(hold);
+      leave();
+      const middle = px(offset + along) + dock.left - around.left;
+      const mean = (y: number, x: number) => {
+        let sum = 0;
+        for (let k = -20; k < 20; k++) for (let c = 0; c < 3; c++) sum += g.rgba[(y * g.w + x + k) * 4 + c]!;
+        return sum / 120;
+      };
+      const z = zoomed(g, { x: middle - px(110), y: row - px(24), w: px(220), h: px(44) }, 4);
+      await Bun.write(join(frames, `${scene.name}-switch-${n + 1}.png`), encodePng(z.rgba, z.w, z.h));
+      steps.push({ over: seen ?? "desktop", underCrest: +(mean(row, middle) - mean(row + 1, middle)).toFixed(1), beside: +(mean(row, middle + px(400)) - mean(row + 1, middle + px(400))).toFixed(1) });
+      await sleep(900);
+    }
+    appColor.color = colour;
+    const result = { scene: scene.name, steps };
     numbers.push(result);
     console.log(JSON.stringify(result));
     return;
@@ -685,6 +769,138 @@ async function fleckCheck(dock: Rect, line: number, barLength: number) {
   ground.n++;
   await sleep(800);
   return { atRest, runs };
+}
+
+/** The crest risen at three places of a bar without tiles near them: the mean colour of its px 1 to 7 over the edge and of the bar's 2 to 8 under it, 16 px along, and the most they differ. */
+async function matches(name: string, dock: Rect, around: Rect, inner: number, offset: number, barLength: number) {
+  const line = inner + dock.top - around.top;
+  const edge = config.mode === "full" ? [0.12, 0.3, 0.88] : [0.3, 0.5, 0.7];
+  const out: Record<string, unknown> = {};
+  let most = 0;
+  let drop = 0;
+  for (const share of edge) {
+    const along = barLength * share;
+    for (let n = 0; n < 12; n++) {
+      pointAt(along - 11 + n, false);
+      await sleep(12);
+    }
+    await sleep(900);
+    const g = await shown(around);
+    const middle = px(offset + along) + dock.left - around.left;
+    const mean = (from: number, to: number) => {
+      const sum = [0, 0, 0];
+      let n = 0;
+      for (let y = from; y < to; y++) for (let x = middle - 8; x < middle + 8; x++, n++) for (let c = 0; c < 3; c++) sum[c] = sum[c]! + g.rgba[(y * g.w + x) * 4 + c]!;
+      return sum.map((v) => Math.round(v / n));
+    };
+    const [crest, bar] = [mean(line - 7, line - 1), mean(line + 2, line + 8)];
+    out[share] = `${crest} / ${bar}`;
+    most = Math.max(most, ...crest.map((v, c) => Math.abs(v - bar[c]!)));
+    // What a drop coming out there is told the bar shows (menu/drop.tsx), against the crest, which is drawn in the same values.
+    const told = barAlong(px(along), 1, 1)?.body[0];
+    const plain = grab(around);
+    const own = [0, 1, 2].map((c) => {
+      let sum = 0;
+      for (let y = line - 7; y < line - 1; y++) for (let x = middle - 8; x < middle + 8; x++) sum += plain.rgba[(y * plain.w + x) * 4 + c]! / 96;
+      return sum;
+    });
+    drop = told ? Math.max(drop, ...own.map((v, c) => Math.round(Math.abs(v - told[c]!)))) : NaN;
+    const z = zoomed(g, { x: middle - px(110), y: line - px(26), w: px(220), h: px(56) }, 3);
+    await Bun.write(join(frames, `match-${name}-${share}.png`), encodePng(z.rgba, z.w, z.h));
+    leave();
+    await sleep(500);
+  }
+  // The pointer's light: the brightest px of the edge's line under the pointer, straight and on the crest, with it and without.
+  const along = barLength * edge[1]!;
+  const middle = px(offset + along) + dock.left - around.left;
+  const brightest = async (barEdge: "straight" | "wave", pointerLight: boolean) => {
+    Object.assign(config, { barEdge, pointerLight });
+    refreshWave();
+    await sleep(700);
+    for (let n = 0; n < 12; n++) {
+      pointAt(along - 11 + n, false);
+      await sleep(12);
+    }
+    await sleep(900);
+    const g = grab(around);
+    let best = 0;
+    for (let y = line - px(ui.dock.height * 0.5); y < line + 3; y++) {
+      let sum = 0;
+      for (let x = middle - 6; x < middle + 6; x++) for (let c = 0; c < 3; c++) sum += g.rgba[(y * g.w + x) * 4 + c]!;
+      const own = sum / 36;
+      if (y >= line - 22) best = Math.max(best, own);
+    }
+    const z = zoomed(g, { x: middle - px(110), y: line - px(26), w: px(220), h: px(56) }, 3);
+    await Bun.write(join(frames, `light-${name}-${barEdge}-${pointerLight ? "on" : "off"}.png`), encodePng(z.rgba, z.w, z.h));
+    leave();
+    await sleep(500);
+    return Math.round(best);
+  };
+  const light = config.material === "light" ? { straight: [await brightest("straight", false), await brightest("straight", true)], wave: [await brightest("wave", false), await brightest("wave", true)] } : undefined;
+  return { most, drop: Number.isNaN(drop) ? "read off the screen" : drop, ...out, light };
+}
+
+/**
+ * The app in front changing while the pointer rests on a tile, no move of it telling the bar: at each
+ * step the crest's colour 3 px over the bar's edge against the bar's 3 px under it, the most they
+ * differ (mean of 20 px along, a channel), once all has come to rest.
+ */
+async function frontChanges(dock: Rect, around: Rect, inner: number, offset: number) {
+  const box = await tileRow!.measureAsync();
+  const line = inner + dock.top - around.top;
+  const slot = ui.app.slot;
+  const steps: Record<string, unknown>[] = [];
+  const rest = async (name: string, tile: number, at: number) => {
+    front.at = at;
+    await sleep(1600);
+    const g = await shown(around);
+    const middle = px(box!.x + (tile + 0.5) * slot) + dock.left - around.left;
+    let most = 0;
+    for (let x = middle - px(36); x < middle + px(36); x += 4)
+      for (let c = 0; c < 3; c++) {
+        let d = 0;
+        for (let k = -10; k < 10; k++) d += (g.rgba[((line - 3) * g.w + x + k) * 4 + c]! - g.rgba[((line + 3) * g.w + x + k) * 4 + c]!) / 20;
+        most = Math.max(most, Math.abs(d));
+      }
+    const z = zoomed(g, { x: middle - px(130), y: line - px(26), w: px(260), h: px(50) }, 4);
+    await Bun.write(join(frames, `front-${steps.length}-${name}.png`), encodePng(z.rgba, z.w, z.h));
+    steps.push({ name, most: +most.toFixed(1) });
+  };
+  for (const [tile, from] of [[5, 2], [2, 7]] as const) {
+    front.at = from;
+    await sleep(900);
+    for (let n = 0; n < 12; n++) {
+      pointAt(box!.x + (tile + 0.5) * slot - offset - 11 + n, false);
+      await sleep(12);
+    }
+    await rest(`on-${tile}-front-${from}`, tile, from);
+    await rest(`on-${tile}-click`, tile, tile);
+    await rest(`on-${tile}-none`, tile, -1);
+    await rest(`on-${tile}-back`, tile, tile);
+    await rest(`on-${tile}-away`, tile, from);
+    leave();
+    await sleep(900);
+  }
+  // The app over the bar maximized and not, under a crest at rest too: the bar in its colour, then the wallpaper again.
+  const over = async (name: string, colour: string | null) => {
+    appColor.color = colour;
+    refreshGlass();
+    await rest(name, 5, 2);
+  };
+  // A crest of another height: what lies under it is not read yet as the bar turns to the wallpaper.
+  Object.assign(config, { waveHeight: 18 });
+  appColor.color = "rgb(122,90,60)";
+  refreshGlass();
+  refreshWave();
+  await sleep(1200);
+  pointAt(box!.x + 5.5 * slot - offset - 1, false);
+  await sleep(1200);
+  await over("app-over", "rgb(122,90,60)");
+  await over("app-gone", null);
+  await over("app-again", "rgb(60,122,90)");
+  await over("app-gone-again", null);
+  leave();
+  return steps;
 }
 
 /**

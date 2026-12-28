@@ -1,18 +1,30 @@
 /**
  * Draws the crest (dock/wave.ts) into a picture of its window, pixel by pixel: the bar going on past
- * its edge, each column in the colours of the bar's own row just inside its edge (`top`), over what the
- * bar lets through there (`under`). Premultiplied, 0–255.
+ * its edge, each column in the colours of the bar's own row just inside its edge (`top`) with the grain
+ * of its glass (`detail`), over what the bar lets through there (`under`). Premultiplied, 0–255.
  */
+
+import { raster, type Raster } from "../glass/crystal";
+import { layOver } from "./blend";
 
 export type Edge = "bottom" | "top" | "left" | "right";
 
-/** What the bar lets through under its colours: nothing (the app shows), one colour, colours by px across the window (4 each, from its innermost), or a picture of what lies there (`x`, `y`: its corner on the screen). */
+/** What the bar lets through under its colours: nothing (the app shows), one colour, colours by px across the window (4 each, from its innermost) or along it, or a picture of it (`x`, `y`: its corner on the screen; outOfBar). */
 export type Under =
   | { kind: "none" }
   | { kind: "flat"; colour: readonly number[] }
   | { kind: "across"; colours: Float32Array }
+  | { kind: "along"; colours: Float32Array }
   | { kind: "picture"; rgba: Uint8Array | Uint8ClampedArray; width: number; height: number; x: number; y: number };
 
+/** `px`: what is added to the bar's colours at each px, 4 a px, `length` px a row, `rows` of them going out from the edge line; the first px along lies at `from` of the window, and `share` is how much of it shows at each. */
+export interface Detail {
+  px: Int16Array;
+  length: number;
+  rows: number;
+  from: number;
+  share: Float32Array;
+}
 export interface CrestFrame {
   edge: Edge;
   /** The window's size, device px. */
@@ -29,11 +41,17 @@ export interface CrestFrame {
   /** The bar's colours at each of the window's px along it (4 a px); inside the bar, `bare`: without the lights the dock draws over them there itself (`top` when none). */
   top: Float32Array;
   bare?: Float32Array;
+  /** Those lights by themselves (4 a px along the window), where the dock's window draws them over the bar's, which lies in one of its own: `top` is without them then. */
+  pools?: Float32Array | null;
+  /** The screen lays windows over each other in linear light (blend.ts), and what is under the bar's colours lies in another window than they do. */
+  linear?: boolean;
+  /** The glass's grain past the edge line (glass/state.ts edgeDetail), or none. */
+  detail?: Detail | null;
   under: Under;
   /** For a picture: the window's corner on the screen, device px. */
   left: number;
   topEdge: number;
-  /** A light along the crest's outline, `line` px deep (4 a px along the window), or none. */
+  /** A light along the crest's outline, `line` px deep (4 a px along the window), or none; past the edge line alone: the dock draws the rest of it (wave-window.tsx follow). */
   light: Float32Array | null;
   line: number;
   /** Px past the edge line painted with what is under alone where the crest is not: the strip the dock leaves out there. */
@@ -46,6 +64,9 @@ export interface CrestFrame {
 export function paintCrest(pixels: Uint32Array, stride: number, frame: CrestFrame) {
   const { edge, width, height, room, inside, heights, top, under, light, line } = frame;
   const bare = frame.bare ?? top;
+  const pools = frame.pools ?? null;
+  const linear = frame.linear ?? false;
+  const detail = frame.detail ?? null;
   const ground = frame.ground ?? 0;
   const fade = frame.fade ?? 1;
   const along = edge === "bottom" || edge === "top" ? width : height;
@@ -54,6 +75,8 @@ export function paintCrest(pixels: Uint32Array, stride: number, frame: CrestFram
   const outward = edge === "bottom" || edge === "right";
   const rows = edge === "bottom" || edge === "top";
   const c = [0, 0, 0, 0];
+  const shows = [0, 0, 0, 0];
+  const full = [0, 0, 0, 0];
   for (let i = frame.from ?? 0; i < (frame.to ?? along); i++) {
     const h = Math.min(room, heights[i]!);
     const t = i * 4;
@@ -77,26 +100,50 @@ export function paintCrest(pixels: Uint32Array, stride: number, frame: CrestFram
       }
       underAt(under, frame, x, y, k, c);
       const colours = low < 0 ? bare : top;
-      const ta = colours[t + 3]!;
-      const keep = 1 - ta / 255;
-      let r = colours[t]! + c[0]! * keep, g = colours[t + 1]! + c[1]! * keep, b = colours[t + 2]! + c[2]! * keep, a = ta + c[3]! * keep;
-      if (lit) {
-        // The part of this px in the line along the outline.
-        const on = Math.max(0, Math.min(low + 1, h) - Math.max(low, h - line));
-        if (on > 0) {
-          const la = light![t + 3]! * on;
-          const k2 = 1 - la / 255;
-          r = light![t]! * on + r * k2;
-          g = light![t + 1]! * on + g * k2;
-          b = light![t + 2]! * on + b * k2;
-          a = la + a * k2;
-        }
+      let r = colours[t]!, g = colours[t + 1]!, b = colours[t + 2]!, a = colours[t + 3]!;
+      if (detail && low >= 0) {
+        const n = Math.max(0, Math.min(detail.length - 1, i - detail.from));
+        const q = (Math.min(detail.rows - 1, low) * detail.length + n) * 4;
+        const s = detail.share[n]!;
+        a = Math.max(0, Math.min(255, a + detail.px[q + 3]! * s));
+        r = Math.max(0, Math.min(a, r + detail.px[q]! * s));
+        g = Math.max(0, Math.min(a, g + detail.px[q + 1]! * s));
+        b = Math.max(0, Math.min(a, b + detail.px[q + 2]! * s));
+      }
+      const over = low >= 0 ? pools : null;
+      for (let q = 0; q < 4; q++) shows[q] = c[q]!;
+      layOver(shows, r, g, b, a, linear);
+      if (over) layOver(shows, over[t]!, over[t + 1]!, over[t + 2]!, over[t + 3]!, linear);
+      // The part of this px in the line along the outline, which lies in what the crest covers of it.
+      const on = lit && low >= 0 ? Math.min(low + 1, h) - Math.max(low, h - line) : 0;
+      let share = 0;
+      if (on > 0) {
+        // With the line over them: in the window that draws the lights, or the bar's colours too.
+        for (let q = 0; q < 4; q++) full[q] = c[q]!;
+        const own = over ?? null;
+        if (own) layOver(full, r, g, b, a, linear);
+        const keep = 1 - light![t + 3]! / 255;
+        const [r1, g1, b1, a1] = own ? [own[t]!, own[t + 1]!, own[t + 2]!, own[t + 3]!] : [r, g, b, a];
+        layOver(full, light![t]! + r1 * keep, light![t + 1]! + g1 * keep, light![t + 2]! + b1 * keep, light![t + 3]! + a1 * keep, linear);
+        share = seen(on, shows[0]! + shows[1]! + shows[2]!, full[0]! + full[1]! + full[2]!);
       }
       // Where the outline crosses the px, what is under shows in the rest of it on the ground, else nothing.
       const rest = grounded ? 1 - cover : 0;
-      pixels[p] = pack(r * cover + c[0]! * rest, g * cover + c[1]! * rest, b * cover + c[2]! * rest, a * cover + c[3]! * rest);
+      const at = (q: number) => Math.max(0, Math.min(255, shows[q]! * cover + (share && (full[q]! - shows[q]!) * share) + c[q]! * rest));
+      const solid = at(3);
+      pixels[p] = pack(Math.min(solid, at(0)), Math.min(solid, at(1)), Math.min(solid, at(2)), solid);
     }
   }
+}
+
+/**
+ * How much of a colour to lay over another for `share` of a px in it to look as bright as it is (`from`
+ * and `to`: the px without and with all of it). The screen's values are about the root of its light:
+ * mixed as they are, a thin pale line between two rows of px dims there, and shows as dashes.
+ */
+function seen(share: number, from: number, to: number) {
+  if (share >= 1 || Math.abs(to - from) < 1) return Math.min(1, share);
+  return (Math.sqrt(from * from + share * (to * to - from * from)) - from) / (to - from);
 }
 
 /** What lies under the bar's colours at window px (x, y), the `k`-th px out from the innermost, into `out`. */
@@ -113,6 +160,11 @@ function underAt(under: Under, frame: CrestFrame, x: number, y: number, k: numbe
       for (let q = 0; q < 4; q++) out[q] = under.colours[n + q]!;
       return;
     }
+    case "along": {
+      const n = (frame.edge === "bottom" || frame.edge === "top" ? x : y) * 4;
+      for (let q = 0; q < 4; q++) out[q] = under.colours[n + q]!;
+      return;
+    }
     case "picture": {
       const px = Math.max(0, Math.min(under.width - 1, frame.left + x - under.x));
       const py = Math.max(0, Math.min(under.height - 1, frame.topEdge + y - under.y));
@@ -120,6 +172,76 @@ function underAt(under: Under, frame: CrestFrame, x: number, y: number, k: numbe
       for (let q = 0; q < 4; q++) out[q] = under.rgba[p + q]!;
     }
   }
+}
+
+/** `line` (4 a px) softened along it into `to`: the mean of `radius` px either side, twice; `spare` is written over. */
+function softened(line: Float32Array, radius: number, to: Float32Array, spare: Float32Array) {
+  const last = line.length / 4 - 1;
+  let from = line;
+  for (const out of [spare, to]) {
+    for (let c = 0; c < 4; c++) {
+      let sum = 0;
+      for (let i = -radius; i <= radius; i++) sum += from[Math.max(0, Math.min(last, i)) * 4 + c]!;
+      for (let i = 0; i <= last; i++) {
+        out[i * 4 + c] = sum / (2 * radius + 1);
+        sum += from[Math.min(last, i + radius + 1) * 4 + c]! - from[Math.max(0, i - radius) * 4 + c]!;
+      }
+    }
+    from = out;
+  }
+}
+
+/** The part of the way out within which the crest leaves the very line of px at the bar's edge for the colours of the strip below it (outOfBar). */
+export const LEAVES_EDGE = 1 / 4;
+
+/**
+ * What lies behind the bar, taken along out of it by the crest: `inner`, the picture inside the bar's
+ * edge as deep as the crest rises, twice as deep across, its other half past the edge. There the line
+ * of px at the edge goes on into the mean of the strip below it (a stripe slanting along the edge has
+ * one side of that line dark where the bar right under it is bright, and would stand in the crest as a
+ * hard upright cut), softer the further out, in the broad colours of what lies as far inside. That
+ * itself, mirrored, would turn each stripe across the edge back in a sharp corner.
+ */
+export function outOfBar(inner: Raster, edge: Edge): Raster {
+  const rows = edge === "bottom" || edge === "top";
+  const { data } = inner;
+  const deep = rows ? inner.height : inner.width;
+  const length = rows ? inner.width : inner.height;
+  const out = rows ? raster(length, 2 * deep) : raster(2 * deep, length);
+  const innerFirst = edge === "top" || edge === "left";
+  const from = (k: number, i: number) => (rows ? k * length + i : i * deep + k) * 4;
+  const to = (k: number, i: number) => (rows ? k * length + i : i * 2 * deep + k) * 4;
+  const lines = () => new Float32Array(length * 4);
+  const [first, strip, line, soft, softStrip, broad, firstBroad, stripBroad, spare] = [lines(), lines(), lines(), lines(), lines(), lines(), lines(), lines(), lines()];
+  // The k-th line of px in from the edge.
+  const read = (k: number, into: Float32Array) => {
+    const own = innerFirst ? deep - 1 - k : k;
+    for (let i = 0; i < length; i++) for (let c = 0; c < 4; c++) into[i * 4 + c] = data[from(own, i) + c]!;
+  };
+  const thick = Math.ceil(deep / 2);
+  for (let k = 0; k < thick; k++) {
+    read(k, line);
+    if (!k) first.set(line);
+    for (let i = 0; i < strip.length; i++) strip[i] = strip[i]! + line[i]! / thick;
+  }
+  softened(first, 2 * deep, firstBroad, spare);
+  softened(strip, 2 * deep, stripBroad, spare);
+  for (let k = 0; k < deep; k++) {
+    const [within, past] = innerFirst ? [deep - 1 - k, deep + k] : [deep + k, deep - 1 - k];
+    read(k, line);
+    softened(line, 2 * deep, broad, spare);
+    softened(first, k, soft, spare);
+    softened(strip, k, softStrip, spare);
+    const t = Math.min(1, k / (deep * LEAVES_EDGE));
+    const left = t * t * (3 - 2 * t);
+    for (let i = 0; i < length; i++)
+      for (let c = 0; c < 4; c++) {
+        const n = i * 4 + c;
+        out.data[to(within, i) + c] = line[n]!;
+        out.data[to(past, i) + c] = broad[n]! + (soft[n]! - firstBroad[n]!) * (1 - left) + (softStrip[n]! - stripBroad[n]!) * left;
+      }
+  }
+  return out;
 }
 
 /** 0xAARRGGBB of premultiplied channels. */

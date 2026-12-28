@@ -1,4 +1,4 @@
-import type { CanvasGradient, CanvasRenderingContext2D } from "@tarve/core";
+import type { CanvasGradient, CanvasRenderingContext2D, Gradient } from "@tarve/core";
 import type { SurfaceLook } from "../panels/options";
 
 /**
@@ -122,15 +122,11 @@ export function fillStyle(ctx: CanvasRenderingContext2D, paint: Paint, box: Box)
   return gradient;
 }
 
-/**
- * The silhouette's share of opacity while the surface is at `shown` over it: for a fill of alpha
- * `alpha`, the two compose to exactly that alpha (no flash, no double density on a see-through
- * look), and it is gone once the surface is whole.
- */
-export function layerShare(shown: number, alpha: number) {
-  if (shown >= 1) return 0;
-  const rest = 1 - alpha * shown;
-  return rest <= 1e-6 ? 0 : Math.max(0, Math.min(1, (1 - shown) / rest));
+/** A CSS colour or linear gradient as the gradient object a style bound to a signal takes (its CSS text shows black there, docs/tarve-gaps.md). */
+export function gradientOf(text: string): Gradient {
+  const { angle, stops } = parsePaint(text);
+  const list = stops.length > 1 ? stops : [0, 1].map((at) => ({ at, colour: stops[0]?.colour ?? ([0, 0, 0, 0] as Rgba) }));
+  return { type: "linear", angle: angle ?? 180, stops: list.map((stop) => ({ color: css(stop.colour), offset: stop.at })) };
 }
 
 // ---------- motion ----------
@@ -237,6 +233,11 @@ export function readableMs(size: number) {
  */
 /** Where the neck parts. */
 export const SNAP = 0.72;
+/**
+ * How much of the drop is still what the bar is made of at `at` along its way: all of it as it comes
+ * out, and none, all the surface's, as it parts from the bar.
+ */
+export const barShare = (at: number) => 1 - ease(0.38, SNAP, at);
 /** By here both ends are back in the body and the bar. */
 const DRAWN_BACK = 0.96;
 /** How far it has grown to the surface's width and height. */
@@ -366,7 +367,8 @@ export function dropMotion() {
  * past its box the window shows on its sides (its margin), which an overshoot stays inside; `beyond`
  * how far past its far edge the screen goes on, which its body stays inside (none: far enough). `bar` is
  * the bar's body along x (`from`-`to`, its corners' `radius`, its `thick`ness); `front`, where its
- * edge is a wave, how far past its straight edge the wave is at x.
+ * edge is a wave, how far past its straight edge the wave is at x; `skirt` how far the silhouette goes
+ * on along the bar's edge past each foot, where there is room, for what draws it to fade out over.
  */
 export interface DropFrame {
   left: number;
@@ -381,6 +383,7 @@ export interface DropFrame {
   beyond?: number;
   bar: { from: number; to: number; radius: number; thick: number };
   front?: ((x: number) => number) | null;
+  skirt?: number;
 }
 
 export interface DropShape {
@@ -392,6 +395,10 @@ export interface DropShape {
   split: number;
   /** Where along x the neck is. */
   neck: number;
+  /** Where along x its feet stand on the bar; the neck's place while none do. */
+  feet: [number, number];
+  /** Where along x it ends on the bar, past its feet by its skirts. */
+  ends: [number, number];
   /** The box the surface is fitted to while its content shows: inside the silhouette's body. */
   body: { left: number; right: number; near: number; far: number };
   bounds: { x0: number; y0: number; x1: number; y1: number };
@@ -915,21 +922,22 @@ export function dropShape(f: DropFrame, shown: DropShown): DropShape {
   const { k, e } = l;
   const p = clamp01(shown.at);
   const now = joinedAt(f, l, p, shown.springs);
-  const none: DropShape = { fill, edge, split: now.body.near, neck: l.c, body: now.box, bounds: { x0: 0, y0: 0, x1: 0, y1: 0 } };
+  const none: DropShape = { fill, edge, split: now.body.near, neck: l.c, feet: [l.c, l.c], ends: [l.c, l.c], body: now.box, bounds: { x0: 0, y0: 0, x1: 0, y1: 0 } };
   if (p <= 0 || now.body.far - e(now.body.bot) <= 0.05 * k) return none;
-  /** The open chain `cubs`, on the bar at both ends, closed into the bar along its edge. */
+  let feet: [number, number] = [l.c, l.c];
+  let ends = feet;
+  const onEdge = (x: number): Node => ({ x, y: e(x), a: Math.atan((e(x + 0.5 * k) - e(x - 0.5 * k)) / k) });
+  /** The open chain `cubs`, on the bar at both ends, closed into the bar along its straight edge: over a wave it takes in all of it there, which shows no shape of its own inside the drop. */
   const onBar = (cubs: Cubic[]) => {
     const from = edge.length;
-    trace(edge, cubs);
+    feet = [cubs[0]![0], cubs.at(-1)![6]];
+    const skirt = f.skirt ?? 0;
+    const x0 = Math.min(feet[0], Math.max(feet[0] - skirt, l.lo - 2 * k));
+    const x1 = Math.max(feet[1], Math.min(feet[1] + skirt, l.hi + 2 * k));
+    ends = [x0, x1];
+    trace(edge, skirt ? [cubic(onEdge(x0), onEdge(feet[0])), ...cubs, cubic(onEdge(feet[1]), onEdge(x1))] : cubs);
     fill.push(...edge.slice(from));
-    const x0 = cubs[0]![0];
-    const x1 = cubs.at(-1)![6];
-    const steps = f.front ? Math.max(1, Math.ceil((x1 - x0) / (4 * k))) : 1;
-    for (let i = 0; i <= steps; i++) {
-      const x = x1 + ((x0 - x1) * i) / steps;
-      fill.push(["L", x, e(x) - INTO_BAR * k]);
-    }
-    fill.push(["Z"]);
+    fill.push(["L", x1, -INTO_BAR * k], ["L", x0, -INTO_BAR * k], ["Z"]);
   };
   if (p <= SNAP) {
     const [L, R] = now.sides;
@@ -997,7 +1005,7 @@ export function dropShape(f: DropFrame, shown: DropShown): DropShape {
       y0 = Math.min(y0, y);
       y1 = Math.max(y1, y);
     }
-  return { fill, edge, split: now.body.near, neck: l.c, body: now.box, bounds: { x0, y0, x1, y1 } };
+  return { fill, edge, split: now.body.near, neck: l.c, feet, ends, body: now.box, bounds: { x0, y0, x1, y1 } };
 }
 
 /** Whether openings drop now: the look's "drop", where things move at all. */

@@ -6,7 +6,7 @@ import { DockWindow, cloak } from "../native/dock-window";
 import { forgetPointerOnLeave } from "../native/pointer-return";
 import { watchPresses } from "./hover-blocks";
 import { lookNow } from "./look";
-import { activateWindow, cursorPos, foregroundWindow, isMinimized, isWindowVisible, setClickThrough, setNoActivate, setWindowShape, windowRect, type HWND, type Rect } from "../native/win32";
+import { activateWindow, askPaint, cursorPos, foregroundWindow, isMinimized, isWindowVisible, setClickThrough, setNoActivate, setWindowShape, stayOnStrip, windowRect, type HWND, type Rect } from "../native/win32";
 import { springLeft } from "../motion";
 import { surfaceLook, type SurfaceLook } from "../panels/options";
 import { createDrop, dropView, type DropHost } from "./drop";
@@ -157,11 +157,11 @@ export function surfaceShadow() {
   return [{ x: parseFloat(x!), y: parseFloat(y!), blur: parseFloat(blur!), color: color! }];
 }
 
-/** A surface's fill, its opacity and its edge in `look`, as popupSurface draws them, without touching the inks: what a drop's silhouette is painted with (drop.tsx). */
+/** A surface's fill and its edge in `look`, as popupSurface draws them, without touching the inks: what a drop's silhouette is painted with (drop.tsx). */
 export function surfacePaint(look: SurfaceLook) {
   const white = onWhite();
   const fill = surfaceFill(look, white);
-  return { background: fill.background, alpha: fill.alpha, border: surfaceEdge(white).borderColor };
+  return { background: fill.background, border: surfaceEdge(white).borderColor };
 }
 
 /**
@@ -230,6 +230,8 @@ const SETTLE_MS = 800;
 /** An animated close: short, sinking towards the bar as it fades. */
 const CLOSE_MS = 120;
 const CLOSE_SLIDE = 6;
+/** Between the frames a drop asks for as it goes back into the bar, click-through (win32.ts askPaint): a refresh at 240 Hz. */
+const PAINT_MS = 4;
 
 /**
  * How a popup's window opens and closes now, in the look's motion and speed (panels/options.ts):
@@ -447,6 +449,12 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak; con
     };
   };
 
+  /** A drop's window reaches into the bar: Windows would move it off the strip the bar reserves. Told a frame after each show, which sets its style anew. */
+  const stay = () => {
+    stayOnStrip(hwnd!);
+    put();
+  };
+
   const hide = () => {
     run++;
     off = 0;
@@ -501,6 +509,7 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak; con
       letGo();
       const mine = ++run;
       drop.go(false, () => mine === run && end());
+      const asking = setInterval(() => (mine === run ? askPaint(hwnd!) : clearInterval(asking)), PAINT_MS);
       return;
     }
     if (!fades()) return end();
@@ -643,6 +652,7 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak; con
           return;
         }
         visible?.(drop.leftMs());
+        handle.requestAnimationFrame(() => mine === run && stay());
         drop.go(true);
         // Beside another coming in it faded: it comes back from there too.
         if (opacity < 1 || off) fade(mine);
@@ -674,6 +684,7 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak; con
       handle.requestAnimationFrame(() => {
         if (mine !== run) return;
         shapes = true;
+        if (dropped) stay();
         reshape(wanted);
         handle!.requestAnimationFrame(() => {
           if (mine !== run) return;

@@ -1,6 +1,6 @@
 import { View, store, type Style } from "@tarve/core";
 import { config, lightBar, pearlBar, waveBar } from "../config";
-import { AroundCrest, crestCut, cutNode, edgePool, waveLive, wavePointer } from "../dock/wave-window";
+import { crestCut, edgeLine, edgePool, lightFollows, waveLive, wavePointer } from "../dock/wave-window";
 import { pearlPointer, pearlPointerGone } from "../glass/pearl";
 import { media, playerPath } from "../services/media";
 import type { RGB } from "../services/main-colour";
@@ -30,21 +30,22 @@ const aboveTile = () => (ui.dock.height - ui.tile.height) / 2;
 /**
  * A pool of light falling from the bar's top edge, `reach` px to either side. The wave's crest goes on
  * in its light (dock/wave-window.tsx edgePool), which knows it by `name`: where its middle is across its
- * box once moved (`centre`, 0–1), and how strong it is shown (`shown`, its style's opacity).
+ * box once moved (`centre`, 0–1), how strong it is shown (`shown`, its style's opacity), and the
+ * sliding plate it lies on (`plate`), which it moves and goes with.
  */
-function Pool(props: { colour: RGB; alpha: number; reach: number; style: Style; name: string; centre?: number; shown?: number }) {
+function Pool(props: { colour: RGB; alpha: number; reach: number; style: Style; name: string; centre?: number; shown?: number; plate?: string }) {
   const colour = onWhite() ? deep(props.colour) : props.colour;
   const { alpha } = props;
   return (
     <View
-      ref={waveBar() ? edgePool(props.name, { colour: lit(colour, alpha), reach: props.reach, centre: props.centre ?? 0.5, shown: props.shown ?? 1 }) : undefined}
+      ref={waveBar() ? edgePool(props.name, { colour: lit(colour, alpha), reach: props.reach, centre: props.centre ?? 0.5, shown: props.shown ?? 1, plate: props.plate }) : undefined}
       style={{
         position: "absolute",
         height: ui.dock.height,
         background: {
           type: "radial",
           at: { x: 0.5, y: 0 },
-          size: [props.reach, ui.dock.height * 0.85],
+          size: [props.reach, ui.dock.height * POOL_DEEP],
           stops: [
             { color: lit(colour, alpha), offset: 0 },
             { color: lit(colour, alpha * POOL_MID), offset: POOL_AT },
@@ -58,6 +59,8 @@ function Pool(props: { colour: RGB; alpha: number; reach: number; style: Style; 
   );
 }
 
+/** How deep a pool falls, by the bar's height. */
+export const POOL_DEEP = 0.85;
 /** A pool's light, of its strength at its middle, at its middle stop. */
 export const POOL_MID = 0.33;
 export const POOL_AT = 0.45;
@@ -86,26 +89,28 @@ export function litAppPlate(colour: RGB): Style {
   };
 }
 
-/** What lies on that plate and travels with it: the light it casts, its mark, and a flash when the app has just opened. */
-export function AppLights(props: { colour: RGB; mark: boolean; opened: boolean }) {
+/** What lies on that plate and travels with it: the light it casts, its mark, and a flash when the app has just opened. `plate`: the sliding plate's id, where it is one. */
+export function AppLights(props: { colour: RGB; mark: boolean; opened: boolean; plate?: string }) {
   if (dockVertical()) return null;
-  const { colour } = props;
+  const { colour, plate } = props;
+  const name = `${plate ?? ""}:${colour.join(",")}`;
   // Inside the plate's hairline border, which the box of an absolute child leaves out.
   const top = ui.app.plateOut - aboveTile() - 1;
   // Of its own width, around the plate's middle: the plate stretches on its way to another icon.
   const wide = (out: number): Style => ({ top, left: "50%", width: ui.app.plate - 2 + 2 * out, transform: { xPercent: -50 } });
-  // The wave's crest keeps clear of this line (dock/wave-window.tsx cutNode), in the plate's px.
-  const cut = waveBar() ? cutNode(`app-edge:${colour.join(",")}`) : null;
-  const line = () => <View style={{ ...edge(shade(colour), 0.45), ...wide(58) }} />;
+  const width = ui.app.plate - 2 + 2 * 58;
+  // It goes into the wave's crest (dock/wave-window.tsx edgeLine), which knows where it is by the plate's box.
+  const cut = waveBar() ? edgeLine(`app-edge:${name}`, lit(shade(colour), 0.45), width / 2, plate) : null;
+  const line = <View style={{ ...edge(shade(colour), 0.45), ...wide(58), ...(cut ? { background: cut.background } : {}) }} />;
   return (
     <>
-      <Pool name={`app:${colour.join(",")}`} centre={0} colour={colour} alpha={0.14} reach={105} style={wide(88)} />
+      <Pool name={`app:${name}`} centre={0} plate={plate} colour={colour} alpha={0.14} reach={105} style={wide(88)} />
       {cut ? (
         <View ref={cut.ref} style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" }}>
-          {crestCut.shown.up ? <AroundCrest gap={cut.gap} line={line} /> : line()}
+          {line}
         </View>
       ) : (
-        line()
+        line
       )}
       {props.opened ? (
         <View
@@ -209,10 +214,10 @@ export function PointerLight() {
   if (!castsPointerLight()) return null;
   const line: Style = { ...edge(...pointerLook()), top: 0, left: -POINTER_REACH, width: 2 * POINTER_REACH };
   if (waveLive()) {
-    const light = () => <View style={{ ...line, opacity: crestCut.glow, transform: crestCut.at }} />;
+    if (crestCut.shown.up) lightFollows();
     return (
       <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" }}>
-        {crestCut.shown.up ? <AroundCrest gap={crestCut.gap} line={light} /> : light()}
+        <View style={{ ...line, background: crestCut.light.background, opacity: crestCut.glow, transform: crestCut.at }} />
       </View>
     );
   }

@@ -1,7 +1,7 @@
 import { store, type Style } from "@tarve/core";
-import { config, reservesSpace, type WidgetInstance } from "../config";
+import { config, reservesSpace, waveMotion, waveSpeed, waveWidth, type WidgetInstance } from "../config";
 import { dockEdge, dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
-import { bounce, elastic, motionMs, springOf } from "../motion";
+import { bounce, elastic, motionMs, springOf, stillMotion } from "../motion";
 import { devicePx, ui } from "../theme";
 import { systemScale } from "../native/shell-icon";
 import { cursorPos, topWindowAt } from "../native/win32";
@@ -88,6 +88,8 @@ export const spreading = () => config.hoverEffect === "macos";
 export const waving = () => config.hoverEffect === "wave";
 /** The icons grow after the pointer. */
 export const magnifying = () => spreading() || waving();
+/** The dock's icons may stand grown up to the bar's edge now ("macos"), or still shrink back from there; with the pointer just `coming` they are only about to grow. */
+export const iconsGrown = (coming: boolean) => spreading() && (leaving.dock !== null || (!coming && pointer.dock !== null));
 
 /** The dock row runs down a column on a side edge: the effect works along y and grows across x. */
 const columnRow = (id: MagnifyRowId) => id === "dock" && dockVertical();
@@ -100,9 +102,12 @@ function speed() {
   return motionMs(Math.max(0, Math.min(600, Number(config.hoverSpeed ?? 170))));
 }
 
-/** The crest of the bar's wavy edge (dock/wave.ts) as the icons' wave: its half-width, and how long it takes to rise (ms) and how far it overshoots then. */
+/** The crest of the bar's wavy edge (dock/wave.ts), set out from the icons' wave: its half-width, and how long it takes to rise (ms) and how far it overshoots then. */
 export function waveCrest(slot = ui.app.slot) {
-  return { reach: WAVE_RANGE * slot, rise: elastic() ? SPRING_MS : Math.max(60, speed() * 1.3), bounce: elastic() ? bounce() : 0 };
+  const motion = waveMotion();
+  const springy = motion === "elastic" ? !stillMotion() : motion === "bar" && elastic();
+  const rise = springy ? SPRING_MS : Math.max(60, speed() * 1.3);
+  return { reach: (WAVE_RANGE * slot * waveWidth()) / 100, rise: (rise * 100) / waveSpeed(), bounce: springy ? bounce() : 0 };
 }
 
 /** Peak scale: from the intensity slider, but never taller than the window can show. */

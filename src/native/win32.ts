@@ -523,6 +523,15 @@ export function setClickThrough(hwnd: HWND, on: boolean, keepLayered = false) {
   if ((ex & ~off) !== ex) U.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~off);
 }
 
+/**
+ * Asks window `hwnd` to draw a frame now. Windows holds back the paint of a click-through window
+ * (setClickThrough) until the windows of its thread below it have painted: over an animated one it
+ * went without a frame for 130-210 ms (measured). A paint message sent to it is not held back.
+ */
+export function askPaint(hwnd: HWND) {
+  U.PostMessageW(hwnd, 0x000f /* WM_PAINT */, 0n, 0n);
+}
+
 // ---------- Top-level windows ----------
 
 export interface TopWindow {

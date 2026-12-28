@@ -17,11 +17,11 @@ export function noteFront(id: string, key: string, at: number) {
   if (was && was.key !== key) stirPearl(at > was.at ? 0.35 : -0.35);
 }
 
-/** The lights on the plate of the app in front. */
-export function frontLights(item: Item) {
+/** The lights on the plate of the app in front; `plate`: the sliding one's id. */
+export function frontLights(item: Item, plate?: string) {
   const colour = appLight(iconPath(item));
   if (!colour) return null;
-  return <AppLights colour={colour} mark={config.runningIndicator && !appProgress(item.key, item.hwnds)} opened={!!starting[item.key]} />;
+  return <AppLights colour={colour} mark={config.runningIndicator && !appProgress(item.key, item.hwnds)} opened={!!starting[item.key]} plate={plate} />;
 }
 
 /**

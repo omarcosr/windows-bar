@@ -1,6 +1,6 @@
 import { asOnBar } from "../widgets/form";
 import { Column, Image, Input, Pressable, Row, Text, View, store, type Child } from "@tarve/core";
-import { WAVE_HEIGHT_MAX, WAVE_HEIGHT_MIN, attentionPresets, config, defaultConfig, followsAppColor, glassBar, glassOwnPicture, glassPresets, lightBar, pearlBar, reservesSpace, saveConfig, waveBar, waveHeight, type BarEdge, type BarMaterial, type BlockHover, type DockConfig, type DockMode } from "../config";
+import { attentionPresets, config, defaultConfig, followsAppColor, glassBar, glassOwnPicture, glassPresets, lightBar, pearlBar, reservesSpace, saveConfig, waveMotion, type BarMaterial, type BlockHover, type DockConfig, type DockMode } from "../config";
 import { languagePending, restartApp, t } from "../i18n";
 import { formatDate, formatTime } from "../native/locale-format";
 import { readAutostart, setAutostart } from "../services/autostart";
@@ -22,7 +22,7 @@ import { Button, Card, Choice, Pair, RangeSetting, Setting, SOFT, Swatches, Togg
 import { BarPicture, PICTURE_WIDTH } from "./pictures";
 
 /** Sets one setting and saves. */
-function set<K extends keyof DockConfig>(key: K, value: DockConfig[K]) {
+export function set<K extends keyof DockConfig>(key: K, value: DockConfig[K]) {
   config[key] = value;
   saveConfig();
 }
@@ -79,25 +79,30 @@ function AppIcon(props: { icon: ReturnType<typeof iconFor>; size: number }) {
 
 // ---------- appearance ----------
 
-/** An option shown as the bar would look with it; `wave`: with the crest the pointer raises on its edge. */
-function PictureOption(props: { label: string; on: boolean; width: number; material: BarMaterial; full?: boolean; wave?: boolean; onClick: () => void }) {
+/** The first four apps' icons on a picture of the bar, 16 px and 6 apart (pictures.tsx raises its crest under the second one), and the bar's width for them. */
+export function pictureIcons() {
   const icons = appIcons(4, 16);
+  return {
+    width: icons.length * 22 + 18,
+    row: (
+      <Row style={{ gap: 6 }}>
+        {icons.map(({ exe, icon }) => (
+          <AppIcon key={exe} icon={icon} size={16} />
+        ))}
+      </Row>
+    ),
+  };
+}
+
+/** An option shown as the bar would look with it. */
+function PictureOption(props: { label: string; on: boolean; width: number; material: BarMaterial; full?: boolean; onClick: () => void }) {
+  const icons = pictureIcons();
   const accent = taskbarPrefs.accent;
   return (
     <Pressable onClick={props.onClick} aria-label={props.label} style={{ flex: 1, basis: 0, minWidth: 0, gap: 7, cursor: "pointer", radius: 16, group: true }}>
       <View style={{ radius: 16, padding: 2, borderWidth: 2, borderColor: props.on ? accent : "rgba(255,255,255,0)", transition: { borderColor: { duration: 220, easing: "easeOut" } }, groupHover: props.on ? undefined : { borderColor: "rgba(255,255,255,0.25)" } }}>
-        <BarPicture
-          id={props.label}
-          width={props.width}
-          height={92}
-          material={props.material}
-          bar={{ width: icons.length * 22 + 18, height: 26, bottom: props.full ? 0 : 9, radius: 9, full: props.full, wave: props.wave }}
-        >
-          <Row style={{ gap: 6 }}>
-            {icons.map(({ exe, icon }) => (
-              <AppIcon key={exe} icon={icon} size={16} />
-            ))}
-          </Row>
+        <BarPicture id={props.label} width={props.width} height={92} material={props.material} bar={{ width: icons.width, height: 26, bottom: props.full ? 0 : 9, radius: 9, full: props.full }}>
+          {icons.row}
         </BarPicture>
       </View>
       <Text size={13} weight={props.on ? 600 : 400} color={props.on ? "#fff" : SOFT} style={{ padding: { left: 6 } }}>
@@ -110,10 +115,6 @@ function PictureOption(props: { label: string; on: boolean; width: number; mater
 const MODES: { value: DockMode; label: string }[] = [
   { value: "floating", label: t("settings.floating") },
   { value: "full", label: t("settings.fullBar") },
-];
-const EDGES: { value: BarEdge; label: string }[] = [
-  { value: "straight", label: t("settings.edgeStraight") },
-  { value: "wave", label: t("settings.edgeWave") },
 ];
 const MATERIALS: { value: BarMaterial; label: string }[] = [
   { value: "default", label: t("settings.materialDefault") },
@@ -150,26 +151,6 @@ export function AppearancePage() {
           <PictureOption key={m.value} label={m.label} on={config.mode === m.value} width={400} material={config.material} full={m.value === "full"} onClick={() => setMode(m.value)} />
         ))}
       </Row>
-      <Row style={{ gap: 10 }}>
-        {EDGES.map((e) => (
-          <PictureOption key={e.value} label={e.label} on={config.barEdge === e.value} width={400} material={config.material} full={!floating} wave={e.value === "wave"} onClick={() => set("barEdge", e.value)} />
-        ))}
-      </Row>
-      {waveBar() ? (
-        <Card title={t("settings.wave")}>
-          <RangeSetting
-            label={t("settings.waveHeight")}
-            description={waveLive() ? undefined : t("settings.waveStill")}
-            disabled={!waveLive()}
-            value={waveHeight()}
-            min={WAVE_HEIGHT_MIN}
-            max={WAVE_HEIGHT_MAX}
-            step={1}
-            unit=" px"
-            onChange={(v) => set("waveHeight", Math.round(v))}
-          />
-        </Card>
-      ) : null}
       {[MATERIALS.slice(0, 4), MATERIALS.slice(4)].map((row, i) => (
         <Row key={i} style={{ gap: 10 }}>
           {row.map((m) => (
@@ -493,8 +474,8 @@ export function IconsPage() {
   const hovers = config.hoverEffect !== "none";
   const still = stillMotion();
   const speedNote = still ? t("settings.animationsOff") : t("settings.lowerIsFaster0");
-  // The bar's elastic motion, the panels' own (Panels page) and auto-hide's spring all spring at it.
-  const springs = config.motion === "elastic" || surfaceLook().motion === "elastic" || (config.autoHide && config.autoHideAnimation === "spring");
+  // The bar's elastic motion, the panels' own (Panels page), the wave's own (Effects page) and auto-hide's spring all spring at it.
+  const springs = config.motion === "elastic" || surfaceLook().motion === "elastic" || (waveLive() && waveMotion() === "elastic") || (config.autoHide && config.autoHideAnimation === "spring");
   return (
     <Column style={{ gap: 16 }}>
       <HoverPreview />

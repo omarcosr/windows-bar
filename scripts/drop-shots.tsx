@@ -53,6 +53,7 @@ mock.module("../src/native/win32", () => ({
   mouseButtonDown: () => false,
   setWindowShape: () => {},
   setNoActivate: () => {},
+  askPaint: () => {},
   setClickThrough: () => {},
   foregroundWindow: () => null,
   windowRect: () => ({ left: 0, top: 0, right: 400, bottom: 400 }),
@@ -78,7 +79,7 @@ const { desktop } = await import("../src/services/windows");
 const { media } = await import("../src/services/media");
 const { statusPoller } = await import("../src/services/status");
 const { DockWindow } = dockWindow;
-const { GLASS_BAR, glassOf, glassOverApps, glassUi } = await import("../src/glass/state");
+const { GLASS_BAR, edgeRow, glassEdge, glassOf, glassOverApps, glassUi, rimDepth, setGlassEdge } = await import("../src/glass/state");
 const { buildScene, raster } = await import("../src/glass/crystal");
 const { pearlOf } = await import("../src/glass/pearl");
 const { Wave, crestTop } = await import("../src/dock/wave");
@@ -96,6 +97,24 @@ mock.module("../src/dock/wave-window", () => ({
     if (!waveBar()) return false;
     crest.heights(span(), from, length, count, heights);
     return true;
+  },
+  // As its window tells the bar's colours: here from the screen drawn below, past the glass's hairline.
+  barAlong: (from: number, count: number, step: number) => {
+    if (!waveBar()) return null;
+    const { body } = barRect();
+    const deep = glassEdge.rim ? rimDepth(scene.scale, true) : 0;
+    const read = (k: number, depth: number) => {
+      const [x, y] = scene.edge === "bottom" ? [body.x + k, body.y + depth] : [body.x + body.width - 1 - depth, body.y + k];
+      const p = (y * screen.width + x) * 4;
+      return [screen.data[p]!, screen.data[p + 1]!, screen.data[p + 2]!, 1];
+    };
+    const last = (across() ? body.width : body.height) - 1;
+    const smooth = (k: number, depth: number) => {
+      const around = Array.from({ length: 9 }, (_, i) => read(Math.max(0, Math.min(last, k - 4 + i)), depth));
+      return [0, 1, 2, 3].map((c) => around.reduce((sum, v) => sum + v[c]!, 0) / 9) as [number, number, number, number];
+    };
+    const at = Array.from({ length: count }, (_, n) => Math.round(from + n * step));
+    return { body: at.map((k) => smooth(k, deep)), bare: at.map((k) => smooth(k, deep)), line: at.map((k) => smooth(k, 0)) };
   },
 }));
 const tip = await import("../src/menu/hover-tip");
@@ -128,6 +147,8 @@ interface Scene {
   wave?: number;
   /** Tiles placed elsewhere along the bar (logical px). */
   tiles?: Partial<Record<Tile, number>>;
+  /** The popups open as the pointer comes, before the wave has risen under them. */
+  quick?: boolean;
   /** The finance tiles' chart panel opens from the menu's tile in place of the menu. */
   chart?: boolean;
 }
@@ -151,6 +172,8 @@ const SCENES: Scene[] = [
   { ...USER, name: "wave-12-light-app", kind: "motion", app: LIGHT_APP, wave: 12 },
   { ...USER, name: "wave-20-dark-app", kind: "motion", app: DARK_APP, wave: 20 },
   { ...USER, name: "wave-20-light-app", kind: "motion", app: LIGHT_APP, wave: 20 },
+  { ...USER, name: "wave-8-wallpaper", kind: "motion", app: null, wave: 8, quick: true },
+  { ...USER, name: "wave-8-dark-app", kind: "motion", app: DARK_APP, wave: 8, quick: true },
   { ...USER, name: "wave-12-left-150", kind: "motion", edge: "left", scale: 1.5, app: DARK_APP, wave: 12 },
   // The other edges, a tile by a floating bar's rounded end, and the finance tiles' chart panel.
   { name: "top-floating-dark-smooth", kind: "bar", edge: "top", full: false, scale: 1, light: false, material: "default", look: { opening: "drop", animation: "smooth" } },
@@ -294,11 +317,14 @@ function drawScreen() {
     if (wall) glassUi.tone = result.tone;
     glassUi.strip = refracts ? null : strip;
     glassUi.refracting = refracts;
+    glassUi.rims = refracts ? null : { x: 0, y: 0, width: win.width / scene.scale, height: win.height / scene.scale };
+    setGlassEdge("rim", slab && !pearl ? edgeRow(result.shown, slab, inner, 0, rimDepth(scene.scale, true)) : null);
     // As dock/Dock.tsx lays it: the app's colour under the glass where it paints it, the picture over it at the bar's opacity.
     if (strip) paint(screen, win, colourOf(strip), 1);
     if (!slab) paint(screen, body, colourOf(glassOverApps(barOpacity())), colourOf(glassOverApps(barOpacity()))[3]);
     lay(screen, result.shown, win.x, win.y, refracts ? 1 : glassPictureOpacity());
   } else {
+    setGlassEdge("rim", null);
     const fill = strip && scene.full ? colourOf(strip) : [...barTone(), barOpacity()];
     paint(screen, scene.full ? win : body, fill, fill[3] ?? 1);
   }
@@ -456,7 +482,9 @@ function drawWave() {
   ctx.clearRect(0, 0, width, height);
   const bottom = scene.edge === "bottom";
   // The bar's row just inside the line the crest stands on, device px of the screen.
-  const inside = bottom ? Math.round((at.box.y + at.box.height) * s) : Math.round(at.box.x * s) - 1;
+  const rim = glassEdge.rim;
+  const deep = rim ? rimDepth(s, true) : 0;
+  const inside = bottom ? Math.round((at.box.y + at.box.height) * s) + deep : Math.round(at.box.x * s) - 1 - deep;
   const start = Math.round((bottom ? at.box.x : at.box.y) * s);
   for (let i = 0; i < (bottom ? width : height); i++) {
     const h = crest.heightAt((i + 0.5) / s, span()) * s;
@@ -465,13 +493,18 @@ function drawWave() {
     const k = (Math.max(0, Math.min(screen.height - 1, sy)) * screen.width + Math.max(0, Math.min(screen.width - 1, sx))) * 4;
     const colour = `${screen.data[k]},${screen.data[k + 1]},${screen.data[k + 2]}`;
     const whole = Math.floor(h);
-    const paintRun = (from: number, run: number, alpha: number) => {
-      ctx.fillStyle = `rgba(${colour},${alpha})`;
+    const paintRun = (from: number, run: number, alpha: number, of = colour) => {
+      ctx.fillStyle = `rgba(${of},${alpha})`;
       if (bottom) ctx.fillRect(i, height - from - run, 1, run);
       else ctx.fillRect(from, i, run, 1);
     };
     if (whole > 0) paintRun(0, whole, 1);
     if (h > whole) paintRun(whole, 1, h - whole);
+    // The glass's hairline along its outline.
+    if (rim) {
+      const p = Math.min((bottom ? rim.width : rim.height) - 1, i) * (bottom ? 1 : rim.width) * 4;
+      for (let low = Math.max(0, Math.floor(h - 1)); low < h; low++) paintRun(low, 1, Math.min(low + 1, h) - Math.max(low, h - 1), `${rim.rgba[p]},${rim.rgba[p + 1]},${rim.rgba[p + 2]}`);
+    }
   }
   ctx.getImageData(0, 0, 1, 1);
 }
@@ -646,7 +679,7 @@ for (const s of SCENES) {
   };
   // The pointer rests on the panel's tile as the three open; it leaves for the panel half way into the drop.
   pointAt("panel");
-  await idle(40);
+  if (!s.quick) await idle(40);
   // The panel, the menu (or the chart panel) and the tip open on the same frame, and close on the same frame.
   void panel.openPanel(TALL, "drop-tile-panel");
   if (s.chart) void chart.openChartPanel(CHART);
@@ -670,8 +703,10 @@ for (const s of SCENES) {
   let turned: string[] = [];
   if (s.kind === "motion") {
     // The window preview and the media flyout, likewise: the pointer on the preview's tile, then off it to the preview.
+    pointAt(null);
+    if (s.quick) await idle(60);
     pointAt("preview");
-    await idle(40);
+    if (!s.quick) await idle(40);
     preview.hoverApp("drop-app", true);
     void flyout.toggleMediaFlyout("drop-tile-flyout");
     await sleep(600);

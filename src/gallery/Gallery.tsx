@@ -13,6 +13,7 @@ import { allWidgets } from "../widgets/registry";
 import { Button, lit, SOFT, unlit } from "./kit";
 import { PICTURE_WIDTH, deskTone, forgetDesktop, readDesktop } from "./pictures";
 import { AlertsPage, AppearancePage, clearAttentionDraft, IconsPage, PositionPage, SystemPage } from "./Settings";
+import { EffectsPage, EffectsReset } from "./Effects";
 import { PanelsPage, PanelsPreview, PanelsReset, seePanelPreview } from "./Panels";
 import { AddPage, PlacedPage, WidgetSearch, catchUpPreviews, clearShelf, seeGalleryBy, shelfScroll } from "./Widgets";
 import { onShellEvent } from "../native/shell-events";
@@ -23,7 +24,7 @@ export const GALLERY_TITLE = "WindowsBar Widgets";
 /** The node id of the scroll area the page shown lies in: each page's its own, as a page starts at its top. */
 export const pageScrollId = () => `gallery-scroll:${gallery.page}`;
 
-export type GalleryPage = "appearance" | "position" | "icons" | "alerts" | "panels" | "system" | "placed" | "add";
+export type GalleryPage = "appearance" | "effects" | "position" | "icons" | "alerts" | "panels" | "system" | "placed" | "add";
 
 /** `held`: the page waits unseen until it has scrolled where it was opened at (releasePage). `height`: its scroll area's. */
 const gallery = store({ page: "placed" as GalleryPage, held: false, height: 0 });
@@ -31,6 +32,7 @@ const gallery = store({ page: "placed" as GalleryPage, held: false, height: 0 })
 /** `scroll`: the page follows its scroll area (the rows of widgets in view). `aside`: a column of its own right of the scroll area, still as the page scrolls. */
 const PAGES: Record<GalleryPage, { title: string; glyph: number; View: () => VNode; count?: () => number; end?: () => VNode; scroll?: typeof shelfScroll; aside?: () => VNode }> = {
   appearance: { title: t("settings.appearance"), glyph: 0xe790, View: AppearancePage },
+  effects: { title: t("effects.title"), glyph: 0xe794, View: EffectsPage, end: () => <EffectsReset /> },
   position: { title: t("settings.position"), glyph: 0xe7f4, View: PositionPage },
   icons: { title: t("settings.iconsAndWindows"), glyph: 0xe8a7, View: IconsPage },
   alerts: { title: t("settings.alerts"), glyph: 0xea8f, View: AlertsPage },
@@ -45,7 +47,7 @@ const PAGES: Record<GalleryPage, { title: string; glyph: number; View: () => VNo
   },
   add: { title: t("gallery.add"), glyph: 0xe710, View: AddPage, count: () => allWidgets().length, end: () => <WidgetSearch />, scroll: shelfScroll },
 };
-const BAR_PAGES: GalleryPage[] = ["appearance", "position", "icons", "alerts", "panels", "system"];
+const BAR_PAGES: GalleryPage[] = ["appearance", "effects", "position", "icons", "alerts", "panels", "system"];
 const WIDGET_PAGES: GalleryPage[] = ["placed", "add"];
 
 /** The page whose scroll area is on screen, while it is. */

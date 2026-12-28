@@ -350,6 +350,6 @@ export function createDockPopup(
     frame: popup.frame,
     layer: popup.layer,
     surface: popup.surface,
-    shadow: popup.shadow,
+    dress: popup.dress,
   };
 }

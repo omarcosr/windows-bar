@@ -773,17 +773,30 @@ export function updateLook(change: (look: LookValues) => LookValues) {
   if (next !== now) writeLook(next);
 }
 
-/** Puts the look back as it is by default (as the bar); the panels keep their content. */
-export const resetLook = () => writeLook(defaultLook());
+/** The look's values the settings' Effects page sets, not the Panels page: the drop. Its resets and the panels' leave each other's alone. */
+export const DROP_KEYS = ["opening", "dropAmount", "dropSpeed"] as const satisfies readonly LookKey[];
 
-/** Whether the look differs from its defaults. */
-export const isLookCustomised = () => lookStoredForm(sharedLook()) !== undefined;
+/** `look` with the drop's values of `from`. */
+const withDrop = (look: LookValues, from: LookValues): LookValues => ({ ...look, opening: from.opening, dropAmount: from.dropAmount, dropSpeed: from.dropSpeed });
 
-/** Puts every panel's content and the look back as they are by default. */
+/** Puts the look back as it is by default (as the bar); the panels keep their content, the drop its values. */
+export const resetLook = () => writeLook(withDrop(defaultLook(), sharedLook()));
+
+/** Whether the look, the drop aside, differs from its defaults. */
+export const isLookCustomised = () => lookStoredForm(withDrop(sharedLook(), defaultLook())) !== undefined;
+
+/** Puts every panel's content and the look back as they are by default; the drop keeps its values. */
 export function resetPanels() {
-  config.panels = {};
+  const kept = lookStoredForm(withDrop(defaultLook(), sharedLook()));
+  config.panels = kept ? { [LOOK_KEY]: kept } : {};
   saveConfig();
 }
+
+/** Puts the drop's values back as they are by default, the rest as it is; saves. */
+export const resetDrop = () => writeLook(withDrop(sharedLook(), defaultLook()));
+
+/** Whether the drop's values differ from their defaults. */
+export const isDropCustomised = () => DROP_KEYS.some((key) => sharedLook()[key] !== LOOK[key].default);
 
 // ---------- opening the settings ----------
 
