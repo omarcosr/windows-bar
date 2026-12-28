@@ -12,7 +12,7 @@ import { actions, brightnessPoller, changeBrightness, micPoller, themePoller, to
 import { powerPoller } from "../services/power-mode";
 import { privacy, privacyPoller, type PrivacyUser } from "../services/privacy";
 import { quiet, quietPoller, setDnd } from "../services/quiet";
-import { devicesPoller, radios, radiosPoller, readRadiosOnce, setBluetooth, setWifi } from "../services/radios";
+import { devicesPoller, radios, radiosPoller, readNetworksOnce, readRadiosOnce, setBluetooth, setWifi } from "../services/radios";
 import { dockCovered, onDockCoveredChange } from "../services/poller";
 import { lock, openCast, openScreenSnip } from "../services/session";
 import { changeVolume, status, statusPoller, toggleMute } from "../services/status";
@@ -607,32 +607,38 @@ export const quickPanel: PanelSpec = {
  * What decides which of the first page's items this PC has (quickHardware) and how they are drawn, by
  * the reader that tells it: each read once, held for that read only (it reads at once, or its answer
  * lands whether held or not; the radios let go after their answer or a failure). The others (theme,
- * devices, privacy) change no item's presence.
+ * devices, privacy) change no item's presence. `networks`: the Wi-Fi page's list, as the WLAN
+ * service last saw it (no scan is asked for).
  */
-const READ_ONCE: Partial<Record<MainPoller, () => void>> = {
+const READ_ONCE: Partial<Record<MainPoller | "networks", () => void>> = {
   status: () => statusPoller.acquire()(),
   brightness: () => void (actions.brightnessSource === null && brightnessPoller.acquire()()),
   mic: () => micPoller.acquire()(),
   quiet: () => quietPoller.acquire()(),
   power: () => powerPoller.acquire()(),
   radios: readRadiosOnce,
+  networks: readNetworksOnce,
 };
-const readOnce = new Set<MainPoller>();
+const readOnce = new Set<MainPoller | "networks">();
+/** What the Wi-Fi page shows (quick-pages.tsx WifiContent), which the network tile opens Quick Settings on. */
+const WIFI_PAGE = ["status", "radios", "networks"] as const;
 
 /**
  * From the bar's start, with `widgets()` on it, again each time the config is saved (a tile added,
  * its click or Quick Settings' items changed) and once the dock is uncovered (pollers rest while it
- * is covered): while one opens Quick Settings, what its first page shows is read once, and for the
- * sound page its outputs and the apps playing when none was read yet (the lists stay), so its first
- * opening shows them from its first frame, as a reopening does. Returns the function that stops
- * following.
+ * is covered): while one opens Quick Settings, what its first page shows is read once, for the sound
+ * page its outputs and the apps playing when none was read yet, and for the Wi-Fi page what it shows
+ * (the lists stay), so its first opening shows them from its first frame, as a reopening does.
+ * Returns the function that stops following.
  */
 export function prepareQuick(widgets: () => readonly { type: string; config: { click?: unknown } }[]): () => void {
   const sync = () => {
     if (!quickRuntime.live || dockCovered()) return;
     const opens = widgets().filter((w) => panelOfWidget(w.type) === "quick" && w.config.click !== "windows" && w.config.click !== "mute");
     if (!opens.length) return;
-    for (const reader of mainPollers(mainLayout().picked)) {
+    const readers = new Set<MainPoller | "networks">(mainPollers(mainLayout().picked));
+    if (opens.some((w) => w.type === "hardware-network")) for (const reader of WIFI_PAGE) readers.add(reader);
+    for (const reader of readers) {
       if (readOnce.has(reader) || !READ_ONCE[reader]) continue;
       readOnce.add(reader);
       READ_ONCE[reader]!();

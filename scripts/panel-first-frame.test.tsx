@@ -261,12 +261,13 @@ test.if(own)("every panel comes on screen at the height it rests at: first openi
   // The status tile holds the status as long as it is on the bar.
   const { statusPoller } = await import("../src/services/status");
   statusPoller.acquire();
-  // The bar starts (main.tsx) behind a full-screen app, with no tile opening Home (its clock opens Windows' notification center) or the drives.
+  // The bar starts (main.tsx) behind a full-screen app, with no tile opening Home (its clock opens Windows' notification center) or the drives; the network tile opens Quick Settings on its Wi-Fi page.
   const { setDockCovered } = await import("../src/services/poller");
   setDockCovered(true);
   config.widgets = [
     { id: "status-1", type: "tray-status", config: {} },
     { id: "audio-1", type: "actions-audio-output", config: {} },
+    { id: "network-1", type: "hardware-network", config: {} },
     { id: "clock-1", type: "clock-weather", config: { click: "windows" } },
   ];
   prepareHome(() => config.widgets);

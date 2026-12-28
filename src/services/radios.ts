@@ -143,6 +143,11 @@ function refreshNetworks() {
   );
 }
 
+/** Reads the networks the WLAN service saw last once, asking for no scan: the list stays for whatever shows it next. */
+export function readNetworksOnce() {
+  refreshNetworks();
+}
+
 /**
  * Nearby networks while their page is open: read at once, a scan asked for, then read again after
  * every WLAN notification (scans ending, networks coming and going, connections, profiles, the radio).
