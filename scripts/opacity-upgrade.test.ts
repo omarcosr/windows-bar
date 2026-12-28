@@ -7,18 +7,20 @@ import { fileURLToPath } from "node:url";
 
 /**
  * The bar's opacity applies to every material now. A config of an earlier version keeps the bar it
- * drew: compared with the released rules (HEAD's theme.ts, glass/state.ts and the dock's choice of
- * background, run from a copy of HEAD) in every material, mode, acrylic and reserved space.
+ * drew: compared with the rules before that (RELEASED's theme.ts, glass/state.ts and the dock's choice
+ * of background, run from a copy of it) in every material, mode, acrylic and reserved space.
  */
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), "windowsbar-opacity-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** HEAD's sources beside this repo's node_modules. */
+/** The last commit whose bar drew its opacity only in some materials. */
+const RELEASED = "55e6fd4";
+/** Its sources beside this repo's node_modules. */
 const released = join(scratch, "released");
 mkdirSync(released);
-execSync(`git archive HEAD -o "${join(scratch, "head.tar")}" src package.json tsconfig.json`, { cwd: repo });
+execSync(`git archive ${RELEASED} -o "${join(scratch, "head.tar")}" src package.json tsconfig.json`, { cwd: repo });
 execSync(`tar -xf "${join(scratch, "head.tar")}" -C "${released}"`);
 symlinkSync(join(repo, "node_modules"), join(released, "node_modules"), "junction");
 

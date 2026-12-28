@@ -27,6 +27,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # scripts/opacity-upgrade.test.ts runs an earlier commit's sources.
+          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@v2
         with:

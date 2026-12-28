@@ -204,6 +204,9 @@ async function child() {
   mock.module("../src/native/win32", () => ({ ...win32, explorerTray: () => 0x10010 }));
   const prefs = await import("../src/services/taskbar-prefs");
   mock.module("../src/services/taskbar-prefs", () => ({ ...prefs, watchTaskbarPrefs: () => request("taskbar prefs", () => undefined) }));
+  // Home's tile reads the toasts through the notification listener, whose COM objects the walls answer with null.
+  const toasts = await import("../src/services/notifications");
+  mock.module("../src/services/notifications", () => ({ ...toasts, notificationsPoller: { acquire: () => () => {}, prime: () => () => {} } }));
   mock.module("../src/services/autostart", () => ({ migrateAutostart: async () => {}, readAutostart: async () => false, setAutostart: async () => {} }));
   mock.module("../src/services/updater", () => ({
     checkNow: async () => {},
