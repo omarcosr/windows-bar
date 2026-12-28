@@ -45,6 +45,9 @@ export type DockMode = "floating" | "full";
 
 export type DockAlign = "system" | "center" | "left";
 
+/** The bar's inner edge: a straight line, or one the pointer raises a liquid crest on (dock/wave-window.tsx). */
+export type BarEdge = "straight" | "wave";
+
 export type AutoHideAnimation = "slide" | "spring" | "fade" | "none";
 
 export type AttentionStyle = "windows" | "orange" | "custom";
@@ -163,6 +166,10 @@ export interface DockConfig {
   pearlClear: number;
   /** Pearl: strength of its colours, in % (0–100). */
   pearlColour: number;
+  /** The bar's inner edge (the top of a bottom bar). */
+  barEdge: BarEdge;
+  /** How high the pointer's crest rises over that edge, in logical px. */
+  waveHeight: number;
   /** The dock slides away when the pointer leaves and comes back at the screen edge; no space is reserved. */
   autoHide: boolean;
   /** How long the pointer stays at the screen edge before the hidden dock comes back, in ms. */
@@ -246,6 +253,8 @@ export const defaultConfig = (): DockConfig => ({
   ...glassPresets.crystal,
   pearlClear: 55,
   pearlColour: 60,
+  barEdge: "straight",
+  waveHeight: 12,
   autoHide: false,
   autoHideShowDelay: 0,
   autoHideHideDelay: 400,
@@ -541,6 +550,15 @@ export function followsAppColor() {
   // Pearl has colours of its own.
   return config.mode === "full" ? config.fullFollowsApp && !pearlBar() : config.stripFollowsApp;
 }
+
+export const WAVE_HEIGHT_MIN = 6;
+export const WAVE_HEIGHT_MAX = 24;
+
+/** The bar's inner edge is a wave: the pointer raises a crest on it (dock/wave-window.tsx). */
+export const waveBar = () => config.barEdge === "wave";
+
+/** How high that crest rises, in logical px, as set (WAVE_HEIGHT_MIN–MAX). */
+export const waveHeight = () => Math.max(WAVE_HEIGHT_MIN, Math.min(WAVE_HEIGHT_MAX, Math.round(Number(config.waveHeight) || 12)));
 
 export function newInstanceId(type: string) {
   return `${type}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;

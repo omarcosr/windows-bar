@@ -6,7 +6,7 @@ import { DockWindow } from "../native/dock-window";
 import { onPress } from "./hover-blocks";
 import { createDockPopup } from "./dock-popup";
 import { mayOpenOnHover, registerSurface, surfaceOpened } from "./on-screen";
-import { popupTheme, popupFrame, popupSurface } from "./popup";
+import { popupTheme, popupSurface } from "./popup";
 import { space, textSize } from "./look";
 import { dockVertical } from "../services/taskbar-prefs";
 import { mouseButtonDown } from "../native/win32";
@@ -67,9 +67,10 @@ function TipView() {
       visible={false}
       chrome="none"
       theme={theme}
-      style={popupFrame}
+      style={popup.frame()}
     >
-      <View id={SURFACE} onSize={popup.resized} style={popupSurface({ alignSelf: "start", shrink: 0, gap: space(3), padding }, { maxRadius: pill })}>
+      {popup.layer()}
+      <View id={SURFACE} onSize={popup.resized} style={{ ...popupSurface({ alignSelf: "start", shrink: 0, gap: space(3), padding }, { maxRadius: pill }), ...popup.surface() }}>
         {tip.lines.map((line, i) => (
           <Text key={i} size={size} color={i === 0 ? ui.text : ui.muted} style={{ whiteSpace: "nowrap" }}>
             {line}
@@ -114,7 +115,7 @@ function close() {
   stopRefresh();
   source = null;
   anchorRect = null;
-  if (popup.shown) popup.hide();
+  if (popup.shown) popup.leave();
 }
 
 /** Puts the tip away now (a click, a menu); it stays away until the pointer leaves that node. */

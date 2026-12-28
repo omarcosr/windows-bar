@@ -330,6 +330,9 @@
         "accentColor": "Color",
         "animation": "Animation",
         "speed": "Speed",
+        "opening": "Opening",
+        "dropAmount": "Drop stretch",
+        "dropSpeed": "Drop speed",
         "openOn": "Open",
         "maxHeight": "Maximum height"
       },
@@ -341,6 +344,7 @@
         "transparency": { "bar": "Like the bar", "custom": "Own" },
         "accent": { "windows": "Like Windows", "custom": "Own" },
         "animation": { "bar": "Like the bar", "smooth": "Smooth", "elastic": "Elastic", "none": "None" },
+        "opening": { "rise": "Rise", "drop": "Drop" },
         "openOn": { "click": "On click", "hover": "Also on hover" }
       }
     }
@@ -432,6 +436,11 @@
     "style": "Style",
     "floating": "Floating",
     "fullBar": "Full bar",
+    "edgeStraight": "Straight",
+    "edgeWave": "Wave",
+    "wave": "Wave",
+    "waveHeight": "Height",
+    "waveStill": "With animations off (in Windows, or the panels' animation set to None), the edge stays straight.",
     "height": "Height",
     "sameAsWindowsTaskbar": "Windows taskbar height",
     "corners": "Corners",

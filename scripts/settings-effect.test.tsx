@@ -3,16 +3,16 @@ import { toRaw } from "@tarve/core";
 import { ownProcess } from "./own-process";
 
 /**
- * Settings vs effect, over every material, mode, edge, reserved space, Windows transparency, the
- * glass's wallpaper and the panels' own springs: each control the bar's settings pages show either
- * changes what the bar draws for its key (the probe below, from the functions the bar draws with), or
+ * Settings vs effect, over every material, mode, straight or wavy edge, screen edge, reserved space,
+ * Windows transparency, the glass's wallpaper and the panels' own springs: each control the bar's
+ * settings pages show either changes what the bar draws for its key (the probe below, from the functions the bar draws with), or
  * is disabled with a reason; and a key whose control is hidden draws nothing different either. Keys
  * whose effect is the window's place or behaviour (alignment, auto-hide, previews…) have no probe.
  * It draws the settings pages: behind scripts/no-effects.ts, in a process of its own.
  */
 const own = ownProcess(import.meta.path, { walls: "walls", timeout: 900_000 });
 
-const { config, glassPresets, glassBar, lightBar, pearlBar, followsAppColor, reservesSpace } = own ? await import("../src/config") : ({} as never);
+const { config, glassPresets, glassBar, lightBar, pearlBar, followsAppColor, reservesSpace, waveHeight } = own ? await import("../src/config") : ({} as never);
 const Settings = own ? await import("../src/gallery/Settings") : ({} as never);
 const popup = own ? await import("../src/menu/popup") : ({} as never);
 const theme = own ? await import("../src/theme") : ({} as never);
@@ -25,6 +25,7 @@ const lights = own ? await import("../src/widgets/lights") : ({} as never);
 const attention = own ? await import("../src/widgets/builtin/apps/attention") : ({} as never);
 const motion = own ? await import("../src/motion") : ({} as never);
 const options = own ? await import("../src/panels/options") : ({} as never);
+const wave = own ? await import("../src/dock/wave-window") : ({} as never);
 const { taskbarPrefs } = own ? await import("../src/services/taskbar-prefs") : ({} as never);
 const { media } = own ? await import("../src/services/media") : ({} as never);
 
@@ -76,6 +77,7 @@ const PROBES: Record<string, () => unknown> = {
   attentionBorder: () => attention.attentionLook(),
   attentionPillLength: () => attention.attentionLook(),
   attentionMotion: () => attention.attentionMotion(true),
+  waveHeight: () => (wave.waveLive() ? waveHeight() : null),
 };
 
 /** Another value for each probed key, to try on a key whose control is hidden. */
@@ -110,6 +112,7 @@ const ALT: Record<string, (v: any) => unknown> = {
   attentionSpeed: (v) => (v > 1000 ? 400 : 1600),
   attentionBorder: (v) => (v === "thick" ? "none" : "thick"),
   attentionMotion: (v) => (v === "bounce" ? "none" : "bounce"),
+  waveHeight: (v) => (v > 12 ? 8 : 18),
 };
 
 interface Control {
@@ -160,14 +163,14 @@ test.if(own)("every control shown changes what the bar draws, or is disabled wit
   const failures: string[] = [];
   media.active = true;
   for (const material of MATERIALS)
-    for (const mode of ["floating", "full"] as const)
+    for (const [mode, barEdge] of [["floating", "straight"], ["floating", "wave"], ["full", "straight"], ["full", "wave"]] as const)
       for (const edge of ["bottom", "left"] as const)
         for (const reserveSpace of [true, false])
           for (const transparency of [true, false])
             for (const glassWallpaper of [true, false])
               for (const panelsElastic of [false, true]) {
-                const scene = `${material}/${mode}/${edge}/${reserveSpace ? "reserve" : "overApps"}/${transparency ? "transp" : "opaque"}/${glassWallpaper ? "wall" : "nowall"}${panelsElastic ? "/panelsElastic" : ""}`;
-                const base = { ...(material in glassPresets ? glassPresets[material as keyof typeof glassPresets] : {}), material, mode, reserveSpace, glassWallpaper, autoHide: false, hideNativeTaskbar: true, attentionStyle: "custom", motion: "smooth", panels: panelsElastic ? { [options.LOOK_KEY]: { animation: "elastic" } } : {} };
+                const scene = `${material}/${mode}${barEdge === "wave" ? "/wave" : ""}/${edge}/${reserveSpace ? "reserve" : "overApps"}/${transparency ? "transp" : "opaque"}/${glassWallpaper ? "wall" : "nowall"}${panelsElastic ? "/panelsElastic" : ""}`;
+                const base = { ...(material in glassPresets ? glassPresets[material as keyof typeof glassPresets] : {}), material, mode, barEdge, reserveSpace, glassWallpaper, autoHide: false, hideNativeTaskbar: true, attentionStyle: "custom", motion: "smooth", panels: panelsElastic ? { [options.LOOK_KEY]: { animation: "elastic" } } : {} };
                 Object.assign(config, base);
                 Object.assign(taskbarPrefs, { edge, transparency, height: 48 });
                 const start = snapshot();

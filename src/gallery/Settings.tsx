@@ -1,10 +1,11 @@
 import { asOnBar } from "../widgets/form";
 import { Column, Image, Input, Pressable, Row, Text, View, store, type Child } from "@tarve/core";
-import { attentionPresets, config, defaultConfig, followsAppColor, glassBar, glassOwnPicture, glassPresets, lightBar, pearlBar, reservesSpace, saveConfig, type BarMaterial, type BlockHover, type DockConfig, type DockMode } from "../config";
+import { WAVE_HEIGHT_MAX, WAVE_HEIGHT_MIN, attentionPresets, config, defaultConfig, followsAppColor, glassBar, glassOwnPicture, glassPresets, lightBar, pearlBar, reservesSpace, saveConfig, waveBar, waveHeight, type BarEdge, type BarMaterial, type BlockHover, type DockConfig, type DockMode } from "../config";
 import { languagePending, restartApp, t } from "../i18n";
 import { formatDate, formatTime } from "../native/locale-format";
 import { readAutostart, setAutostart } from "../services/autostart";
 import { turnInto } from "../glass/cover";
+import { waveLive } from "../dock/wave-window";
 import { iconFor } from "../services/icons";
 import { dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
 import { barOpacity, barOpacityTop, readableBarOpacity } from "../menu/popup";
@@ -78,8 +79,8 @@ function AppIcon(props: { icon: ReturnType<typeof iconFor>; size: number }) {
 
 // ---------- appearance ----------
 
-/** An option shown as the bar would look with it. */
-function PictureOption(props: { label: string; on: boolean; width: number; material: BarMaterial; full?: boolean; onClick: () => void }) {
+/** An option shown as the bar would look with it; `wave`: with the crest the pointer raises on its edge. */
+function PictureOption(props: { label: string; on: boolean; width: number; material: BarMaterial; full?: boolean; wave?: boolean; onClick: () => void }) {
   const icons = appIcons(4, 16);
   const accent = taskbarPrefs.accent;
   return (
@@ -90,7 +91,7 @@ function PictureOption(props: { label: string; on: boolean; width: number; mater
           width={props.width}
           height={92}
           material={props.material}
-          bar={{ width: icons.length * 22 + 18, height: 26, bottom: props.full ? 0 : 9, radius: 9, full: props.full }}
+          bar={{ width: icons.length * 22 + 18, height: 26, bottom: props.full ? 0 : 9, radius: 9, full: props.full, wave: props.wave }}
         >
           <Row style={{ gap: 6 }}>
             {icons.map(({ exe, icon }) => (
@@ -109,6 +110,10 @@ function PictureOption(props: { label: string; on: boolean; width: number; mater
 const MODES: { value: DockMode; label: string }[] = [
   { value: "floating", label: t("settings.floating") },
   { value: "full", label: t("settings.fullBar") },
+];
+const EDGES: { value: BarEdge; label: string }[] = [
+  { value: "straight", label: t("settings.edgeStraight") },
+  { value: "wave", label: t("settings.edgeWave") },
 ];
 const MATERIALS: { value: BarMaterial; label: string }[] = [
   { value: "default", label: t("settings.materialDefault") },
@@ -145,6 +150,26 @@ export function AppearancePage() {
           <PictureOption key={m.value} label={m.label} on={config.mode === m.value} width={400} material={config.material} full={m.value === "full"} onClick={() => setMode(m.value)} />
         ))}
       </Row>
+      <Row style={{ gap: 10 }}>
+        {EDGES.map((e) => (
+          <PictureOption key={e.value} label={e.label} on={config.barEdge === e.value} width={400} material={config.material} full={!floating} wave={e.value === "wave"} onClick={() => set("barEdge", e.value)} />
+        ))}
+      </Row>
+      {waveBar() ? (
+        <Card title={t("settings.wave")}>
+          <RangeSetting
+            label={t("settings.waveHeight")}
+            description={waveLive() ? undefined : t("settings.waveStill")}
+            disabled={!waveLive()}
+            value={waveHeight()}
+            min={WAVE_HEIGHT_MIN}
+            max={WAVE_HEIGHT_MAX}
+            step={1}
+            unit=" px"
+            onChange={(v) => set("waveHeight", Math.round(v))}
+          />
+        </Card>
+      ) : null}
       {[MATERIALS.slice(0, 4), MATERIALS.slice(4)].map((row, i) => (
         <Row key={i} style={{ gap: 10 }}>
           {row.map((m) => (

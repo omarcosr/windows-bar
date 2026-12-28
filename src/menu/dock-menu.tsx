@@ -17,7 +17,7 @@ import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
 import { createDockPopup } from "./dock-popup";
 import { raiseDragGhost } from "./drag-ghost";
-import { popupTheme, popupFrame, popupHover, popupSurface } from "./popup";
+import { popupTheme, popupHover, popupSurface } from "./popup";
 import { corner, space, textSize, textWidth } from "./look";
 import { registerSurface, surfaceOpened } from "./on-screen";
 import { menuChose, onInput, onPress } from "./hover-blocks";
@@ -87,7 +87,8 @@ const ROW_HEIGHT = 36;
 const PANEL_ID = "menu-panel";
 
 /** `scale`: the menu's monitor's, which the grid's icons are drawn at; `shielded`: the last press began on DismissShield. */
-const menu = store({ spec: null as DockMenuSpec | null, scale: 1, shielded: false });
+/** `leaving`: the menu just closed, drawn on while it goes back into the bar (a drop's close: createPopup.leave). */
+const menu = store({ spec: null as DockMenuSpec | null, leaving: null as DockMenuSpec | null, scale: 1, shielded: false });
 
 /** Beside the dock where the pointer was, on the monitor under it. */
 const popup = createDockPopup(PANEL_ID, { fallback: 80 });
@@ -303,7 +304,7 @@ export function GridPanel(props: { items: DockMenuItem[]; iconSize?: number }) {
   const rows: DockMenuItem[][] = [];
   for (let i = 0; i < props.items.length; i += GRID.columns) rows.push(props.items.slice(i, i + GRID.columns));
   return (
-    <Column style={popupSurface({ padding, gap })}>
+    <Column style={{ ...popupSurface({ padding, gap }), ...popup.shadow() }}>
       {rows.map((row, i) => (
         <Row key={i} style={{ gap }}>
           {row.map((item, j) => (
@@ -316,7 +317,7 @@ export function GridPanel(props: { items: DockMenuItem[]; iconSize?: number }) {
 }
 
 function MenuView() {
-  const spec = menu.spec;
+  const spec = menu.spec ?? menu.leaving;
   const width = textWidth(PANEL_WIDTH);
   return (
     <Window
@@ -331,19 +332,23 @@ function MenuView() {
       visible={false}
       chrome="none"
       theme={popupTheme()}
-      style={popupFrame}
+      style={popup.frame()}
     >
+      {popup.layer()}
       <View style={{ width, shrink: 0, align: "start", justify: "start" }}>
-        <View id={PANEL_ID} onSize={popup.resized} style={{ shrink: 0 }}>
+        <View id={PANEL_ID} onSize={popup.resized} style={{ shrink: 0, ...popup.surface(false) }}>
           {spec?.grid ? (
             <GridPanel items={spec.sections.flat()} iconSize={spec.gridIconSize} />
           ) : spec ? (
             <Column
-              style={popupSurface({
-                // A bare list of commands is as wide as its longest one, like Windows' own menus.
-                ...(spec.title ? { width } : { minWidth: textWidth(200), maxWidth: width }),
-                padding: space(5),
-              })}
+              style={{
+                ...popupSurface({
+                  // A bare list of commands is as wide as its longest one, like Windows' own menus.
+                  ...(spec.title ? { width } : { minWidth: textWidth(200), maxWidth: width }),
+                  padding: space(5),
+                }),
+                ...popup.shadow(),
+              }}
             >
               {spec.title ? (
                 <Row style={{ align: "center", gap: 12, padding: { left: 11, right: 11, top: space(8), bottom: space(8) } }}>
@@ -537,7 +542,10 @@ export function showDockMenu(spec: DockMenuSpec, options: { activate?: boolean; 
   const ticket = ++opening;
   pending = true;
   leaveGridCell();
+  // A menu going back into the bar goes at once for another one: it never shows the next one's items.
+  if (menu.leaving && menu.leaving.id !== spec.id) popup.hide();
   menu.spec = spec;
+  menu.leaving = null;
   surfaceChanged();
   void (async () => {
     const still = () => ticket === opening;
@@ -652,7 +660,10 @@ export function closeDockMenu() {
   menuAnchor = null;
   if (!menu.spec) return;
   leaveGridCell();
+  menu.leaving = menu.spec;
   menu.spec = null;
-  popup.hide();
+  popup.leave(() => {
+    menu.leaving = null;
+  });
   surfaceChanged();
 }

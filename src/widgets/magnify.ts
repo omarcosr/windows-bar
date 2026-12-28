@@ -1,7 +1,7 @@
 import { store, type Style } from "@tarve/core";
 import { config, reservesSpace, type WidgetInstance } from "../config";
 import { dockEdge, dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
-import { elastic, motionMs, springOf } from "../motion";
+import { bounce, elastic, motionMs, springOf } from "../motion";
 import { devicePx, ui } from "../theme";
 import { systemScale } from "../native/shell-icon";
 import { cursorPos, topWindowAt } from "../native/win32";
@@ -98,6 +98,11 @@ const WAVE_RANGE = 1.9;
 
 function speed() {
   return motionMs(Math.max(0, Math.min(600, Number(config.hoverSpeed ?? 170))));
+}
+
+/** The crest of the bar's wavy edge (dock/wave.ts) as the icons' wave: its half-width, and how long it takes to rise (ms) and how far it overshoots then. */
+export function waveCrest(slot = ui.app.slot) {
+  return { reach: WAVE_RANGE * slot, rise: elastic() ? SPRING_MS : Math.max(60, speed() * 1.3), bounce: elastic() ? bounce() : 0 };
 }
 
 /** Peak scale: from the intensity slider, but never taller than the window can show. */

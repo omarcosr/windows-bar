@@ -17,12 +17,14 @@ const delayOf = (ms: unknown) => Math.max(0, Number(ms) || 0);
 
 let cloakTimer: ReturnType<typeof setTimeout> | undefined;
 
+/** How long the bar takes to go or come back (Dock.tsx, its root's transition). */
+export const autoHideMs = () => (config.autoHideAnimation === "none" ? 0 : motionMs(delayOf(config.autoHideDuration)));
+
 function hide(dock: DockWindow) {
   dockUi.autoHidden = true;
   clearTimeout(cloakTimer);
   // Once the animation has run the window is cloaked: not drawn and the pointer goes through it.
-  const ms = config.autoHideAnimation === "none" ? 0 : motionMs(delayOf(config.autoHideDuration));
-  cloakTimer = setTimeout(() => dockUi.autoHidden && dock.setAutoHidden(true), ms);
+  cloakTimer = setTimeout(() => dockUi.autoHidden && dock.setAutoHidden(true), autoHideMs());
 }
 
 function show(dock: DockWindow) {

@@ -9,7 +9,7 @@ import { FluentGlyph } from "./dock-menu";
 import { createDockPopup } from "./dock-popup";
 import { hideTip } from "./hover-tip";
 import { registerSurface, surfaceOpened } from "./on-screen";
-import { popupTheme, popupFrame, popupSurface } from "./popup";
+import { popupTheme, popupSurface } from "./popup";
 import { accent, corner, space, textSize, textWidth, withAlpha } from "./look";
 import { formatDate, formatDayMonth, formatNumber, formatTime, formatWeekday } from "../native/locale-format";
 
@@ -675,13 +675,16 @@ export function ChartPanel() {
     <View
       id={SURFACE}
       onSize={popup.resized}
-      style={popupSurface({
-        alignSelf: "start",
-        shrink: 0,
-        width: panelWidth(),
-        gap: space(12),
-        padding: space(PAD),
-      })}
+      style={{
+        ...popupSurface({
+          alignSelf: "start",
+          shrink: 0,
+          width: panelWidth(),
+          gap: space(12),
+          padding: space(PAD),
+        }),
+        ...popup.surface(),
+      }}
     >
       <Header data={series()} />
       <Row style={{ gap: 2, wrap: true }}>
@@ -712,8 +715,9 @@ function FlyoutView() {
       visible={false}
       chrome="none"
       theme={popupTheme()}
-      style={popupFrame}
+      style={popup.frame()}
     >
+      {popup.layer()}
       <ChartPanel />
     </Window>
   );
@@ -739,7 +743,7 @@ export function closeChartPanel() {
   opening++;
   if (!popup.shown) return;
   panel.key = "";
-  popup.hide();
+  popup.leave();
   surfaceChanged();
 }
 

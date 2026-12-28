@@ -12,6 +12,8 @@ export interface LifeWindow {
   close(done: () => void): void;
   /** Another panel is to take its place (another one, or from another tile): settles once it may go in, where it comes in as the one shown goes, unless `still()` turned false meanwhile. */
   swap(still: () => boolean): Promise<void>;
+  /** Whether the pointer is on its way to it from its tile, where that way is longer than the grace was made for (the bar's wave); none: never. */
+  onWay?(): boolean;
 }
 
 /** How long the pointer rests on a tile before its panel opens on hover, as the media flyout's. */
@@ -185,14 +187,22 @@ export function panelLife<P extends LifePanel, O>(fx: {
     fx.changed(true, true);
   }
 
-  /** The pointer left a tile or the panel: one opened on hover goes a moment later unless it comes back to either. */
+  /** The pointer left a tile or the panel: one opened on hover goes a moment later unless it comes back to either; still on its way from the tile, it gets that moment once more. */
   function left() {
     stopLeave();
     if (!floating || !fx.window.shown || hovered || over) return;
-    leave = fx.schedule(() => {
+    let again = true;
+    const ends = () => {
       leave = undefined;
-      if (floating && !hovered && !over) void close();
-    }, LEAVE_MS);
+      if (!floating || hovered || over) return;
+      if (again && fx.window.onWay?.()) {
+        again = false;
+        leave = fx.schedule(ends, LEAVE_MS);
+        return;
+      }
+      void close();
+    };
+    leave = fx.schedule(ends, LEAVE_MS);
   }
 
   return {

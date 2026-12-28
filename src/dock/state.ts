@@ -17,6 +17,9 @@ export const dockUi = store({
   autoHidden: false,
 });
 
+/** How long the dock's first appearance rises in, ms (Dock.tsx). */
+export const ENTRANCE_MS = 260;
+
 /** The Start button and the apps, in the dock's view. */
 export const DOCK_GROUP = "dock-group";
 /** How far the dock is from its place, in logical px, and how long it takes there (glass/cover.tsx). */

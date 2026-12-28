@@ -11,8 +11,8 @@ import { cursorPos, mouseButtonDown } from "../native/win32";
 import { dockVertical, onTaskbarPrefsChange } from "../services/taskbar-prefs";
 import { mayOpenOnHover, registerSurface, surfaceOpened } from "./on-screen";
 import { heldRests } from "./hover-blocks";
-import { createDockPopup } from "./dock-popup";
-import { popupTheme, popupFrame, popupSurface } from "./popup";
+import { createDockPopup, leaveAfter } from "./dock-popup";
+import { popupTheme, popupSurface } from "./popup";
 import { space } from "./look";
 
 /**
@@ -59,8 +59,9 @@ function PeekView() {
       visible={false}
       chrome="none"
       theme={popupTheme()}
-      style={popupFrame}
+      style={popup.frame()}
     >
+      {popup.layer()}
       <View
         id={SURFACE}
         onPointerMove={() => {
@@ -73,11 +74,7 @@ function PeekView() {
           scheduleLeave();
         }}
         onSize={popup.resized}
-        style={popupSurface({
-          alignSelf: "start",
-          shrink: 0,
-          padding: space(6),
-        })}
+        style={{ ...popupSurface({ alignSelf: "start", shrink: 0, padding: space(6) }), ...popup.surface() }}
       >
         {widget && WidgetView ? <WidgetView state={widget.state} ctx={widget.ctx} preview={false} /> : null}
       </View>
@@ -111,7 +108,7 @@ export function holdPeek(why: keyof typeof held, on: boolean) {
   if (on) {
     overPeek = false;
     if (popup.shown) {
-      popup.hide();
+      popup.leave();
       surfaceChanged();
     }
   } else if (hovered && !rests.spent(hovered)) {
@@ -134,9 +131,7 @@ async function open(id: string) {
 function scheduleLeave() {
   clearTimeout(leaveTimer);
   // The moment covers the gap between the dock and the peek.
-  leaveTimer = setTimeout(() => {
-    if (!hovered && !overPeek) hidePeek();
-  }, 250);
+  leaveAfter(250, () => !!hovered || overPeek, popup.onWay, hidePeek, (timer) => (leaveTimer = timer));
 }
 
 /**
@@ -182,7 +177,7 @@ export function hidePeek() {
   if (hovered) rests.hold(hovered);
   overPeek = false;
   if (!popup.shown) return;
-  popup.hide();
+  popup.leave();
   surfaceChanged();
 }
 

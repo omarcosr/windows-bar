@@ -4,8 +4,10 @@ import { Window } from "../window";
 import { config } from "../config";
 import { FluentGlyph } from "./dock-menu";
 import { mayOpenOnHover, registerSurface, surfaceOpened } from "./on-screen";
-import { monitorAt } from "./dock-popup";
-import { popupTheme, MARGIN, createPopup, popupFrame, popupHover, popupSurface } from "./popup";
+import { leaveAfter, monitorAt, wavePast } from "./dock-popup";
+import type { DropHost } from "./drop";
+import type { Box } from "./drop-shape";
+import { popupTheme, MARGIN, createPopup, popupHover, popupSurface } from "./popup";
 import { corner, space, textSize, textWidth } from "./look";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
@@ -139,14 +141,38 @@ const preview = store({
   tip: { hwnd: 0, button: null as number | null },
   /** The preview's monitor's scale, which the toolbar's icons are drawn at. */
   scale: 1,
+  /** The preview just closed, drawn on while it goes back into the bar (a drop's close: createPopup.leave). */
+  leaving: null as { key: string; only: number } | null,
 });
 
-const popup = createPopup();
+/** How far the preview's content has faded in and where its surface shows, which the live thumbnails DWM draws over it follow (a drop's opening: createPopup). */
+let thumbsShown = 1;
+let thumbsMoved: Parameters<NonNullable<DropHost["content"]>>[1] = null;
+const popup = createPopup({
+  content: (shown, moved) => {
+    if (shown === thumbsShown && !moved && !thumbsMoved) return;
+    thumbsShown = shown;
+    thumbsMoved = moved;
+    for (const t of thumbs) ifAlive(t.source, () => t.thumb.update({ opacity: shown, ...(t.rect ? { rect: rectNow(t.rect) } : {}) }));
+  },
+});
+/** Where a thumbnail laid at `rect` (window px, its card's place at rest) shows now. */
+function rectNow(rect: Box): Box {
+  let { x, y, width, height } = rect;
+  if (thumbsMoved) {
+    const { from, to } = thumbsMoved;
+    const kx = to.width / from.width;
+    const ky = to.height / from.height;
+    [x, y, width, height] = [to.x + (x - from.x) * kx, to.y + (y - from.y) * ky, width * kx, height * ky];
+  }
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(x + width) - Math.round(x), height: Math.round(y + height) - Math.round(y) };
+}
 let handle: AppHandle | undefined;
 /** The window in front before a click opened the list: it gets the keyboard back when the list goes. */
 let beforeList: HWND | null = null;
 let hwnd: HWND | null = null;
-let thumbs: { source: HWND; thumb: WindowThumbnail }[] = [];
+/** `rect`: where it was last laid, window px, unrounded. */
+let thumbs: { source: HWND; thumb: WindowThumbnail; rect?: Box }[] = [];
 /** Thumbnails registered ahead for the app about to take over the shown preview (see stage). */
 let staged: { source: HWND; thumb: WindowThumbnail }[] = [];
 let showTimer: ReturnType<typeof setTimeout> | undefined;
@@ -419,8 +445,9 @@ function ListRow(props: { hwnd: HWND; title: string; exe: string }) {
 }
 
 function PreviewView() {
-  const app = desktop.apps.find((a) => a.key === preview.key);
-  const windows = windowsOf(preview.key, preview.only);
+  const { key, only } = preview.key ? preview : (preview.leaving ?? preview);
+  const app = desktop.apps.find((a) => a.key === key);
+  const windows = windowsOf(key, only);
   const { pad, gap, card } = spacing();
   return (
     <Window
@@ -436,18 +463,22 @@ function PreviewView() {
       visible={false}
       chrome="none"
       theme={popupTheme()}
-      style={popupFrame}
+      style={popup.frame()}
     >
+      {popup.layer()}
       <View
         onPointerMove={checkPointer}
         onPointerLeave={checkPointer}
         onSize={() => layout()}
-        style={popupSurface({
-          alignSelf: "start",
-          direction: preview.list ? "column" : "row",
-          gap: preview.list ? 2 : gap,
-          padding: pad,
-        })}
+        style={{
+          ...popupSurface({
+            alignSelf: "start",
+            direction: preview.list ? "column" : "row",
+            gap: preview.list ? 2 : gap,
+            padding: pad,
+          }),
+          ...popup.surface(),
+        }}
       >
         {app
           ? windows.map((w, i) =>
@@ -469,6 +500,8 @@ const pointerInsidePreview = () => shown && popup.pointerOver();
 let retired: typeof thumbs = [];
 /** Bumped by each layout and by hiding: one waiting for its frame then does nothing. */
 let landing = 0;
+/** The thumbnails as last laid, and the room past the window's margin they were laid for (createPopup reach), which an opening sets. */
+let landed: { again: () => void; reach: string } | null = null;
 
 function clearThumbs() {
   if (shown) retired.push(...thumbs);
@@ -563,15 +596,19 @@ function layout() {
     (list ? (BORDER + s.pad) * 2 + windows.length * s.row + 2 * (windows.length - 1) : cardHeight() + (BORDER + s.pad) * 2) * scale,
   );
   // Centred on the app's icon (anchorX, see centerOf), as the taskbar does, wherever on the icon the pointer was.
-  const { x, y } = DockWindow.placePopup(width, height, gap, area, anchorX, 80);
+  const { x, y } = DockWindow.placePopup(width, height, gap, area, anchorX, 80, wavePast());
   const land = () => {
     const bounds = `${x},${y},${width},${height}`;
     if (bounds !== placed) {
       placed = bounds;
+      popup.anchor(anchorX);
       popup.place({ x, y, width, height }, scale);
     }
+    // The surface lies past the window's margin, and past the room a drop reaches towards the bar.
+    const reach = popup.reach();
+    landed = { again: land, reach: `${reach.left},${reach.top}` };
 
-    let left = (MARGIN + BORDER + s.pad + s.card) * scale;
+    let left = (MARGIN + BORDER + s.pad + s.card) * scale + reach.left;
     sources.forEach((source, i) => {
       const t = thumbs.find((t) => t.source === source);
       const shape = shapes.get(source);
@@ -582,14 +619,16 @@ function layout() {
         const w = (shape.width || boxW) * fit;
         const h = (shape.height || boxH) * fit;
         const x0 = left + (boxW - w) / 2;
-        const y0 = (MARGIN + BORDER + s.pad + s.card + HEADER + s.card) * scale + (boxH - h) / 2;
+        const y0 = (MARGIN + BORDER + s.pad + s.card + HEADER + s.card) * scale + reach.top + (boxH - h) / 2;
         const c = shape.crop;
-        const rect = { x: Math.round(x0), y: Math.round(y0), width: Math.round(x0 + w) - Math.round(x0), height: Math.round(y0 + h) - Math.round(y0) };
+        t.rect = { x: x0, y: y0, width: w, height: h };
+        const rect = rectNow(t.rect);
         ifAlive(source, () =>
           t.thumb.update({
             rect,
             source: c ? { x: c.left, y: c.top, width: c.right - c.left, height: c.bottom - c.top } : null,
             visible: !list,
+            ...(thumbsShown < 1 ? { opacity: thumbsShown } : {}),
           }),
         );
       }
@@ -615,9 +654,13 @@ function checkPointer() {
   clearTimeout(leaveTimer);
   // DWM transitions can invalidate hover events without the physical pointer leaving.
   if (!preview.key || pinned || hoveredKey || pointerInsidePreview()) return;
-  leaveTimer = setTimeout(() => {
-    if (!hoveredKey && !pointerInsidePreview()) hidePreview(true);
-  }, 300);
+  leaveAfter(
+    300,
+    () => !!hoveredKey || pointerInsidePreview(),
+    () => wavePast() > 0 && popup.pointerBetween(),
+    () => hidePreview(true),
+    (timer) => (leaveTimer = timer),
+  );
 }
 
 /**
@@ -685,6 +728,7 @@ async function prepare(key: string, only: number, still: () => boolean): Promise
   if (preview.key !== key || preview.only !== only) clearThumbs();
   preview.key = key;
   preview.only = only;
+  preview.leaving = null;
   layout();
   return true;
 }
@@ -694,6 +738,8 @@ function reveal() {
   if (!preview.key || !handle) return;
   // activation="never": shown without taking the foreground, as the taskbar shows its thumbnails.
   popup.show();
+  const reach = popup.reach();
+  if (landed && landed.reach !== `${reach.left},${reach.top}`) landed.again();
   surfaceOpened("preview");
   if (shown) return;
   shown = true;
@@ -793,15 +839,19 @@ export function hidePreview(now = false) {
   pinned = false;
   if (!preview.key) return;
   shown = false;
+  preview.leaving = { key: preview.key, only: preview.only };
   preview.key = "";
   preview.only = 0;
   clearTimeout(leaveTimer);
   landing++;
-  clearThumbs();
   clearRetired();
   for (const t of staged) t.thumb.dispose();
   staged = [];
-  popup.hide();
+  // The live thumbnails fade out with the cards while it goes back into the bar, and go with it.
+  popup.leave(() => {
+    clearThumbs();
+    preview.leaving = null;
+  });
   surfaceChanged();
 }
 

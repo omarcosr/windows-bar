@@ -2,13 +2,15 @@ import { darkTheme, lightTheme, viewport, type AppHandle, type Style } from "@ta
 import { config, glassBar, glassOwnPicture, pearlBar, reservesSpace } from "../config";
 import { toned } from "../glass/crystal";
 import { glassOf, glassUi } from "../glass/state";
-import { cloak } from "../native/dock-window";
+import { DockWindow, cloak } from "../native/dock-window";
 import { forgetPointerOnLeave } from "../native/pointer-return";
 import { watchPresses } from "./hover-blocks";
 import { lookNow } from "./look";
-import { cursorPos, setNoActivate, setWindowShape, windowRect, type HWND, type Rect } from "../native/win32";
+import { activateWindow, cursorPos, foregroundWindow, isMinimized, isWindowVisible, setClickThrough, setNoActivate, setWindowShape, windowRect, type HWND, type Rect } from "../native/win32";
 import { springLeft } from "../motion";
 import { surfaceLook, type SurfaceLook } from "../panels/options";
+import { createDrop, dropView, type DropHost } from "./drop";
+import { dropsNow } from "./drop-shape";
 import { dockEdge, taskbarPrefs } from "../services/taskbar-prefs";
 import { acrylicTop, barRgb, legibleFloor, lightMaterial, onWhite, setSeeThrough } from "../theme";
 import { setDarkCards, setPaper, type PaperTone } from "../widgets/form";
@@ -135,15 +137,31 @@ export function popupSurface(style: SurfaceStyle, options: { look?: SurfaceLook;
   const look = options.look ?? lookNow();
   const white = onWhite();
   const { background } = seeThrough(look, white);
-  const shape: Style = { fontFamily: POPUP_FONT, ...style, radius: Math.min(look.radius, options.maxRadius ?? Infinity), borderWidth: 1, background };
+  return { fontFamily: POPUP_FONT, ...style, radius: Math.min(look.radius, options.maxRadius ?? Infinity), borderWidth: 1, background, ...surfaceEdge(white) };
+}
+
+/** The bar's edge and shadow on a surface (`white`: on a light bar). */
+function surfaceEdge(white: boolean): { borderColor: string; boxShadow: string } {
   if (pearlBar())
     return {
-      ...shape,
       borderColor: white ? "linear-gradient(180deg, #ffffff, rgba(120,134,180,0.45))" : "rgba(222,226,240,0.17)",
       boxShadow: white ? "0 2px 7px rgba(24,32,66,0.34)" : "0 2px 6px rgba(0,0,0,0.45)",
     };
-  if (lightMaterial()) return { ...shape, borderColor: "linear-gradient(180deg, rgba(255,255,255,0.95), rgba(22,26,43,0.16))", boxShadow: "0 2px 6px rgba(16,20,36,0.26)" };
-  return { ...shape, borderColor: "linear-gradient(180deg, rgba(255,255,255,0.2), rgba(255,255,255,0.07))", boxShadow: "0 2px 6px rgba(0,0,0,0.4)" };
+  if (lightMaterial()) return { borderColor: "linear-gradient(180deg, rgba(255,255,255,0.95), rgba(22,26,43,0.16))", boxShadow: "0 2px 6px rgba(16,20,36,0.26)" };
+  return { borderColor: "linear-gradient(180deg, rgba(255,255,255,0.2), rgba(255,255,255,0.07))", boxShadow: "0 2px 6px rgba(0,0,0,0.4)" };
+}
+
+/** A surface's shadow, as popupSurface draws it, in the form a style bound to a signal takes (its CSS text is read only as the view renders). */
+export function surfaceShadow() {
+  const [x, y, blur, color] = surfaceEdge(onWhite()).boxShadow.split(" ");
+  return [{ x: parseFloat(x!), y: parseFloat(y!), blur: parseFloat(blur!), color: color! }];
+}
+
+/** A surface's fill, its opacity and its edge in `look`, as popupSurface draws them, without touching the inks: what a drop's silhouette is painted with (drop.tsx). */
+export function surfacePaint(look: SurfaceLook) {
+  const white = onWhite();
+  const fill = surfaceFill(look, white);
+  return { background: fill.background, alpha: fill.alpha, border: surfaceEdge(white).borderColor };
 }
 
 /**
@@ -217,14 +235,16 @@ const CLOSE_SLIDE = 6;
  * How a popup's window opens and closes now, in the look's motion and speed (panels/options.ts):
  * "none" at once; "elastic" springing out of the bar; "smooth" fading and sliding where the popup asks
  * for it (`fade`: a panel's) or the bar's own "Fade in" is on (config.fadePopups), else at once. The
- * durations are the look's speed's (ms).
+ * durations are the look's speed's (ms). `drops`: the look opens them as drops of the bar instead (drop.tsx).
  */
 export function popupMotion(fade = false) {
   const look = surfaceLook();
   const springs = look.motion === "elastic";
   const moves = look.motion !== "none" && (springs || fade || config.fadePopups) && !viewport().reducedMotion;
   const ms = (n: number) => n / look.speed;
-  return { moves, springs, fade: ms(FADE_MS), spring: ms(SPRING_MS), settle: ms(springs ? SETTLE_MS : FADE_MS), close: ms(CLOSE_MS) };
+  // The drop: every popup beside the bar, whatever it asks, wherever things move.
+  const drops = dropsNow(look, viewport().reducedMotion);
+  return { moves, springs, drops, fade: ms(FADE_MS), spring: ms(SPRING_MS), settle: ms(springs ? SETTLE_MS : FADE_MS), close: ms(CLOSE_MS) };
 }
 
 interface Box {
@@ -250,9 +270,11 @@ export const popupsOnScreen = () => [...onScreen.values()];
  * closes in the look's motion (popupMotion; `fade`: it fades also without config.fadePopups), coming
  * out of the bar. It has its whole size from the first frame: drawing it again at each step held back
  * every other animation of the dock. Only the window moves and fades (DWM composes it): its content
- * is not drawn again for that.
+ * is not drawn again for that. In the look's drop, beside the bar, it opens and closes as a drop of
+ * the bar instead (drop.tsx), drawn in its own window; `content` hears how far its content has faded
+ * in then and where it shows (what DWM draws over it, live thumbnails, fades and moves with it).
  */
-export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = {}) {
+export function createPopup(options: { fade?: boolean; cloak?: typeof cloak; content?: DropHost["content"] } = {}) {
   const setCloak = options.cloak ?? cloak;
   let handle: AppHandle | undefined;
   let hwnd: HWND | null = null;
@@ -269,6 +291,11 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
   /** How far from its place it is, in logical px towards the bar (away from it while a spring overshoots). */
   let off = 0;
   let opacity = 1;
+  /** Where along the dock the tile it opens from is (physical px; null: unknown), and whether this opening drops. */
+  let anchor: number | null = null;
+  let dropped = false;
+  /** The window in front as it last opened: the keyboard goes back to it as a drop goes back into the bar. */
+  let before: HWND | null = null;
 
   const fades = () => popupMotion(options.fade).moves;
   const conceal = (on: boolean) => {
@@ -295,16 +322,38 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
   };
   /** What waits for the close fade under way: its end. */
   let closed: (() => void)[] = [];
-  /** Moves the window alone: DWM takes its content and thumbnails along. */
-  const put = () => {
-    if (!box) return;
+  /** Its window on screen (physical px): the surface's box, its margin around, the room a drop reaches past it towards the bar, and how far it slid. */
+  const frame = () => {
+    if (!box) return null;
     const away = Math.round(off * scale);
     const edge = dockEdge();
     const dx = edge === "left" ? -away : edge === "right" ? away : 0;
     const dy = edge === "top" ? -away : edge === "bottom" ? away : 0;
     const m = Math.round(MARGIN * scale);
-    handle?.setBounds({ x: box.x + dx - m, y: box.y + dy - m, width: box.width + 2 * m, height: box.height + 2 * m, physical: true });
+    const r = drop.reachOf();
+    return { x: box.x + dx - m - r.left, y: box.y + dy - m - r.top, width: box.width + 2 * m + r.left + r.right, height: box.height + 2 * m + r.top + r.bottom };
   };
+  /** Moves the window alone: DWM takes its content and thumbnails along. */
+  const put = () => {
+    const bounds = frame();
+    if (bounds) handle?.setBounds({ ...bounds, physical: true });
+  };
+  /** The surface on screen (physical px): the part of the box last asked for (`shape`), else all of it. */
+  const surfaceBox = () => {
+    if (!box) return null;
+    return wanted ? { x: box.x + wanted.left, y: box.y + wanted.top, width: wanted.right - wanted.left, height: wanted.bottom - wanted.top } : box;
+  };
+  const drop = createDrop({
+    handle: () => handle,
+    surface: surfaceBox,
+    window: frame,
+    scale: () => scale,
+    anchor: () => anchor,
+    reaching: () => {
+      if (shapes) reshape(band);
+    },
+    content: options.content,
+  });
 
   const setOpacity = (value: number) => {
     if (value === opacity) return;
@@ -351,33 +400,50 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
   let region = "";
   /** It takes the presses on its surface alone, and is not activated by them (`absorb`). */
   let absorbs = false;
-  /** The window's shape for `next`: that part of the box and the margin around it, which its shadow takes; the part alone while it absorbs. */
+  /**
+   * The window's shape for `next`: that part of the box and the margin around it, which its shadow
+   * takes; the part alone while it absorbs. A drop's window reaches past its margin to the bar's body
+   * (drop.tsx reachOf): that room is left out, but while the silhouette reaches into it.
+   */
   const reshape = (next: Band | null) => {
     band = next;
     if (!hwnd || !box) return;
     const m = Math.round(MARGIN * scale);
     const around = absorbs ? 0 : m;
-    const shape = next && {
+    let shape = next && {
       left: Math.max(0, Math.floor(next.left) + m - around),
       top: Math.max(0, Math.floor(next.top) + m - around),
       right: Math.min(box.width + 2 * m, Math.ceil(next.right) + m + around),
       bottom: Math.min(box.height + 2 * m, Math.ceil(next.bottom) + m + around),
     };
+    const r = drop.reachOf();
+    if (r.left || r.top || r.right || r.bottom) {
+      const own = shape ?? { left: 0, top: 0, right: box.width + 2 * m, bottom: box.height + 2 * m };
+      shape = { left: own.left + r.left, top: own.top + r.top, right: own.right + r.left, bottom: own.bottom + r.top };
+      if (drop.crossing) {
+        if (r.left) shape.left = 0;
+        if (r.top) shape.top = 0;
+        if (r.right) shape.right += r.right;
+        if (r.bottom) shape.bottom += r.bottom;
+      }
+    }
     const key = shape ? `${shape.left},${shape.top},${shape.right},${shape.bottom}` : "";
     if (key === region) return;
     region = key;
     setWindowShape(hwnd, shape);
   };
-  /** Where it shows on the screen: its window, or the part of it its shape keeps. */
+  /** Where it shows on the screen: its window (but the room a drop reaches past its margin), or the part of it its shape keeps. */
   const showing = (): Rect => {
-    const r = windowRect(hwnd!);
-    if (!band) return r;
+    const w = windowRect(hwnd!);
+    const r = drop.reachOf();
+    const own = { left: w.left + r.left, top: w.top + r.top, right: w.right - r.right, bottom: w.bottom - r.bottom };
+    if (!band) return own;
     const m = Math.round(MARGIN * scale);
     return {
-      left: r.left + Math.max(0, Math.floor(band.left)),
-      top: r.top + Math.max(0, Math.floor(band.top)),
-      right: Math.min(r.right, r.left + Math.ceil(band.right) + 2 * m),
-      bottom: Math.min(r.bottom, r.top + Math.ceil(band.bottom) + 2 * m),
+      left: own.left + Math.max(0, Math.floor(band.left)),
+      top: own.top + Math.max(0, Math.floor(band.top)),
+      right: Math.min(own.right, own.left + Math.ceil(band.right) + 2 * m),
+      bottom: Math.min(own.bottom, own.top + Math.ceil(band.bottom) + 2 * m),
     };
   };
 
@@ -390,15 +456,34 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
     resizes = 0;
     shapes = false;
     closed = [];
+    dropped = false;
+    drop.reset();
     reshape(null);
     if (hwnd) onScreen.delete(hwnd);
     handle?.hide();
   };
 
   /**
+   * A drop going back into the bar is let go as a hidden window is: the pointer goes through it, and
+   * the keyboard back to the window in front before it opened, if it still has it.
+   */
+  const letGo = () => {
+    if (!hwnd) return;
+    setClickThrough(hwnd, true);
+    if (before && foregroundWindow() === hwnd && isWindowVisible(before) && !isMinimized(before)) activateWindow(before);
+  };
+
+  /** A drop going back into the bar whose window goes elsewhere now (another tile, another content): gone at once, and the next opening is born where it goes. */
+  const elsewhere = () => {
+    if (closing && dropped) hide();
+  };
+
+  /**
    * Fades out sinking towards the bar, then hides (at once without fades); `done` after that, unless
    * it opened again meanwhile. `clock`: the window whose frames step the fade, when another one
    * moves meanwhile (Tarve gives a window that draws nothing no frames while another one moves).
+   * One that dropped goes back into the bar the way it came, but beside another coming in (`clock`),
+   * where it fades.
    */
   const close = (done?: () => void, clock?: AppHandle) => {
     if (!handle || !shown) return;
@@ -410,7 +495,16 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
       for (const run of ends) run();
     };
     // Still cloaked, it never came on screen: nothing to fade.
-    if (!fades() || cloaked) return end();
+    if (cloaked) return end();
+    if (dropped && !clock) {
+      closing = true;
+      letGo();
+      const mine = ++run;
+      drop.go(false, () => mine === run && end());
+      return;
+    }
+    if (!fades()) return end();
+    drop.pause();
     closing = true;
     const mine = ++run;
     const start = performance.now();
@@ -434,6 +528,13 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
     step();
   };
 
+  /** Lets it go and hides it at once (`hide`), but one that dropped goes back into the bar first (`close`); `done` once it is hidden, unless it opened again meanwhile. */
+  const leave = (done?: () => void) => {
+    if (dropped && shown && !cloaked) return close(done);
+    hide();
+    done?.();
+  };
+
   return {
     attach(app: AppHandle) {
       handle = app;
@@ -448,6 +549,7 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
      * shows the frame drawn before at its new place meanwhile.
      */
     place(bounds: Box, perLogical: number, hidden = false) {
+      if (box && (box.x !== bounds.x || box.y !== bounds.y || box.width !== bounds.width || box.height !== bounds.height || scale !== perLogical)) elsewhere();
       const resized = !!box && (box.width !== bounds.width || box.height !== bounds.height || scale !== perLogical);
       box = bounds;
       scale = perLogical;
@@ -482,6 +584,18 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
       const { left, top, right, bottom } = band ?? { left: 0, top: 0, right: box.width, bottom: box.height };
       return p.x >= box.x + left && p.x < box.x + right && p.y >= box.y + top && p.y < box.y + bottom;
     },
+    /** Whether the pointer is between the dock's window and the part of its surface it shows, across that part: on its way to it from a tile. */
+    pointerBetween() {
+      const dock = DockWindow.handle();
+      if (!box || !shown || !dock) return false;
+      const d = windowRect(dock);
+      const p = cursorPos();
+      const { left, top, right, bottom } = band ?? { left: 0, top: 0, right: box.width, bottom: box.height };
+      const [x0, y0, x1, y1] = [box.x + left, box.y + top, box.x + right, box.y + bottom];
+      const edge = dockEdge();
+      if (edge === "bottom" || edge === "top") return p.x >= x0 && p.x < x1 && (edge === "bottom" ? p.y >= y1 && p.y < d.top : p.y < y0 && p.y >= d.bottom);
+      return p.y >= y0 && p.y < y1 && (edge === "left" ? p.x < x0 && p.x >= d.right : p.x >= x1 && p.x < d.left);
+    },
     /** On screen: shown, or fading out after a close. */
     get visible() {
       return shown;
@@ -492,6 +606,8 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
       closing = false;
       closed = [];
       run++;
+      drop.pause();
+      if (hwnd) setClickThrough(hwnd, false, true);
     },
     /**
      * A press on its surface stays with it, without activating it, and the pointer goes through the
@@ -502,6 +618,11 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
       absorbs = on;
       setNoActivate(hwnd, on);
       if (shapes) reshape(band);
+    },
+    /** Where along the dock (physical px) the tile it opens from is: where a drop is born. */
+    anchor(at: number | null) {
+      if (at !== anchor) elsewhere();
+      anchor = at;
     },
     /**
      * `visible`: called once its content is on screen (the frame it starts fading in), with how
@@ -514,9 +635,17 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
         closing = false;
         closed = [];
         const mine = ++run;
+        if (hwnd) setClickThrough(hwnd, false, true);
         handle.show(how);
-        visible?.(fadeMs());
-        fade(mine);
+        if (!dropped) {
+          visible?.(fadeMs());
+          fade(mine);
+          return;
+        }
+        visible?.(drop.leftMs());
+        drop.go(true);
+        // Beside another coming in it faded: it comes back from there too.
+        if (opacity < 1 || off) fade(mine);
         return;
       }
       if (shown || !hwnd) {
@@ -525,10 +654,16 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
         return;
       }
       shown = true;
+      setClickThrough(hwnd, false);
       onScreen.set(hwnd, { handle, rect: showing });
       const mine = ++run;
       const pace = popupMotion(options.fade);
-      const fading = pace.moves;
+      dropped = drop.begin(pace.drops) !== null;
+      if (dropped) {
+        const front = foregroundWindow();
+        before = front !== hwnd ? front : null;
+      }
+      const fading = pace.moves && !dropped;
       off = !fading ? 0 : pace.springs ? SPRING_SLIDE : SLIDE;
       handle.setOpacity((opacity = fading ? 0 : 1));
       put();
@@ -544,12 +679,21 @@ export function createPopup(options: { fade?: boolean; cloak?: typeof cloak } = 
           if (mine !== run) return;
           opening = false;
           reveal();
-          visible?.(fading ? fadeMs() : 0);
-          if (fading) fade(mine);
+          visible?.(dropped ? drop.leftMs() : fading ? fadeMs() : 0);
+          if (dropped) drop.go(true);
+          else if (fading) fade(mine);
         });
       });
     },
     hide,
     close,
+    leave,
+    /** Whether this opening drops (drop.tsx), the close of it under way included. */
+    get dropped() {
+      return dropped;
+    },
+    /** How far (physical px) its window reaches past its margin towards the bar on each side, as set by its last opening (drop.tsx reachOf): the surface lies that much further into it. */
+    reach: () => drop.reachOf(),
+    ...dropView(drop),
   };
 }

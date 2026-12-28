@@ -1,11 +1,42 @@
 import type { AppHandle, ScreenInfo, SizeEvent } from "@tarve/core";
+import { waveBar } from "../config";
+import { waveReach } from "../dock/wave-window";
 import { DockWindow } from "../native/dock-window";
 import { windowRect } from "../native/win32";
 import { dockEdge } from "../services/taskbar-prefs";
-import { createPopup } from "./popup";
+import { windowOverlapPx } from "../theme";
+import { barBeside } from "./drop";
+import { createPopup, popupMotion } from "./popup";
 
-/** Logical px between the dock and a popup beside it. */
+/** Logical px between the dock and a popup beside it; with a wave's crest, between the bar's straight edge and the popup, at least as far as the crest rises and a little more. */
 const GAP = 8;
+const OVER_CREST = 4;
+
+/** Physical px further from the dock's window a popup keeps for the bar's crest (dock/wave-window.tsx waveReach: its overshoot, and the app's colour it stands on, included): the gap is kept from the window, which reaches over the app past the bar's edge already (windowOverlapPx). */
+export const wavePast = () => {
+  if (!waveBar()) return 0;
+  const scale = DockWindow.scale();
+  return Math.max(0, Math.ceil(Math.max(GAP, waveReach() + OVER_CREST) * scale) - Math.round(GAP * scale) - Math.round(windowOverlapPx() * scale));
+};
+
+/**
+ * Runs `ends` a hover popup's moment (`ms`) after the pointer left its tile and it, unless `stays()`
+ * by then; still on its way from the tile (`onWay`), after the moment once more. `keep` holds the
+ * timer under way, which a clearTimeout of it stops.
+ */
+export function leaveAfter(ms: number, stays: () => boolean, onWay: () => boolean, ends: () => void, keep: (timer: ReturnType<typeof setTimeout>) => void) {
+  let again = true;
+  const end = () => {
+    if (stays()) return;
+    if (again && onWay()) {
+      again = false;
+      keep(setTimeout(end, ms));
+      return;
+    }
+    ends();
+  };
+  keep(setTimeout(end, ms));
+}
 
 interface Rect {
   x: number;
@@ -152,8 +183,8 @@ export function createDockPopup(
     popup.shape(taken ? { left, top, right: left + width, bottom: top + span } : { left, top: 0, right: left + width, bottom: bounds.height });
   };
 
-  const place = () => {
-    if (!handle || !size.width) return;
+  /** Where `place` puts the window now (physical px), and where along the dock it is centred. */
+  const where = () => {
     const gap = Math.round(GAP * scale);
     const width = Math.ceil(size.width * scale);
     let height = Math.ceil(size.height * scale);
@@ -162,8 +193,16 @@ export function createDockPopup(
       const reach = Math.ceil(options.extent() * scale);
       height = edge === "bottom" || edge === "top" ? reach : Math.min(reach, area.height - 2 * gap);
     }
-    along = options.center?.(area) ?? pointer;
-    const { x, y } = options.at?.(width, height, gap, area) ?? DockWindow.placePopup(width, height, gap, area, along, options.fallback);
+    const centre = options.center?.(area) ?? pointer;
+    const { x, y } = options.at?.(width, height, gap, area) ?? DockWindow.placePopup(width, height, gap, area, centre, options.fallback, wavePast());
+    return { x, y, width, height, centre };
+  };
+
+  const place = () => {
+    if (!handle || !size.width) return;
+    const { x, y, width, height, centre } = where();
+    along = centre;
+    popup.anchor(along);
     const key = `${x},${y},${width},${height},${scale}`;
     if (key === placed) return fitted();
     placed = key;
@@ -225,8 +264,8 @@ export function createDockPopup(
     },
     /**
      * The longest surface (logical px) that fits beside the dock on the monitor `locate` found, with
-     * the gap to the dock and to the screen's far edge: above a bottom dock, below a top one, the
-     * whole height beside a side one.
+     * the gap to the dock (its wave) and to the screen's far edge: above a bottom dock, below a top
+     * one, the whole height beside a side one.
      */
     room() {
       const gap = 2 * GAP * scale;
@@ -234,8 +273,8 @@ export function createDockPopup(
       const dock = hwnd ? windowRect(hwnd) : null;
       const edge = dockEdge();
       let px = area.height - gap;
-      if (edge === "bottom") px = (dock ? dock.top : area.y + area.height - (options.fallback ?? 56) * scale) - area.y - gap;
-      else if (edge === "top") px = area.y + area.height - (dock ? dock.bottom : area.y + (options.fallback ?? 56) * scale) - gap;
+      if (edge === "bottom") px = (dock ? dock.top : area.y + area.height - (options.fallback ?? 56) * scale) - area.y - gap - wavePast();
+      else if (edge === "top") px = area.y + area.height - (dock ? dock.bottom : area.y + (options.fallback ?? 56) * scale) - gap - wavePast();
       return Math.max(0, Math.floor(px / scale));
     },
     /** The surface's onSize. */
@@ -278,6 +317,21 @@ export function createDockPopup(
       placed = "";
       popup.hide();
     },
+    /** Lets it go at once and hides it, but one that dropped goes back into the bar first (createPopup.leave). */
+    leave(done?: () => void) {
+      shown = false;
+      placed = "";
+      popup.leave(done);
+    },
+    /**
+     * Whether it opens as a drop of the bar (drop.tsx): on screen, whether this opening does; else
+     * whether one would where it would be placed now (its size and monitor as last told).
+     */
+    drops() {
+      if (popup.visible) return popup.dropped;
+      if (!handle || !size.width || !popupMotion(options.fade).drops) return false;
+      return !!barBeside(where(), scale);
+    },
     /** A close fading out stops where it is (createPopup.hold). */
     hold: () => popup.hold(),
     /** It takes the presses on its surface, without activating, and lets the rest through (`on`), or is as before (createPopup.absorb). */
@@ -290,5 +344,12 @@ export function createDockPopup(
     },
     /** Whether the pointer is on its surface while shown. */
     pointerOver: () => shown && popup.pointerOver(),
+    /** Whether the pointer is on its way to the surface from the dock while shown, where the bar's wave makes that way longer than the gap (wavePast): between them, across the surface. */
+    onWay: () => shown && wavePast() > 0 && popup.pointerBetween(),
+    /** What its window's view adds in the look's drop (createPopup, drop.tsx dropView). */
+    frame: popup.frame,
+    layer: popup.layer,
+    surface: popup.surface,
+    shadow: popup.shadow,
   };
 }

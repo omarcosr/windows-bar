@@ -1,9 +1,11 @@
 import { ImageData, View, store, viewport, type AppHandle } from "@tarve/core";
-import { config, pearlDark } from "../config";
+import { config, pearlDark, waveBar } from "../config";
 import { dockUi } from "../dock/state";
 import { barOpacity } from "../menu/popup";
 import { dockCovered } from "../services/poller";
+import { dockEdge } from "../services/taskbar-prefs";
 import { ease, inside, type Body, type Pearl, type Raster, type Side } from "./crystal";
+import { setGlassEdge, type EdgeColour } from "./state";
 
 /**
  * The colours of mother-of-pearl, over the glass drawPearl made: a wide, slow run of pale tones that
@@ -145,6 +147,8 @@ interface Rim {
   x: number;
   y: number;
   points: Float32Array;
+  /** Each point's alpha before the wave's crest takes any of it (fadePearlRim). */
+  alpha: Float32Array;
 }
 
 function makeRim(w: number, h: number, r: number, scale: number, dark: boolean, inner?: Side): Rim {
@@ -168,18 +172,18 @@ function makeRim(w: number, h: number, r: number, scale: number, dark: boolean, 
       const a = dark ? Math.exp(-(((d - 0.5) / 0.55) ** 2)) : 0.88 * Math.exp(-(((d - 3.2) / 1.9) ** 2)) + 0.13 * Math.exp(-(((d - 6) / 5) ** 2));
       if (a > 0.012) points.push(i, a, d, x, y, inner ? 1 : Math.max(0, -way.y));
     }
-  return { picture, x: box.x, y: box.y, points: Float32Array.from(points) };
+  return { picture, x: box.x, y: box.y, points: Float32Array.from(points), alpha: new Float32Array(points.length / 6) };
 }
 
-/** There the light crosses more glass: the same tone, fuller. */
-function paintRim(rim: Rim, field: Field, look: Look, light: Light) {
+/** There the light crosses more glass: the same tone, fuller. `kept`: how much of it shows at (x, y), where the wave's crest takes it. */
+function paintRim(rim: Rim, field: Field, look: Look, light: Light, kept?: (x: number, y: number) => number) {
   const { data } = rim.picture;
-  const { points } = rim;
+  const { points, alpha } = rim;
   const { veins } = field;
   const width = field.picture.width;
   const { dark, strength } = look;
   const c = [0, 0, 0];
-  for (let n = 0; n < points.length; n += 6) {
+  for (let n = 0, m = 0; n < points.length; n += 6, m++) {
     const i = points[n]!;
     const x = points[n + 3]!;
     const y = points[n + 4]!;
@@ -188,19 +192,47 @@ function paintRim(rim: Rim, field: Field, look: Look, light: Light) {
     const near = light.near && light.near * Math.exp(-dx * dx - dy * dy);
     if (dark) {
       for (let k = 0; k < 3; k++) data[i + k] = SILVER[k]!;
-      data[i + 3] = 255 * points[n + 1]! * (0.18 - 0.05 * points[n + 5]! + 0.2 * near);
-      continue;
+      alpha[m] = 255 * points[n + 1]! * (0.18 - 0.05 * points[n + 5]! + 0.2 * near);
+    } else {
+      const X = x / CELL;
+      const Y = y / CELL;
+      const I = X | 0;
+      const J = Y | 0;
+      const q = J * width + I;
+      const v = (veins[q]! * (1 - X + I) + veins[q + 1]! * (X - I)) * (1 - Y + J) + (veins[q + width]! * (1 - X + I) + veins[q + width + 1]! * (X - I)) * (Y - J);
+      tone(NACRE, v + 0.07 + points[n + 2]! * 0.008, c);
+      for (let k = 0; k < 3; k++) data[i + k] = 255 - (255 - c[k]!) * 1.25 * strength;
+      alpha[m] = 255 * Math.min(1, points[n + 1]! * (0.72 + 0.28 * near));
     }
-    const X = x / CELL;
-    const Y = y / CELL;
-    const I = X | 0;
-    const J = Y | 0;
-    const q = J * width + I;
-    const v = (veins[q]! * (1 - X + I) + veins[q + 1]! * (X - I)) * (1 - Y + J) + (veins[q + width]! * (1 - X + I) + veins[q + width + 1]! * (X - I)) * (Y - J);
-    tone(NACRE, v + 0.07 + points[n + 2]! * 0.008, c);
-    for (let k = 0; k < 3; k++) data[i + k] = 255 - (255 - c[k]!) * 1.25 * strength;
-    data[i + 3] = 255 * Math.min(1, points[n + 1]! * (0.72 + 0.28 * near));
+    data[i + 3] = kept ? alpha[m]! * kept(x, y) : alpha[m]!;
   }
+}
+
+/** How much of the coloured edge the wave's crest has taken at each device px along the bar (dock/wave-window.tsx); none while it stands none. */
+let rimTaken: Float32Array | null = null;
+
+/** How much of the coloured edge of `s` shows at its (x, y), where the crest takes it from the side it stands on; none taken: undefined. */
+function rimKept(s: { w: number; h: number; scale: number }) {
+  const taken = rimTaken;
+  if (!taken?.length) return undefined;
+  const side = FACING[dockEdge()];
+  return (x: number, y: number) => {
+    const depth = side === "top" ? y : side === "bottom" ? s.h - y : side === "left" ? x : s.w - x;
+    if (depth > RIM) return 1;
+    const along = side === "top" || side === "bottom" ? x : y;
+    return 1 - taken[Math.max(0, Math.min(taken.length - 1, Math.floor(along * s.scale)))]!;
+  };
+}
+
+/** The wave's crest has taken `taken` of the coloured edge along the bar (rimTaken); drawn at once. */
+export function fadePearlRim(taken: Float32Array | null) {
+  if (!taken && !rimTaken) return;
+  rimTaken = taken;
+  if (!shape || !window) return;
+  const kept = rimKept(shape);
+  const { points, alpha, picture } = shape.rim;
+  for (let n = 0, m = 0; n < points.length; n += 6, m++) picture.data[points[n]! + 3] = kept ? alpha[m]! * kept(points[n + 3]!, points[n + 4]!) : alpha[m]!;
+  window.canvas(RIM_ID).getContext("2d").putImageData(picture, 0, 0);
 }
 
 const share = (v: unknown) => Math.max(0, Math.min(1, (Number(v) || 0) / 100));
@@ -280,7 +312,32 @@ function paint() {
   const look = lookOf(shape.dark);
   const light = { x: spot.v, y: tall, near: near.v };
   paintField(shape.field, look, flow.v, light);
-  paintRim(shape.rim, shape.field, look, light);
+  paintRim(shape.rim, shape.field, look, light, rimKept(shape));
+  if (waveBar()) setGlassEdge("pearl", fieldEdge(shape.field, shape.w, shape.h, FACING[dockEdge()]));
+}
+
+const FACING = { bottom: "top", top: "bottom", left: "right", right: "left" } as const;
+
+/** The colours along the field's `inner` edge, as the wave's crest over it takes them (glass/state.ts glassEdge). */
+function fieldEdge(field: Field, w: number, h: number, inner: Side, count = 64): EdgeColour[] {
+  const { data, width } = field.picture;
+  const across = inner === "left" || inner === "right";
+  const length = across ? h : w;
+  // Texel k shows the colour at k * CELL (PearlLayer places the canvas half a cell back).
+  const line = (inner === "top" || inner === "left" ? 0 : across ? w : h) / CELL;
+  const colours: EdgeColour[] = [];
+  const c = [0, 0, 0, 0];
+  for (let i = 0; i < count; i++) {
+    const at = (((i + 0.5) / count) * length) / CELL;
+    const [X, Y] = across ? [line, at] : [at, line];
+    const [k, j] = [Math.floor(X), Math.floor(Y)];
+    const [fx, fy] = [X - k, Y - j];
+    const p = (j * width + k) * 4;
+    const below = p + width * 4;
+    for (let q = 0; q < 4; q++) c[q] = (data[p + q]! * (1 - fx) + data[p + 4 + q]! * fx) * (1 - fy) + (data[below + q]! * (1 - fx) + data[below + 4 + q]! * fx) * fy;
+    colours.push([(i + 0.5) / count, [c[0]!, c[1]!, c[2]!, c[3]! / 255]]);
+  }
+  return colours;
 }
 
 /** The colours go on the bar at `at`, drawn by `on`; null takes them away. */
@@ -289,10 +346,12 @@ export function setPearl(on: AppHandle | null, at?: Layer) {
   if (!on || !at) {
     if (shape) layer.n++;
     shape = null;
+    setGlassEdge("pearl", []);
     return;
   }
   const same = shape && (["x", "y", "w", "h", "r", "scale", "inner"] as const).every((k) => shape![k] === at[k]) && shape.dark === pearlDark();
   if (!same) shape = { ...at, dark: pearlDark(), field: makeField(at.w, at.h), rim: makeRim(at.w, at.h, at.r, at.scale, pearlDark(), at.inner) };
+  if (!waveBar()) setGlassEdge("pearl", []);
   paint();
   layer.n++;
 }

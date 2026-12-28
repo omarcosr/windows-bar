@@ -56,12 +56,20 @@ function predominant(colors: RGB[], share: number): RGB | null {
   return [0, 1, 2].map((i) => Math.round(pick.reduce((s, c) => s + c[i]!, 0) / pick.length)) as RGB;
 }
 
-async function row(left: number, right: number, y: number, count: number) {
+/**
+ * Where the screen is read at `x`, above `bottom` (the strip's top, or the app's bottom edge just over
+ * it): a few px up, as windows often end in a 1–2 px frame line of another colour, and past the bar's
+ * wavy edge, which would be read in the app's place.
+ */
+type Above = (x: number, bottom: number) => number;
+const CLEAR = 6;
+
+async function row(left: number, right: number, bottom: number, count: number, above: Above) {
   const xs = Array.from({ length: count }, (_, i) => left + ((right - left) * (i + 0.5)) / count);
-  return (await screenPixels(xs.map((x) => ({ x, y })))).filter((c): c is RGB => !!c);
+  return (await screenPixels(xs.map((x) => ({ x, y: above(x, bottom) })))).filter((c): c is RGB => !!c);
 }
 
-async function appEdge(work: Rect): Promise<RGB | null> {
+async function appEdge(work: Rect, above: Above): Promise<RGB | null> {
   const fg = foregroundApp();
   if (!fg || !isWindowVisible(fg) || DESKTOP_CLASSES.has(windowClass(fg))) return null;
   // A flyout that just closed is still the last window in front; it is not an app to continue.
@@ -72,22 +80,20 @@ async function appEdge(work: Rect): Promise<RGB | null> {
   const left = Math.max(r.left, work.left);
   const right = Math.min(r.right, work.right);
   if (right - left < 40) return null;
-  // A few px up: windows often end in a 1–2 px frame line of another colour.
-  return predominant(await row(left, right, Math.min(r.bottom, work.bottom) - 6, 5), 0);
+  return predominant(await row(left, right, Math.min(r.bottom, work.bottom), 5, above), 0);
 }
 
-async function screenEdge(work: Rect): Promise<RGB | null> {
+async function screenEdge(work: Rect, above: Above): Promise<RGB | null> {
   // What sits right above the strip, across the whole width. Where that is mostly the
   // wallpaper (a small window in front of the desktop), the strip stays clear like the
   // desktop itself; otherwise it takes the colour of the windows there.
-  const y = work.bottom - 6;
-  const xs = Array.from({ length: 16 }, (_, i) => work.left + ((work.right - work.left) * (i + 0.5)) / 16);
-  const onDesktop = xs.map((x) => {
+  const points = Array.from({ length: 16 }, (_, i) => work.left + ((work.right - work.left) * (i + 0.5)) / 16).map((x) => ({ x, y: above(x, work.bottom) }));
+  const onDesktop = points.map(({ x, y }) => {
     const top = topWindowAt(x, y);
     return !top || DESKTOP_CLASSES.has(windowClass(top));
   });
-  if (onDesktop.filter(Boolean).length >= xs.length / 2) return null;
-  const colors = (await screenPixels(xs.filter((_, i) => !onDesktop[i]).map((x) => ({ x, y })))).filter((c): c is RGB => !!c);
+  if (onDesktop.filter(Boolean).length >= points.length / 2) return null;
+  const colors = (await screenPixels(points.filter((_, i) => !onDesktop[i]))).filter((c): c is RGB => !!c);
   return predominant(colors, 0.35);
 }
 
@@ -95,9 +101,10 @@ const distance = (a: RGB, b: RGB) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1
 
 /**
  * Samples while `enabled()` is true. `paused()` holds the colour while the dock's own popups
- * (preview, menu) sit right above the strip and would be read back.
+ * (preview, menu) sit right above the strip and would be read back. `rise`: how far over the bar's
+ * window its wavy edge reaches at a screen x (physical px; 0 without one).
  */
-export function watchAppColor(dock: () => HWND | null, enabled: () => boolean, paused: () => boolean) {
+export function watchAppColor(dock: () => HWND | null, enabled: () => boolean, paused: () => boolean, rise: (x: number) => number = () => 0) {
   const clear = () => {
     current = null;
     if (appColor.color !== null) Object.assign(appColor, { color: null, touching: false });
@@ -110,7 +117,12 @@ export function watchAppColor(dock: () => HWND | null, enabled: () => boolean, p
     const { work } = monitorOf(hwnd);
     // Without a reserved strip the rows above it are the dock itself: nothing to read. (The
     // painted strip reaches a few px over the work area on purpose; more means no reservation.)
-    if (windowRect(hwnd).top < work.bottom - 8) return;
+    const top = windowRect(hwnd).top;
+    if (top < work.bottom - 8) return;
+    const above: Above = (x, bottom) => {
+      const over = rise(x);
+      return Math.min(bottom - CLEAR, over ? Math.min(top, work.bottom) - over - CLEAR : Infinity);
+    };
     // On the desktop the strip stays clear and shows the wallpaper, like the Windows taskbar.
     const fg = foregroundApp();
     if (!fg || DESKTOP_CLASSES.has(windowClass(fg))) {
@@ -118,8 +130,8 @@ export function watchAppColor(dock: () => HWND | null, enabled: () => boolean, p
       if (appColor.color !== null) Object.assign(appColor, { color: null, touching: false });
       return;
     }
-    const edge = await appEdge(work);
-    const next = edge ?? (await screenEdge(work));
+    const edge = await appEdge(work, above);
+    const next = edge ?? (await screenEdge(work, above));
     // Read on a worker: the option turned off or a popup over the strip meanwhile wins.
     if (!enabled() || !dock() || paused()) return;
     const touching = !!edge;

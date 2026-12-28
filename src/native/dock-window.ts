@@ -314,9 +314,10 @@ export class DockWindow {
    * Where a popup (menu, preview, tip, flyout) of `width` x `height` physical px opens: beside the
    * dock on its inner side (above a bottom dock, below a top one, right of a left one, left of a
    * right one), `gap` px away, centred on `center` (a coordinate along the dock, see nodeCenter)
-   * or the pointer, and kept inside `area`. The taskbar opens its flyouts the same way.
+   * or the pointer, and kept inside `area`. The taskbar opens its flyouts the same way. `past`: px
+   * past the dock's window the bar's edge reaches (its wave), which the gap is kept from.
    */
-  static placePopup(width: number, height: number, gap: number, area: Area, center: number | null, fallback = 56): { x: number; y: number } {
+  static placePopup(width: number, height: number, gap: number, area: Area, center: number | null, fallback = 56, past = 0): { x: number; y: number } {
     const dock = DockWindow.#current;
     const edge = dock ? dock.#options.edge : "bottom";
     const scale = dock ? dock.#scale : 1;
@@ -328,14 +329,15 @@ export class DockWindow {
     const inset = dock && dock.#spansStrip() && dock.#options.mode === "floating" ? Math.round(dock.#options.bottomMargin * scale) : 0;
     const r = dock ? windowRect(dock.#hwnd) : null;
     const thick = Math.round(fallback * scale);
+    const away = gap + past;
     if (vertical) {
       const y = clampY(at - height / 2);
-      if (edge === "left") return { x: (r ? r.right - inset : area.x + thick) + gap, y };
-      return { x: (r ? r.left + inset : area.x + area.width - thick) - gap - width, y };
+      if (edge === "left") return { x: (r ? r.right - inset : area.x + thick) + away, y };
+      return { x: (r ? r.left + inset : area.x + area.width - thick) - away - width, y };
     }
     const x = clampX(at - width / 2);
-    if (edge === "top") return { x, y: (r ? r.bottom - inset : area.y + thick) + gap };
-    return { x, y: Math.max(area.y + gap, (r ? r.top + inset : area.y + area.height - thick) - gap - height) };
+    if (edge === "top") return { x, y: (r ? r.bottom - inset : area.y + thick) + away };
+    return { x, y: Math.max(area.y + gap, (r ? r.top + inset : area.y + area.height - thick) - away - height) };
   }
 
   /**
@@ -910,16 +912,22 @@ export class DockWindow {
   #applyCloak() {
     const on = this.#hiddenForFullscreen || this.#autoHidden;
     cloak(this.#hwnd, on);
-    DockWindow.#cloakListener?.(on);
+    for (const fn of DockWindow.#cloakListeners) fn(on);
   }
 
-  static #cloakListener: ((on: boolean) => void) | null = null;
+  static #cloakListeners = new Set<(on: boolean) => void>();
 
-  /** Tells `fn` whether the dock is cloaked, now and at each change: its glass window goes with it. */
+  /** Tells `fn` whether the dock is cloaked, now and at each change: its glass and wave windows go with it. */
   static onCloak(fn: (on: boolean) => void) {
-    DockWindow.#cloakListener = fn;
+    DockWindow.#cloakListeners.add(fn);
     const dock = DockWindow.#current;
     if (dock) fn(dock.#hiddenForFullscreen || dock.#autoHidden);
+  }
+
+  /** Whether the dock is cloaked now (full screen, put away by auto-hide). */
+  static cloaked(): boolean {
+    const dock = DockWindow.#current;
+    return !!dock && (dock.#hiddenForFullscreen || dock.#autoHidden);
   }
 
   /** Physical px per logical px on the dock's screen. */

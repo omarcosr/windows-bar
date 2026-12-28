@@ -1,8 +1,9 @@
 import { Image, View, setWindowPeek, store, type AppHandle, type ImageRgbaSource } from "@tarve/core";
 import { Window } from "../window";
-import { config, followsAppColor, glassBar, onConfigSaved, pearlBar, reservesSpace } from "../config";
+import { config, followsAppColor, glassBar, onConfigSaved, pearlBar, reservesSpace, waveBar } from "../config";
 import { acrossShift, dockUi } from "../dock/state";
 import { POPUP_RENDERER } from "../dock/surfaces";
+import { restackWave } from "../dock/wave-window";
 import { wallpaperPixels } from "../native/desktop-picture";
 import { DockWindow, cloak } from "../native/dock-window";
 import { onShellEvent, onWatchChange, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA } from "../native/shell-events";
@@ -11,10 +12,10 @@ import { appColor } from "../services/app-color";
 import { dockEdge } from "../services/taskbar-prefs";
 import { barOpacity } from "../menu/popup";
 import { ui } from "../theme";
-import { raster, toneOf, type Body, type Raster } from "./crystal";
+import { raster, toneOf, type Body, type Raster, type Side } from "./crystal";
 import { PearlLayer, pearlOf, setPearl } from "./pearl";
 import { sceneOf } from "./scene-worker";
-import { GLASS_BAR, glassOf, glassRims, glassUi } from "./state";
+import { GLASS_BAR, edgeRow, glassOf, glassRims, glassUi, rimDepth, setGlassEdge, withoutEdge } from "./state";
 
 /**
  * The bar's glass. It lies in a window of its own right behind the dock's, which then draws only its
@@ -76,6 +77,20 @@ let wallStale = true;
 /** The bar's box, in the scene's px. */
 let bar: Body | null = null;
 let built = "";
+/** The picture last built, and what its row along the bar's inner edge was last taken for. */
+let made: Raster | null = null;
+let edgeFor = "";
+
+/** Gives the wave (dock/wave-window.tsx) the rows of the picture along its rim on its `facing` side, the row just inside it, and the picture without that rim, while the bar's edge is a wave. */
+function noteEdge(facing: Side, slab: boolean, scale: number) {
+  const key = waveBar() && made && bar ? JSON.stringify([built, bar, facing, slab, scale]) : "";
+  if (key === edgeFor) return;
+  edgeFor = key;
+  const depth = rimDepth(scale, slab);
+  glassRims.bare = key ? withoutEdge(made!, bar!, facing, depth) : null;
+  setGlassEdge("rim", key ? edgeRow(made!, bar!, facing, 0, depth) : null);
+  setGlassEdge("picture", key ? edgeRow(made!, bar!, facing, depth) : null);
+}
 
 type Box = { x: number; y: number; borderWidth: number; borderHeight: number };
 
@@ -259,17 +274,21 @@ async function update() {
   // Where the dock draws the picture, the shadow ends with the dock's window: at the strip's margins, or at the bar itself.
   const shadow = refracts ? undefined : reservesSpace() ? config.bottomMargin : 0;
   // The bar's inner edge faces away from the screen edge it lies on.
-  const inner = full ? ({ bottom: "top", top: "bottom", left: "right", right: "left" } as const)[dockEdge()] : undefined;
+  const facing = ({ bottom: "top", top: "bottom", left: "right", right: "left" } as const)[dockEdge()];
+  const inner = full ? facing : undefined;
   const pearl = pearlBar() ? pearlOf(inner) : undefined;
   const job = { pearl, inner, shadow, bodies: full ? [] : [{ ...bar, r: ui.dock.radius * next.scale }], glass: glassOf(), scale: next.scale, slab: (behind || pearl) && full ? bar : undefined };
   const key = JSON.stringify([job, pearl && config.pearlColour, width, height, behind ? wallId(behind) : ""]);
   if (key === built) {
+    noteEdge(facing, full && !pearl, next.scale);
     if (refracts && behind) await showWindow(next.rect);
     return;
   }
   const result = await sceneOf(behind ?? raster(width, height), job);
   if (!result || again) return;
   built = key;
+  made = result.shown;
+  noteEdge(facing, full && !pearl, next.scale);
   const colours = { w: barBox.borderWidth, h: barBox.borderHeight, r: full ? 0 : ui.dock.radius, scale: next.scale, inner };
   if (!refracts || !behind) {
     if (behind) glassUi.tone = result.tone;
@@ -331,6 +350,8 @@ async function showWindow(rect: Rect) {
     stayOnStrip(hwnd);
   }
   await setWindowPosOffThread(hwnd, Number(above), rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, 0x10 /* SWP_NOACTIVATE */);
+  // The wave's crest covers this picture's rim: it goes back between the two.
+  restackWave();
   if (comes) cloak(hwnd, isCloaked(above));
 }
 
@@ -348,6 +369,11 @@ function hideWindow() {
 function retire() {
   hideWindow();
   setPearl(null);
+  made = null;
+  edgeFor = "";
+  glassRims.bare = null;
+  setGlassEdge("rim", null);
+  setGlassEdge("picture", null);
   glassUi.rims = null;
   glassUi.strip = null;
   wall = null;

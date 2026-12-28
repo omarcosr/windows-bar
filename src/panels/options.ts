@@ -114,6 +114,10 @@ const LOOK = {
   accentColor: color("#0078d4"),
   animation: choice(["bar", "smooth", "elastic", "none"], "bar"),
   speed: int(50, 200, 10, 100),
+  /** "rise": out of the bar, sliding and fading; "drop": born out of the bar as a drop of it (menu/drop.tsx), its body lifting `dropAmount` % as far past its place as its neck stretches, at `dropSpeed` % of the look's speed. */
+  opening: choice(["rise", "drop"], "rise"),
+  dropAmount: int(0, 200, 10, 100),
+  dropSpeed: int(25, 300, 5, 100),
   openOn: choice(["click", "hover"], "click"),
   /** 0: as tall as the screen leaves. */
   maxHeight: int(320, 1200, 20, 0, undefined, 0),
@@ -543,6 +547,12 @@ export interface SurfaceLook {
   bounce: number;
   /** Durations are divided by it (1: as the bar). */
   speed: number;
+  /** How it opens out of the bar: sliding and fading, or as a drop of it (menu/drop.tsx). */
+  opening: "rise" | "drop";
+  /** How far the drop's body lifts past its place as its neck stretches, 1 as designed (0: barely). */
+  dropAmount: number;
+  /** The drop's durations are divided by it too (1: as designed). */
+  dropSpeed: number;
 }
 
 /** A panel's look: the surfaces' and its own size and opening. */
@@ -589,6 +599,9 @@ export function resolveLook(look: LookValues, base: number, bar: BarLook): Panel
     motion: look.animation === "bar" ? bar.motion : look.animation,
     bounce: bar.bounce,
     speed: look.speed / 100,
+    opening: look.opening,
+    dropAmount: look.dropAmount / 100,
+    dropSpeed: look.dropSpeed / 100,
     hover: look.openOn === "hover",
     maxHeight: look.maxHeight || null,
   };

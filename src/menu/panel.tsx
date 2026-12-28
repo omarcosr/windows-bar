@@ -15,7 +15,7 @@ import { onMenuChoice, onUnblock } from "./hover-blocks";
 import { panelLife, type LifeWindow } from "./panel-life";
 import { areaTarget, currentKey, heightMoves, newStack, popPage, pushPage, relation, reservedHeight, settleAll, settlePage, type PageStack } from "./panel-stack";
 import { pressGate, pressPlace } from "./panel-press";
-import { popupTheme, popupFrame, popupSurface } from "./popup";
+import { popupTheme, popupSurface } from "./popup";
 import { takePanelLook } from "./look";
 import { holdPeek } from "./widget-peek";
 
@@ -221,6 +221,9 @@ const entranceMs = (s: Surface) => surfaceMotion(s).duration ?? 0;
 
 const animates = (s: Surface) => !viewport().reducedMotion && lookOf(s).motion !== "none";
 
+/** Whether the surface rises from the bar as it opens (`entrance`): not where the dock's popup opens it as a drop of the bar (drop.tsx). */
+const enters = (s: Surface) => animates(s) && !s.slot?.popup.drops();
+
 /** The bar's side of a surface drawn without the popup, or its middle beside a side dock. */
 const edgeLean = (): Lean => {
   const edge = dockEdge();
@@ -401,6 +404,7 @@ const windows: LifeWindow = {
     leaving = before;
     setCurrent(next);
   },
+  onWay: () => current.popup.onWay(),
 };
 
 /** `slot` gives way to the panel in the other window: it fades out on that one's frames (it comes in meanwhile), and then it is emptied. */
@@ -439,7 +443,7 @@ const life = panelLife<PanelSpec, PanelOpenOptions>({
     reset(dock, next, options.page);
     dock.state.room = popup.room();
     // Before the surface mounts again: it mounts where its entrance starts.
-    setEntering(dock, animates(dock));
+    setEntering(dock, enters(dock));
     dock.state.opened++;
   },
   unmount: () => unmount(current),
@@ -452,7 +456,7 @@ const life = panelLife<PanelSpec, PanelOpenOptions>({
   regain: (panel) => slots.find((slot) => slot.spec === panel && slot.releases.length)?.releases.pop(),
   entering: (settleMs) => {
     setEntering(dock, false);
-    const ms = animates(dock) ? Math.max(settleMs, entranceMs(dock)) : settleMs;
+    const ms = enters(dock) ? Math.max(settleMs, entranceMs(dock)) : settleMs;
     // The second window, for a switch to come, is made once this entrance is over: not during it.
     if (!spareMade) setTimeout(() => void spare(), ms);
     return ms;
@@ -788,6 +792,9 @@ function SurfaceView(props: { s: Surface; popup?: boolean }) {
   const resized = props.popup ? s.slot?.popup.resized : undefined;
   if (!spec || !s.state.id) return <View id={s.frame} onSize={resized} style={{ width: 1, height: 1 }} />;
   const look = lookOf(s);
+  const drop = props.popup ? s.slot?.popup.surface() : undefined;
+  // Where it drops, the drop moves it over its silhouette frame by frame: its own entrance does not run.
+  const follows = !!drop?.transform && !enters(s);
   return (
     <View
       id={s.frame}
@@ -815,8 +822,9 @@ function SurfaceView(props: { s: Surface; popup?: boolean }) {
         onPointerMove={props.popup ? () => s === dock && life.pointer(true) : undefined}
         onPointerLeave={props.popup ? () => s === dock && life.pointer(false) : undefined}
         style={{
-          ...popupSurface({ shrink: 0, width: look.width, padding: { top: PAD_Y, bottom: PAD_Y }, transition: { transform: surfaceMotion(s) } }, { look }),
-          transform: s.surfaceTransform,
+          ...popupSurface({ shrink: 0, width: look.width, padding: { top: PAD_Y, bottom: PAD_Y }, transition: { transform: follows ? { duration: 0 } : surfaceMotion(s) } }, { look }),
+          ...drop,
+          transform: follows ? drop!.transform : s.surfaceTransform,
         }}
       >
         <View
@@ -867,8 +875,9 @@ function PanelWindow(props: { slot: Slot }) {
       chrome="none"
       theme={popupTheme()}
       // The frame against the window's side by the bar, on its tile (the frame's margins), in the room the window keeps.
-      style={{ ...popupFrame, justify: pinEdge() }}
+      style={{ ...props.slot.popup.frame(), justify: pinEdge() }}
     >
+      {props.slot.popup.layer()}
       <SurfaceView s={props.slot.surface} popup />
     </Window>
   );

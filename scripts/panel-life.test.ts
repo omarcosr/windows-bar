@@ -308,8 +308,8 @@ async function world(seed: number) {
   return failures;
 }
 
-/** panelLife on a window that opens and closes at once, with a clock of its own. */
-function bare(blocked: () => boolean = () => false) {
+/** panelLife on a window that opens and closes at once, with a clock of its own; `onWay`: the pointer is on its way to it (LifeWindow.onWay). */
+function bare(blocked: () => boolean = () => false, onWay?: () => boolean) {
   let now = 0;
   let tasks: { at: number; run: () => void }[] = [];
   const advance = async (ms: number) => {
@@ -338,6 +338,7 @@ function bare(blocked: () => boolean = () => false) {
       done();
     },
     swap: async () => {},
+    onWay,
   };
   const life = panelLife<LifePanel, object>({
     window: win,
@@ -372,6 +373,35 @@ test("one opened on hover goes once the pointer left its surface, whatever the b
   life.pointer(true);
   await advance(60);
   life.pointer(false);
+  await advance(LEAVE_MS + 10);
+  expect(life.isOpen()).toBe(false);
+});
+
+test("one opened on hover, the pointer still on its way to it when the moment ends (the bar's wave makes that way longer), gets the moment once more", async () => {
+  let way = true;
+  const { life, advance } = bare(undefined, () => way);
+  const opens = () => void life.open({ id: "p" }, "tile", {}, true);
+  life.hover("tile", true, opens);
+  await advance(REST_MS + 10);
+  life.hover("tile", false, opens);
+  await advance(LEAVE_MS + 10);
+  expect(life.isFloating()).toBe(true);
+  // Once only: resting on the way, it goes after the second moment.
+  await advance(LEAVE_MS);
+  expect(life.isOpen()).toBe(false);
+
+  // On it within the second moment, it stays.
+  life.hover("tile", true, opens);
+  await advance(REST_MS + 10);
+  life.hover("tile", false, opens);
+  await advance(LEAVE_MS + 10);
+  life.pointer(true);
+  await advance(LEAVE_MS * 2);
+  expect(life.isFloating()).toBe(true);
+
+  // Not on its way (gone along the bar), it goes after the moment, as ever.
+  life.pointer(false);
+  way = false;
   await advance(LEAVE_MS + 10);
   expect(life.isOpen()).toBe(false);
 });

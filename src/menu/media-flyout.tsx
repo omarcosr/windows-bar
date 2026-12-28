@@ -12,8 +12,8 @@ import { hideTip } from "./hover-tip";
 import { mayOpenOnHover, registerSurface, surfaceOpened } from "./on-screen";
 import { heldRests } from "./hover-blocks";
 import { mouseButtonDown } from "../native/win32";
-import { createDockPopup } from "./dock-popup";
-import { popupTheme, popupFrame, popupHover, popupSurface } from "./popup";
+import { createDockPopup, leaveAfter } from "./dock-popup";
+import { popupTheme, popupHover, popupSurface } from "./popup";
 import { accent, corner, space, textSize, textWidth } from "./look";
 
 import { t } from "../i18n";
@@ -184,20 +184,24 @@ function FlyoutView() {
       visible={false}
       chrome="none"
       theme={popupTheme()}
-      style={popupFrame}
+      style={popup.frame()}
     >
+      {popup.layer()}
       <View
         id={SURFACE}
         onPointerMove={() => clearTimeout(leaveTimer)}
         onPointerLeave={checkPointer}
         onSize={popup.resized}
-        style={popupSurface({
-          alignSelf: "start",
-          shrink: 0,
-          width: textWidth(WIDTH),
-          gap: space(10),
-          padding: space(13),
-        })}
+        style={{
+          ...popupSurface({
+            alignSelf: "start",
+            shrink: 0,
+            width: textWidth(WIDTH),
+            gap: space(10),
+            padding: space(13),
+          }),
+          ...popup.surface(),
+        }}
       >
         <Header />
         <Row style={{ gap: 12, align: "center" }}>
@@ -302,9 +306,7 @@ const rests = heldRests({
 function checkPointer() {
   clearTimeout(leaveTimer);
   if (!popup.shown || clicked || hovered || popup.pointerOver()) return;
-  leaveTimer = setTimeout(() => {
-    if (!hovered && !popup.pointerOver()) hideMediaFlyout();
-  }, 300);
+  leaveAfter(300, () => !!hovered || popup.pointerOver(), popup.onWay, hideMediaFlyout, (timer) => (leaveTimer = timer));
 }
 
 async function open(id: string) {
@@ -355,7 +357,7 @@ export function hideMediaFlyout() {
   flyout.anchor = "";
   clicked = false;
   if (!popup.shown) return;
-  popup.hide();
+  popup.leave();
   surfaceChanged();
 }
 

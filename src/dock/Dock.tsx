@@ -1,9 +1,11 @@
-import { Image, Pressable, Row, Text, View, store, type Child } from "@tarve/core";
+import { Image, Pressable, Row, Text, View, store, type Child, type ImageRgbaSource } from "@tarve/core";
 import { Window } from "../window";
-import { config, followsAppColor, glassBar, lightBar, pearlBar, reservesSpace, type WidgetInstance } from "../config";
+import { config, followsAppColor, glassBar, lightBar, pearlBar, reservesSpace, waveBar, type WidgetInstance } from "../config";
 import { refreshGlass } from "../glass/glass-window";
+import { STRIP_BOX, STRIP_FULL, barComesOrGoes, crestCut, crestRimPicture, crestRims, refreshWave, waveColour } from "./wave-window";
 import { PearlLayer } from "../glass/pearl";
 import { GLASS_BAR, glassOverApps, glassRims, pearlOverApps, glassUi } from "../glass/state";
+import { DockWindow } from "../native/dock-window";
 import { acrylicTint, dockBackground, barOverlapPx, takesInk, ui, veil, windowOverlapPx } from "../theme";
 import { mountWidget } from "../widgets/host";
 import { COMPACT_PAD, dockButton } from "../widgets/ui";
@@ -12,8 +14,8 @@ import { POPUP_FONT, barBlurs, barOpacity, dockTheme, glassPictureOpacity } from
 import { hidePeek, peekWidget } from "../menu/widget-peek";
 import { dockAlign, dockEdge, dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
 import { appColor } from "../services/app-color";
-import { DOCK_GROUP, acrossShift, alongShift, dockUi, dropSide, removeWidget, widgetDrag, widgetDragProps, sideDropProps } from "./state";
-import { dockHovered } from "./auto-hide";
+import { DOCK_GROUP, ENTRANCE_MS, acrossShift, alongShift, dockUi, dropSide, removeWidget, widgetDrag, widgetDragProps, sideDropProps } from "./state";
+import { autoHideMs, dockHovered } from "./auto-hide";
 import { openWidgetMenu, openWidgetSettings } from "./widget-menu";
 import { DismissShield, FluentGlyph } from "../menu/dock-menu";
 import { toggleDesktop } from "../native/desktop";
@@ -34,16 +36,17 @@ const BAR_END = 10;
 const sweep = store({ base: null as string | null, next: null as string | null, n: 0 });
 const SWEEP_MS = 380;
 
-/** `inked`: the bar is written on in what reads on its colour, which cannot be half one and half the other. */
-function followColor(color: string | null, inked: boolean) {
+/** `inked`: the bar is written on in what reads on its colour, which cannot be half one and half the other; `height`: the band's (Sweep), which the wave's crest wipes too. */
+function followColor(color: string | null, inked: boolean, height: number) {
   if (color === sweep.next) return;
   if (!color || !sweep.next || !config.colorTransition || stillMotion() || (inked && takesInk(color) !== takesInk(sweep.next))) {
     // From or to no colour: nothing to wipe over, switch at once.
     Object.assign(sweep, { base: color, next: color, n: sweep.n + 1 });
-    return;
+  } else {
+    // A wipe still running settles first, so the new one starts over the colour now on screen.
+    Object.assign(sweep, { base: sweep.next, next: color, n: sweep.n + 1 });
   }
-  // A wipe still running settles first, so the new one starts over the colour now on screen.
-  Object.assign(sweep, { base: sweep.next, next: color, n: sweep.n + 1 });
+  waveColour(sweep.base, sweep.next, SWEEP_MS, SWEEP_FEATHER, height);
 }
 
 /** Depth of the soft edge at the front of the wipe, in logical px. */
@@ -84,6 +87,39 @@ function Sweep(props: { height: number }) {
         transition: { [from]: { duration: SWEEP_MS, easing: "easeInOut" } },
       }}
     />
+  );
+}
+
+/** The glass picture the dock draws over its background (glassUi.rims). */
+function rimsImage(src: ImageRgbaSource, at: { x: number; y: number; width: number; height: number }, opacity: number) {
+  return <Image src={src} width={at.width} height={at.height} fit="fill" style={{ position: "absolute", left: at.x, top: at.y, radius: 0, pointerEvents: "none", opacity }} />;
+}
+
+/**
+ * That picture while the wave's crest stands: without its rim along the bar's inner edge (glassRims.bare),
+ * which goes in a picture of its own (crestRims), each px of it going into the bar's row inside it as
+ * the crest over it rises.
+ */
+function RimsAroundCrest(props: { src: ImageRgbaSource; at: { x: number; y: number; width: number; height: number }; opacity: number }) {
+  void crestRims.n;
+  const rim = crestRimPicture();
+  const bare = glassRims.bare;
+  if (!rim || !bare) return rimsImage(props.src, props.at, props.opacity);
+  const scale = DockWindow.scale();
+  // The bar's inner side, which the strip's wipe starts from.
+  const side = SWEEP_FROM[dockEdge()][0];
+  const across = side === "left" || side === "right";
+  return (
+    <>
+      {rimsImage(bare, props.at, props.opacity)}
+      <canvas
+        id="wave-rim"
+        width={rim.width}
+        height={rim.height}
+        onDraw={(ctx) => ctx.putImageData(rim, 0, 0)}
+        style={{ position: "absolute", [side]: 0, [across ? "top" : "left"]: 0, width: rim.width / scale, height: rim.height / scale, pointerEvents: "none", opacity: props.opacity }}
+      />
+    </>
   );
 }
 
@@ -293,16 +329,19 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
   // on a light one, white on a dark one. Glass makes such a colour its own, of the mode's tone.
   const theme = dockTheme(tintedBar && !glass && stripColor ? (takesInk(stripColor) ? "light" : "dark") : null);
   const acrylic = barBlurs();
-  if (strip || tintedBar) queueMicrotask(() => followColor(stripColor, tintedBar && !glass));
+  const stripHeight = stripMargin * 2 + barOverlapPx() + ui.dock.height + 4;
+  const tintedHeight = ui.dock.height + barOverlapPx() + 4;
+  if (strip || tintedBar) queueMicrotask(() => followColor(stripColor, tintedBar && !glass, strip ? stripHeight : tintedHeight));
   // The wipe's colour goes a render later: with the picture made for it gone, it would cover the glass for a frame.
   const painted = glass && !stripColor ? null : sweep.base;
-  const stripHeight = stripMargin * 2 + barOverlapPx() + ui.dock.height + 4;
   const toEdge = (px: number) =>
     ({ bottom: `translateY(${px}px)`, top: `translateY(${-px}px)`, left: `translateX(${-px}px)`, right: `translateX(${px}px)` })[edge];
   const slides = config.autoHideAnimation === "slide" || config.autoHideAnimation === "spring";
   // Past the window's far side: the bar, its margins and the edit room.
   const slideBy = ui.dock.height + 2 * (Number(config.bottomMargin) || 0) + 24;
-  const hideMs = config.autoHideAnimation === "none" ? 0 : motionMs(Math.max(0, Number(config.autoHideDuration) || 0));
+  const hideMs = autoHideMs();
+  // The strip around a floating bar keeps clear of the wave's crest, which its own window draws behind it there.
+  const stripCut = strip && waveBar();
   // Widgets with nothing to show step aside; edit mode shows them all so they can be reached.
   const shown = (w: WidgetInstance) => {
     if (editing) return true;
@@ -428,6 +467,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
     ) : null;
   // The bar may have changed with this render.
   queueMicrotask(() => refreshGlass());
+  barComesOrGoes();
   const showDesktop = config.showDesktop && !editing;
   const desktopButton = (place: Record<string, unknown>) => (
     <Pressable
@@ -488,7 +528,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
           transform: !dockUi.shown ? toEdge(12) : dockUi.autoHidden && slides ? toEdge(slideBy) : toEdge(0),
           transition: config.autoHide && dockUi.shown
             ? { opacity: { duration: hideMs, easing: "easeOut" }, transform: { duration: hideMs, easing: hideMs && config.autoHideAnimation === "spring" ? springOf(hideMs) : "easeOut" } }
-            : { opacity: { duration: motionMs(180), easing: "easeOut" }, transform: { duration: motionMs(260), easing: "easeOut" } },
+            : { opacity: { duration: motionMs(180), easing: "easeOut" }, transform: { duration: motionMs(ENTRANCE_MS), easing: "easeOut" } },
           ...(inStrip
             ? {
                 // Only right-click does something here: no hand cursor.
@@ -504,7 +544,7 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
                   bottom: stripMargin,
                   top: stripMargin + (strip && edge === "bottom" ? barOverlapPx() : 0),
                 },
-                background: strip ? (painted ?? "rgba(0,0,0,0)") : undefined,
+                background: strip && !stripCut ? (painted ?? "rgba(0,0,0,0)") : undefined,
                 overflow: "hidden",
                 // Square: a Pressable gets a default radius, which rounded the strip's corners at the screen edges.
                 radius: 0,
@@ -521,10 +561,19 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
               }),
         }}
       >
-        {strip ? <Sweep height={stripHeight} /> : null}
+        {stripCut ? (
+          // While the wave's crest stands its window paints the strip from the bar's edge to the window's inner side (crestCut).
+          <View id={STRIP_BOX} style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, [SWEEP_FROM[edge][0]]: crestCut.shown.hole, overflow: "hidden", radius: 0, pointerEvents: "none" }}>
+            <View id={STRIP_FULL} style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, [SWEEP_FROM[edge][0]]: -crestCut.shown.hole, background: painted ?? "rgba(0,0,0,0)", pointerEvents: "none" }}>
+              <Sweep height={stripHeight} />
+            </View>
+          </View>
+        ) : strip ? (
+          <Sweep height={stripHeight} />
+        ) : null}
         {tintedBar ? (
           <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, top: windowOverlapPx() - (edge === "bottom" ? barOverlapPx() : 0), overflow: "hidden", radius: 0, background: painted ?? "rgba(0,0,0,0)", pointerEvents: "none" }}>
-            <Sweep height={ui.dock.height + barOverlapPx() + 4} />
+            <Sweep height={tintedHeight} />
           </View>
         ) : null}
         {/* A free dock's window hugs this box; the edit-mode room for the remove badges is its padding. */}
@@ -547,7 +596,10 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
           <Pressable
             id={GLASS_BAR}
             // A widget that grows resizes the bar without the dock rendering.
-            onSize={() => refreshGlass()}
+            onSize={() => {
+              refreshGlass();
+              refreshWave();
+            }}
             onContextMenu={props.onContextMenu}
             {...pointerLightProps()}
             style={{
@@ -576,13 +628,11 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
             }}
           >
             {glass && glassUi.rims && glassRims.image ? (
-              <Image
-                src={glassRims.image}
-                width={glassUi.rims.width}
-                height={glassUi.rims.height}
-                fit="fill"
-                style={{ position: "absolute", left: glassUi.rims.x, top: glassUi.rims.y, radius: 0, pointerEvents: "none", opacity: glassPictureOpacity(acrylic) }}
-              />
+              waveBar() && crestCut.shown.up ? (
+                <RimsAroundCrest src={glassRims.image} at={glassUi.rims} opacity={glassPictureOpacity(acrylic)} />
+              ) : (
+                rimsImage(glassRims.image, glassUi.rims, glassPictureOpacity(acrylic))
+              )
             ) : null}
             {glassUi.rims ? <PearlLayer /> : null}
             <PointerLight />

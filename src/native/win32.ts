@@ -58,10 +58,13 @@ const kernel32 = dlopen("kernel32.dll", {
   GetApplicationUserModelId: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
   TerminateProcess: { args: ["ptr", "u32"], returns: "i32" },
   GetExitCodeProcess: { args: ["ptr", "ptr"], returns: "i32" },
+  QueryPerformanceCounter: { args: ["ptr"], returns: "i32" },
+  QueryPerformanceFrequency: { args: ["ptr"], returns: "i32" },
 });
 
 const dwmapi = dlopen("dwmapi.dll", {
   DwmGetWindowAttribute: { args: ["ptr", "u32", "ptr", "u32"], returns: "i32" },
+  DwmGetCompositionTimingInfo: { args: ["ptr", "ptr"], returns: "i32" },
 });
 
 const gdi32 = dlopen("gdi32.dll", {
@@ -326,6 +329,27 @@ export function refreshRate(): number {
   return hz > 1 ? hz : 0;
 }
 
+// DWM_TIMING_INFO, packed: qpcRefreshPeriod at 12, qpcVBlank at 28.
+const timing = new Uint8Array(292);
+const timingView = new DataView(timing.buffer);
+const qpc = new BigInt64Array(1);
+const qpcBytes = new Uint8Array(qpc.buffer);
+
+/** A moment the screen refreshes at (DWM's last or next) and how often it does, in performance.now() ms; null when DWM tells none. */
+export function lastRefresh(): { at: number; period: number } | null {
+  timing.fill(0);
+  timingView.setUint32(0, timing.length, true);
+  if (dwmapi.symbols.DwmGetCompositionTimingInfo(null, timing) !== 0) return null;
+  const period = Number(timingView.getBigUint64(12, true));
+  const vblank = timingView.getBigUint64(28, true);
+  if (!K.QueryPerformanceFrequency(qpcBytes)) return null;
+  const frequency = Number(qpc[0]);
+  K.QueryPerformanceCounter(qpcBytes);
+  const now = performance.now();
+  if (!period || !frequency) return null;
+  return { at: now - (Number(qpc[0]! - BigInt.asIntN(64, vblank)) * 1000) / frequency, period: (period * 1000) / frequency };
+}
+
 export function isWindowVisible(hwnd: HWND) {
   return !!U.IsWindowVisible(hwnd);
 }
@@ -471,6 +495,32 @@ export function setNoActivate(hwnd: HWND, on: boolean) {
   const ex = BigInt(U.GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
   const next = on ? ex | BigInt(WS_EX_NOACTIVATE) : ex & ~BigInt(WS_EX_NOACTIVATE);
   if (next !== ex) U.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+}
+
+/** The styles setClickThrough added to each window, to take off again. */
+const throughAdded = new Map<HWND, bigint>();
+
+/**
+ * The pointer goes through window `hwnd` to what is below, while it still shows (`on`:
+ * WS_EX_TRANSPARENT, which only a layered window honours), or no longer does. `keepLayered`: the
+ * window shows meanwhile, and it stays layered until it is hidden (a style change redraws it).
+ */
+export function setClickThrough(hwnd: HWND, on: boolean, keepLayered = false) {
+  const added = throughAdded.get(hwnd);
+  if (!on && added === undefined) return;
+  const ex = BigInt(U.GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+  if (on) {
+    const add = (added ?? 0n) | ((0x20n /* WS_EX_TRANSPARENT */ | 0x80000n) /* WS_EX_LAYERED */ & ~ex);
+    throughAdded.set(hwnd, add);
+    if ((ex | add) !== ex) U.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | add);
+    return;
+  }
+  const had = added ?? 0n;
+  const off = keepLayered ? had & 0x20n : had;
+  const left = had & ~off;
+  if (left) throughAdded.set(hwnd, left);
+  else throughAdded.delete(hwnd);
+  if ((ex & ~off) !== ex) U.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~off);
 }
 
 // ---------- Top-level windows ----------

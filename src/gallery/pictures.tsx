@@ -1,14 +1,17 @@
 import { Image, View, store, type Child, type ImageRgbaSource } from "@tarve/core";
-import { config, glassPresets, type BarMaterial } from "../config";
+import { config, glassPresets, waveHeight, type BarMaterial } from "../config";
+import { Wave, crestTop } from "../dock/wave";
+import { paintCrest } from "../dock/wave-paint";
 import { raster, toneOf, type Raster } from "../glass/crystal";
 import { nacreOver, pearlOf } from "../glass/pearl";
 import { sceneOf } from "../glass/scene-worker";
-import { glassOf } from "../glass/state";
+import { glassOf, rimDepth } from "../glass/state";
 import { imageFilePixels, wallpaperFilePath, wallpaperPixels } from "../native/desktop-picture";
 import { DockWindow } from "../native/dock-window";
 import { systemScale } from "../native/shell-icon";
 import { monitorOf } from "../native/win32";
-import { dockBackground, lightMaterial } from "../theme";
+import { channels, dockBackground, lightMaterial, ui } from "../theme";
+import { waveCrest } from "../widgets/magnify";
 
 /** The settings' pictures of the bar: the user's wallpaper, and over it the bar in its real material. */
 
@@ -117,12 +120,14 @@ interface Bar {
   bottom: number;
   radius: number;
   full?: boolean;
+  /** With the crest the pointer raises on its edge (config.barEdge "wave"). */
+  wave?: boolean;
 }
 
 function pictures(width: number, height: number, material: BarMaterial, bar: Bar) {
   const pearl = material === "pearl" || material === "pearlDark" ? pearlOf(bar.full ? "top" : undefined, material === "pearlDark") : undefined;
   const glass = material === "default" ? null : pearl ? glassOf() : glassOf(material, material === config.material ? config : glassPresets[material as "crystal"]);
-  const key = JSON.stringify([width, height, bar, pearl ? [pearl, config.pearlColour] : glass]);
+  const key = JSON.stringify([width, height, { ...bar, wave: undefined }, pearl ? [pearl, config.pearlColour] : glass]);
   if (made.has(key)) return made.get(key)!;
   if (made.size > 40) made.clear();
   const s = systemScale();
@@ -163,6 +168,70 @@ interface Look {
   seen: { back: ImageRgbaSource; bar: ImageRgbaSource | null } | null;
   background?: string;
 }
+
+/** By what it is drawn from: the crest the pointer raises on the bar, in a layer of the picture's size. */
+const crests = new Map<string, ImageRgbaSource>();
+
+/**
+ * The crest under the bar's second icon, as dock/wave-window.tsx draws it on the bar: the bar's row
+ * just inside its rim (its `background`, or the glass picture `bar` at `opacity`), going on over the
+ * wallpaper `back`; under it the rim goes. The picture's bar is smaller than the bar, and so is the crest.
+ */
+function crestOf(width: number, height: number, bar: Bar, back: ImageRgbaSource, glass: ImageRgbaSource | null, background: string | undefined, opacity: number) {
+  const key = JSON.stringify([back.cacheKey, glass?.cacheKey ?? background, glass ? opacity : 1, bar, waveHeight()]);
+  const known = crests.get(key);
+  if (known) return known;
+  if (crests.size > 40) crests.clear();
+  const s = systemScale();
+  const { width: w, height: h } = back;
+  const k = bar.height / ui.dock.height;
+  const crest = waveCrest();
+  const settings = { height: waveHeight() * k, reach: crest.reach * k, rise: crest.rise, bounce: 0, still: false };
+  const left = bar.full ? 0 : (width - bar.width) / 2;
+  const span = { start: left, length: bar.full ? width : bar.width, corner: bar.full ? 0 : bar.radius };
+  const wave = new Wave(settings);
+  // Icons 16 px wide, 6 apart, in the middle of the bar (Settings.tsx PictureOption).
+  wave.pointer(span.start + span.length / 2 - 11);
+  for (let i = 0; i < 400 && wave.step(0.005); i++);
+  const room = Math.ceil(crestTop(settings) * s) + 2;
+  const inside = glass ? rimDepth(s, !!bar.full) : 0;
+  const line = Math.round((height - bar.bottom - bar.height) * s);
+  const heights = new Float32Array(w);
+  for (let x = 0; x < w; x++) heights[x] = wave.heightAt((x + 0.5) / s, span) * s;
+  const top = new Float32Array(w * 4);
+  const flat = background ? channels(background) : null;
+  for (let x = 0; x < w; x++) {
+    if (glass) {
+      const p = ((line + inside) * w + x) * 4;
+      for (let c = 0; c < 4; c++) top[x * 4 + c] = glass.rgba[p + c]! * opacity;
+    } else if (flat) top.set([flat[0] * flat[3], flat[1] * flat[3], flat[2] * flat[3], 255 * flat[3]], x * 4);
+  }
+  const pixels = new Uint32Array(w * h);
+  const from = line - room;
+  paintCrest(pixels.subarray(from * w), w, {
+    edge: "bottom",
+    width: w,
+    height: room + inside,
+    room,
+    inside,
+    heights,
+    top,
+    under: { kind: "picture", rgba: back.rgba, width: w, height: h, x: 0, y: 0 },
+    left: 0,
+    topEdge: from,
+    light: null,
+    line: 1,
+  });
+  const rgba = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    const v = pixels[i]!;
+    rgba.set([(v >>> 16) & 255, (v >>> 8) & 255, v & 255, v >>> 24], i * 4);
+  }
+  const made: ImageRgbaSource = { rgba, width: w, height: h, premultiplied: true, cacheKey: `gallery-crest:${++count}` };
+  crests.set(key, made);
+  return made;
+}
+
 const COME_MS = 300;
 /** By BarPicture's `id`: its looks from the last one wholly there on; a new material comes up over them. */
 const looks = new Map<string, { material: BarMaterial; look: Look; n: number; from: number }[]>();
@@ -191,13 +260,15 @@ export function BarPicture(props: { id: string; width: number; height: number; m
     </View>
   );
   const layers = layersOf(props.id, material, { seen, background: material === "default" ? dockBackground(config.opacity, lightMaterial(material)) : undefined });
+  const opacity = Math.max(0, Math.min(1, Number(config.opacity ?? 1)));
   const drawn = ({ look: { seen, background }, n, coming }: (typeof layers)[number]) => (
     <View key={n} motionFrom={coming ? { opacity: 0 } : undefined} style={{ ...FILL, opacity: 1, transition: { opacity: { duration: COME_MS, easing: "easeInOut" } } }}>
       {seen ? layer(seen.back) : null}
-      {seen?.bar ? layer(seen.bar, Math.max(0, Math.min(1, Number(config.opacity ?? 1)))) : null}
+      {seen?.bar ? layer(seen.bar, opacity) : null}
       <View style={{ position: "absolute", left: 0, right: 0, bottom: bar.bottom, height: bar.height, align: "center" }}>
         <View style={{ height: bar.height, width: bar.full ? "100%" : bar.width, radius: bar.full ? 0 : bar.radius, background }} />
       </View>
+      {bar.wave && seen ? layer(crestOf(width, height, bar, seen.back, seen.bar, background, opacity)) : null}
     </View>
   );
   return (

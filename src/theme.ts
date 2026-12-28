@@ -33,7 +33,7 @@ export const veil = (alpha: number) => `rgba(${onWhite() ? "22,26,43" : "255,255
 export const LIGHT_TEXT = "#f5f5f7";
 
 /** sRGB channels (0-255) and alpha of "#rrggbb", "rgb()" or "rgba()"; null for anything else. */
-function channels(color: string): [number, number, number, number] | null {
+export function channels(color: string): [number, number, number, number] | null {
   const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
   if (hex) return [parseInt(hex[1]!, 16), parseInt(hex[2]!, 16), parseInt(hex[3]!, 16), 1];
   const rgb = /^rgba?\(([^)]+)\)$/i.exec(color);

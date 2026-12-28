@@ -330,6 +330,9 @@
         "accentColor": "Cor",
         "animation": "Animação",
         "speed": "Velocidade",
+        "opening": "Abertura",
+        "dropAmount": "Esticar da gota",
+        "dropSpeed": "Velocidade da gota",
         "openOn": "Abrir",
         "maxHeight": "Altura máxima"
       },
@@ -341,6 +344,7 @@
         "transparency": { "bar": "Como a barra", "custom": "Própria" },
         "accent": { "windows": "Como o Windows", "custom": "Própria" },
         "animation": { "bar": "Como a barra", "smooth": "Suave", "elastic": "Elástica", "none": "Nenhuma" },
+        "opening": { "rise": "Subir", "drop": "Gota" },
         "openOn": { "click": "Ao clicar", "hover": "Também ao passar o mouse" }
       }
     }
@@ -432,6 +436,11 @@
     "style": "Estilo",
     "floating": "Flutuante",
     "fullBar": "Barra inteira",
+    "edgeStraight": "Reta",
+    "edgeWave": "Onda",
+    "wave": "Onda",
+    "waveHeight": "Altura",
+    "waveStill": "Com as animações desligadas (no Windows, ou com a animação dos painéis em Nenhuma), a borda fica reta.",
     "height": "Altura",
     "sameAsWindowsTaskbar": "Altura da barra do Windows",
     "corners": "Cantos",

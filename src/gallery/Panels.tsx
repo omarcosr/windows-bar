@@ -1,4 +1,4 @@
-import { Column, Input, Pressable, Row, Scroll, Switch, Text, View, component, createRef, memo, onMount, store, type VNode } from "@tarve/core";
+import { Column, Input, Pressable, Row, Scroll, Switch, Text, View, component, createRef, memo, onMount, store, viewport, type VNode } from "@tarve/core";
 import { config } from "../config";
 import { openBarSettings } from "../dock/widget-menu";
 import { t } from "../i18n";
@@ -152,7 +152,7 @@ const choiceName = (id: PanelId, key: string, option: string) => tr(`panels.opti
 const lookName = (key: string) => tr(`panels.options.look.${key}`);
 const lookChoiceName = (key: string, option: string) => tr(`panels.options.lookChoice.${key}.${option}`);
 
-const UNITS: Record<string, string> = { widthScale: "%", radius: " px", maxHeight: " px", textScale: "%", opacity: "%", speed: "%", warn: "%", danger: "%" };
+const UNITS: Record<string, string> = { widthScale: "%", radius: " px", maxHeight: " px", textScale: "%", opacity: "%", speed: "%", dropAmount: "%", dropSpeed: "%", warn: "%", danger: "%" };
 /** Where a limit starts when it is switched on from "automatic". */
 const LIMIT_FROM: Record<string, number> = { maxHeight: 640, maxItems: 6 };
 
@@ -163,6 +163,9 @@ function applies(key: string, values: Record<string, unknown>) {
   if (key === "opacity") return values.transparency === "custom";
   if (key === "accentColor") return values.accent === "custom";
   if (key === "speed") return values.animation !== "none";
+  // How things open does something only where they move: not with no motion, here or in Windows.
+  if (key === "opening") return values.animation !== "none" && !viewport().reducedMotion;
+  if (key === "dropAmount" || key === "dropSpeed") return values.animation !== "none" && !viewport().reducedMotion && values.opening === "drop";
   if (key === "customName") return values.greetingName === "custom";
   return true;
 }
@@ -171,7 +174,7 @@ function applies(key: string, values: Record<string, unknown>) {
 const LOOK_GROUPS: { title: "gallery.panels.textAndShape" | "gallery.panels.materialAndColor" | "gallery.panels.motion" | "gallery.panels.panelsOnly"; keys: LookKey[] }[] = [
   { title: "gallery.panels.textAndShape", keys: ["density", "textScale", "corners", "radius"] },
   { title: "gallery.panels.materialAndColor", keys: ["material", "transparency", "opacity", "accent", "accentColor"] },
-  { title: "gallery.panels.motion", keys: ["animation", "speed"] },
+  { title: "gallery.panels.motion", keys: ["animation", "speed", "opening", "dropAmount", "dropSpeed"] },
   { title: "gallery.panels.panelsOnly", keys: ["width", "widthScale", "maxHeight", "openOn"] },
 ];
 
@@ -569,9 +572,9 @@ function lookHint(key: string, look: Record<string, unknown>, readable: number) 
  * A card of the look all four panels share, kept from the last render while its props stay (see
  * `kept`): they are what it reads, the look and what its hints and accent field show (`readable`:
  * the opacity from which the text reads over any desktop, popup.ts readableOpacity; `barOpacity`:
- * the bar's).
+ * the bar's; `reducedMotion`: Windows', which hides how things open).
  */
-const LookCard = memo((props: { group: (typeof LOOK_GROUPS)[number]; look: LookValues; mode: string; barRadius: number; hex: string | undefined; readable: number; barOpacity: number }) => {
+const LookCard = memo((props: { group: (typeof LOOK_GROUPS)[number]; look: LookValues; mode: string; barRadius: number; hex: string | undefined; readable: number; barOpacity: number; reducedMotion: boolean }) => {
   const look = props.look as Record<string, unknown>;
   const specs = lookSpecs();
   return (
@@ -775,7 +778,7 @@ export function PanelsPage() {
       <Hardware key={id} id={id} />
       <SectionHead title={t("gallery.panels.look")} hint={t("gallery.panels.lookHint")} reset={isLookCustomised() && { label: t("gallery.panels.resetLook"), onClick: resetLook }} />
       {LOOK_GROUPS.map((group) => (
-        <LookCard key={group.title} group={group} look={look} mode={config.mode} barRadius={barLook().radius} hex={view.hex} readable={readableOpacity(panelLook(id), lightMaterial())} barOpacity={shownLook().opacity} />
+        <LookCard key={group.title} group={group} look={look} mode={config.mode} barRadius={barLook().radius} hex={view.hex} readable={readableOpacity(panelLook(id), lightMaterial())} barOpacity={shownLook().opacity} reducedMotion={viewport().reducedMotion} />
       ))}
       <View style={{ height: 8 }} />
       {/* As tall as the scroll area, less the page's bottom padding: a short panel's section can still reach its top (land). */}

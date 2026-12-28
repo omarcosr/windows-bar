@@ -1,5 +1,6 @@
 import { View, store, type Style } from "@tarve/core";
-import { config, lightBar, pearlBar } from "../config";
+import { config, lightBar, pearlBar, waveBar } from "../config";
+import { AroundCrest, crestCut, cutNode, edgePool, waveLive, wavePointer } from "../dock/wave-window";
 import { pearlPointer, pearlPointerGone } from "../glass/pearl";
 import { media, playerPath } from "../services/media";
 import type { RGB } from "../services/main-colour";
@@ -26,12 +27,17 @@ const shade = (rgb: RGB) => (onWhite() ? deep(rgb) : pale(rgb));
 /** From a tile's top to the bar's. */
 const aboveTile = () => (ui.dock.height - ui.tile.height) / 2;
 
-/** A pool of light falling from the bar's top edge, `reach` px to either side. */
-function Pool(props: { colour: RGB; alpha: number; reach: number; style: Style }) {
+/**
+ * A pool of light falling from the bar's top edge, `reach` px to either side. The wave's crest goes on
+ * in its light (dock/wave-window.tsx edgePool), which knows it by `name`: where its middle is across its
+ * box once moved (`centre`, 0–1), and how strong it is shown (`shown`, its style's opacity).
+ */
+function Pool(props: { colour: RGB; alpha: number; reach: number; style: Style; name: string; centre?: number; shown?: number }) {
   const colour = onWhite() ? deep(props.colour) : props.colour;
   const { alpha } = props;
   return (
     <View
+      ref={waveBar() ? edgePool(props.name, { colour: lit(colour, alpha), reach: props.reach, centre: props.centre ?? 0.5, shown: props.shown ?? 1 }) : undefined}
       style={{
         position: "absolute",
         height: ui.dock.height,
@@ -41,7 +47,7 @@ function Pool(props: { colour: RGB; alpha: number; reach: number; style: Style }
           size: [props.reach, ui.dock.height * 0.85],
           stops: [
             { color: lit(colour, alpha), offset: 0 },
-            { color: lit(colour, alpha * 0.33), offset: 0.45 },
+            { color: lit(colour, alpha * POOL_MID), offset: POOL_AT },
             { color: lit(colour, 0), offset: 1 },
           ],
         },
@@ -51,6 +57,10 @@ function Pool(props: { colour: RGB; alpha: number; reach: number; style: Style }
     />
   );
 }
+
+/** A pool's light, of its strength at its middle, at its middle stop. */
+export const POOL_MID = 0.33;
+export const POOL_AT = 0.45;
 
 /** A lit stretch of the bar's top edge. */
 const edge = (colour: RGB, alpha: number): Style => ({
@@ -84,10 +94,19 @@ export function AppLights(props: { colour: RGB; mark: boolean; opened: boolean }
   const top = ui.app.plateOut - aboveTile() - 1;
   // Of its own width, around the plate's middle: the plate stretches on its way to another icon.
   const wide = (out: number): Style => ({ top, left: "50%", width: ui.app.plate - 2 + 2 * out, transform: { xPercent: -50 } });
+  // The wave's crest keeps clear of this line (dock/wave-window.tsx cutNode), in the plate's px.
+  const cut = waveBar() ? cutNode(`app-edge:${colour.join(",")}`) : null;
+  const line = () => <View style={{ ...edge(shade(colour), 0.45), ...wide(58) }} />;
   return (
     <>
-      <Pool colour={colour} alpha={0.14} reach={105} style={wide(88)} />
-      <View style={{ ...edge(shade(colour), 0.45), ...wide(58) }} />
+      <Pool name={`app:${colour.join(",")}`} centre={0} colour={colour} alpha={0.14} reach={105} style={wide(88)} />
+      {cut ? (
+        <View ref={cut.ref} style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" }}>
+          {crestCut.shown.up ? <AroundCrest gap={cut.gap} line={line} /> : line()}
+        </View>
+      ) : (
+        line()
+      )}
       {props.opened ? (
         <View
           style={{
@@ -116,9 +135,11 @@ export function SongLight(props: { center: number }) {
   const reach = 100;
   return (
     <Pool
+      name="song"
       colour={colour ?? [255, 255, 255]}
       alpha={colour ? 0.14 : 0.06}
       reach={reach}
+      shown={media.playing ? 1 : 0.35}
       style={{ top: -aboveTile(), left: props.center - reach, width: 2 * reach, opacity: media.playing ? 1 : 0.35, transition: { opacity: { duration: 300, easing: "easeOut" } } }}
     />
   );
@@ -138,46 +159,68 @@ function pointerGone() {
   stopWatching?.();
   stopWatching = undefined;
   pearlPointerGone();
+  wavePointer(null);
   if (pointer.on) pointer.on = false;
 }
 
-/** On the bar: follows the pointer along it. */
+/** On the bar: follows the pointer along it, for the pearl's colours, the wave's crest and the pointer's light. */
 export function pointerLightProps() {
-  if (pearlBar())
-    return {
-      onPointerMove: (p: { x: number; y: number }) => {
-        pearlPointer(p.x, p.y);
-        stopWatching ??= whenPointerGone(pointerGone);
-      },
-      onPointerLeave: pointerGone,
-    };
-  if (!lightBar() || !config.pointerLight || dockVertical()) return {};
+  const pearl = pearlBar();
+  const wave = waveBar();
+  const light = !pearl && lightBar() && config.pointerLight && !dockVertical();
+  if (!pearl && !wave && !light) return {};
   return {
-    onPointerMove: (p: { x: number }) => {
-      pointer.x = p.x;
-      pointer.on = true;
+    onPointerMove: (p: { x: number; y: number }) => {
+      if (pearl) pearlPointer(p.x, p.y);
+      if (wave) wavePointer(dockVertical() ? p.y : p.x);
+      if (light) {
+        pointer.x = p.x;
+        pointer.on = true;
+      }
       stopWatching ??= whenPointerGone(pointerGone);
     },
     onPointerLeave: pointerGone,
   };
 }
 
-const POINTER_REACH = 110;
+/** How far the pointer's light reaches to either side of it. */
+export const POINTER_REACH = 110;
 
-/** The pointer's light on the bar's top edge. */
-export function PointerLight() {
-  if (!lightBar() || !config.pointerLight || dockVertical()) return null;
-  // On the app in front that app's light is there already: both together reach further than either.
+/** A light on a light bar shows as Fluent's light reveal does: a soft ink line. */
+const pointerLook = (): [RGB, number] => (onWhite() ? [[22, 26, 43], 0.12] : [[255, 255, 255], 0.28]);
+const castsPointerLight = () => lightBar() && config.pointerLight && !dockVertical();
+
+/** The pointer's light at its middle, or null where the bar casts none. */
+export function pointerLightColour() {
+  return castsPointerLight() ? lit(...pointerLook()) : null;
+}
+
+/** On the app in front that app's light is there already: both together reach further than either. */
+function appLitHere() {
   const front = desktop.apps.find((a) => a.key === desktop.activeKey);
-  const lit = !!config.appLight && !spreading() && !!pointer.app && pointer.app === front?.key && !front.windows.some((w) => flashing(Number(w.hwnd)));
+  return !!config.appLight && !spreading() && !!pointer.app && pointer.app === front?.key && !front.windows.some((w) => flashing(Number(w.hwnd)));
+}
+
+/** Whether the pointer's light is cast now (its strength fades to that). */
+export const pointerLightShows = () => pointer.on && !appLitHere();
+
+/** The pointer's light on the bar's top edge; on a wave's crest it goes where the crest is, as strong as the crest has it, and along its outline (dock/wave-window.tsx). */
+export function PointerLight() {
+  if (!castsPointerLight()) return null;
+  const line: Style = { ...edge(...pointerLook()), top: 0, left: -POINTER_REACH, width: 2 * POINTER_REACH };
+  if (waveLive()) {
+    const light = () => <View style={{ ...line, opacity: crestCut.glow, transform: crestCut.at }} />;
+    return (
+      <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" }}>
+        {crestCut.shown.up ? <AroundCrest gap={crestCut.gap} line={light} /> : light()}
+      </View>
+    );
+  }
+  const lit = appLitHere();
   return (
     <View
       style={{
-        // A light on a light bar shows as Fluent's light reveal does: a soft ink line.
-        ...edge(onWhite() ? [22, 26, 43] : [255, 255, 255], onWhite() ? 0.12 : 0.28),
-        top: 0,
-        left: -POINTER_REACH,
-        width: 2 * POINTER_REACH,
+        ...line,
         opacity: pointer.on && !lit ? 1 : 0,
         transform: `translateX(${Math.round(pointer.x)}px)`,
         // Gives way as fast as the app's plate appears (SlidingPlate).
