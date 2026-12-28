@@ -1,10 +1,12 @@
 import { store } from "@tarve/core";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, watch } from "node:fs";
 import { join } from "node:path";
-import { configDir } from "../config";
+import { config, configDir, onConfigSaved } from "../config";
 import { writeFileAtomic } from "../runtime/atomic-file";
+import { mainBar } from "../runtime/bar";
 import { idleMs } from "../native/launcher-idle";
-import { desktop, windowsPoller } from "./windows";
+import { frontApp, otherBars, windowsPoller } from "./windows";
+import { onTaskbarPrefsChange } from "./taskbar-prefs";
 import { onExit } from "./exit";
 import { awaitInput, onShellEvent } from "../native/shell-events";
 import { formatDuration as spanText } from "../native/locale-format";
@@ -26,7 +28,8 @@ const IDLE_MS = 5 * 60_000;
 /** A gap longer than this between two samples (sleep, a stalled loop) is not counted. */
 const MAX_STEP_S = IDLE_MS / 1000 + 90;
 const KEEP_DAYS = 14;
-const filePath = join(configDir, "screen-time.json");
+const FILE = "screen-time.json";
+const filePath = join(configDir, FILE);
 
 export interface AppUsage {
   name: string;
@@ -124,7 +127,7 @@ function sample(away = false) {
   const idle = idleMs();
   away ||= idle > IDLE_MS;
   lastSample = away ? 0 : now;
-  const app = desktop.activeKey ? desktop.apps.find((a) => a.key === desktop.activeKey) : undefined;
+  const app = frontApp();
   screenTime.current = !away && app ? app.key : "";
   if (!app || !prev || now - prev > MAX_STEP_S * 1000) return;
   const end = Math.min(now, now - idle + IDLE_MS);
@@ -155,8 +158,11 @@ let stopExitHook: (() => void) | null = null;
  * change credits the app that was in front up to now: the shell event comes before the app list
  * moves on to the new one (scheduleRefresh), so desktop.activeKey is still the previous app.
  * Keeps counting behind a full-screen app: that app (a game, a video) is the one in front.
+ * Only the main bar counts and writes screen-time.json, for the widgets of every bar: the others
+ * read it again each time it is written.
  */
 export function acquireScreenTime(): () => void {
+  if (!mainBar) return followFile();
   if (users++ === 0) startTracking();
   let released = false;
   return () => {
@@ -168,6 +174,57 @@ export function acquireScreenTime(): () => void {
 
 let users = 0;
 let stopTracking: (() => void) | null = null;
+
+let followers = 0;
+let stopFollowing: (() => void) | null = null;
+
+/** Another bar's widgets: the days as the main bar last wrote them. */
+function followFile(): () => void {
+  if (followers++ === 0) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const watcher = watch(configDir, (_event, name) => {
+        if (name !== FILE) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          days = load();
+          screenTime.rev++;
+        }, 50);
+      });
+      watcher.unref();
+      stopFollowing = () => {
+        clearTimeout(timer);
+        watcher.close();
+      };
+    } catch (error) {
+      console.error("[screen-time] the main bar's counts show as they were:", error);
+    }
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--followers === 0) stopFollowing?.();
+  };
+}
+
+/** The widgets that show screen time: the main bar counts for those on the other bars too. */
+const SHOWN_BY = new Set(["launcher-commands", "launcher-day-timeline", "launcher-screen-time"]);
+if (mainBar) {
+  let held: (() => void) | null = null;
+  const forOthers = () => {
+    const wanted = otherBars() && !!config.secondaryWidgets?.some((w) => SHOWN_BY.has(w.type));
+    if (wanted && !held) held = acquireScreenTime();
+    else if (!wanted && held) {
+      held();
+      held = null;
+    }
+  };
+  onConfigSaved(forOthers);
+  onTaskbarPrefsChange(forOthers);
+  // Once the bar has started: not while its modules load.
+  setTimeout(forOthers, 0);
+}
 
 function startTracking() {
   const releaseWindows = windowsPoller.acquire();

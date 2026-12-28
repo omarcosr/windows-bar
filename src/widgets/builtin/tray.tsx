@@ -465,6 +465,7 @@ function rowChildren(inline: TrayIcon[], preview: boolean | undefined, movable: 
 export default defineWidget({
   type: "tray",
   sideForm: "full",
+  mainBarOnly: true,
   name: t("widgets.tray.systemTray"),
   description: t("widgets.tray.iconsOfBackgroundApps"),
   category: "system",

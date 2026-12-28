@@ -2,6 +2,7 @@ import { Column, Text } from "@tarve/core";
 import { placeTrayOverDock } from "../../dock/state";
 import { showInputSwitcher } from "../../native/input-switcher";
 import { nextKeyboardLayout } from "../../native/status";
+import { mainBar } from "../../runtime/bar";
 import { foregroundApp, launch } from "../../services/windows";
 import { languagePoller, refreshLanguage, status } from "../../services/status";
 import { ui, risen } from "../../theme";
@@ -18,9 +19,13 @@ function switchLanguage() {
   if (nextKeyboardLayout(foregroundApp())) setTimeout(refreshLanguage, 250);
 }
 
-/** Windows' input switcher panel, as the taskbar's language button opens it (native/input-switcher.ts). */
+/**
+ * Windows' input switcher panel, as the taskbar's language button opens it (native/input-switcher.ts).
+ * Windows places it against the tray host's notification area, which only the main bar has: on the
+ * others the click switches to the next language at once.
+ */
 function openInputSwitcher() {
-  // Windows places the panel against the tray host's notification area: where the dock has it now.
+  if (!mainBar) return switchLanguage();
   placeTrayOverDock();
   showInputSwitcher(switchLanguage);
 }

@@ -1,4 +1,8 @@
-import { Path, Svg, Circle, Text, View, Column } from "@tarve/core";
+import { Path, Svg, Circle, Text, View, Column, toRaw } from "@tarve/core";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { config, configDir, onConfigSaved } from "../../../config";
+import { mainBar } from "../../../runtime/bar";
 import { systemSound } from "../../../native/productivity-sound";
 import { numeric, ui, onWhite } from "../../../theme";
 import { formatTime } from "../../../native/locale-format";
@@ -63,21 +67,59 @@ export function Ring(props: { value: number; size?: number; color: string; width
  * Keeps a counter's state in its instance config under `run`, so a restart of the bar (every update
  * is one) brings it back: call the returned save on each change of state, never per tick. The state
  * holds wall-clock instants, so the time the bar was closed counts. A gallery preview never writes.
+ * The same widget on several bars (the other displays' share their widgets) is one counter: a state
+ * another bar saved is handed to `take` as the config brings it.
  */
-export function persist<T extends object>(ctx: WidgetContext<{ run?: T }>, snapshot: () => T) {
+export function persist<T extends object>(ctx: WidgetContext<{ run?: T }>, snapshot: () => T, take: (run: T) => void) {
   if (ctx.instanceId.startsWith("preview:")) return () => {};
+  const text = (run: T | undefined) => JSON.stringify(toRaw(run) ?? null);
+  let saved = text(ctx.config.run);
+  ctx.onDispose(
+    onConfigSaved(() => {
+      const run = ctx.config.run;
+      if (text(run) === saved) return;
+      saved = text(run);
+      if (run) take(structuredClone(toRaw(run)));
+    }),
+  );
   return () => {
-    ctx.config.run = snapshot();
+    const run = snapshot();
+    saved = text(run);
+    ctx.config.run = run;
     ctx.save();
   };
 }
 
 export const FLASH_MS = 10_000;
 
-/** Ends a countdown: the Windows sound-scheme beep (if enabled) and a flashing tile. */
-export function ring(state: { flashUntil: number }, sound: boolean) {
+const RINGS = join(configDir, "rings");
+/** How long a claim on an end is kept: far longer than the moment between two bars' ends of one counter. */
+const CLAIM_KEPT_MS = 86_400_000;
+
+/**
+ * Whether this bar sounds the end at `at` of the counter `id`: the same widget on several bars sounds
+ * once. One of the main bar's is only there; one of the other displays' bars, which share theirs, is
+ * sounded by whichever claims that end first (a file made only when it is not there yet).
+ */
+function soundsHere(id: string, at: number): boolean {
+  if (config.widgets.some((w) => w.id === id)) return mainBar;
+  if (mainBar || !config.secondaryWidgets?.some((w) => w.id === id)) return true;
+  try {
+    mkdirSync(RINGS, { recursive: true });
+    writeFileSync(join(RINGS, `${encodeURIComponent(id)}@${at}`), "", { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    console.error("[productivity] could not claim the end of", id, error);
+    return true;
+  }
+  for (const name of readdirSync(RINGS)) if (Number(name.slice(name.lastIndexOf("@") + 1)) < Date.now() - CLAIM_KEPT_MS) rmSync(join(RINGS, name), { force: true });
+  return true;
+}
+
+/** Ends a countdown at its `endsAt`: a flashing tile on each bar it is on, and the Windows sound-scheme beep (if enabled) from one of them. */
+export function ring(ctx: WidgetContext<object>, state: { flashUntil: number; endsAt: number }, sound: boolean) {
   state.flashUntil = Date.now() + FLASH_MS;
-  if (sound) systemSound("asterisk");
+  if (sound && soundsHere(ctx.instanceId, state.endsAt)) systemSound("asterisk");
 }
 
 /** The tile background while it flashes (alternating every half second), else undefined. */

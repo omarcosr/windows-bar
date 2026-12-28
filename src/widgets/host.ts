@@ -1,5 +1,6 @@
-import type { AppHandle } from "@tarve/core";
-import { saveConfig, type WidgetInstance } from "../config";
+import { toRaw, type AppHandle } from "@tarve/core";
+import { config, onConfigSaved, saveConfig, type WidgetInstance } from "../config";
+import { mainBar } from "../runtime/bar";
 import { getWidget } from "./registry";
 import { clockGroup, onClock, type ClockGroup } from "../services/clock";
 import type { WidgetContext, WidgetDefinition } from "./types";
@@ -21,17 +22,42 @@ export function setWidgetApp(app: AppHandle) {
   appHandle = app;
 }
 
-export function mountWidget(instance: WidgetInstance): MountedWidget | undefined {
-  const existing = mounted.get(instance.id);
-  if (existing) return existing;
-  const definition = getWidget(instance.type);
-  if (!definition) return undefined;
+/** Whether a widget of `type` has a place on this process's bar: one only the main bar has is not drawn on the others. */
+export const onThisBar = (type: string) => mainBar || !getWidget(type)?.mainBarOnly;
 
-  // Fill in config keys added since the instance was saved.
+/** The instance placed under `id`, on this bar or the others' (config.secondaryWidgets). */
+function placed(id: string): WidgetInstance | undefined {
+  return config.widgets.find((w) => w.id === id) ?? config.secondaryWidgets?.find((w) => w.id === id);
+}
+
+/** Fills in config keys added since the instance was saved. */
+function completed(instance: WidgetInstance, definition: WidgetDefinition) {
   for (const [key, value] of Object.entries(definition.defaultConfig)) {
     if (!(key in instance.config)) instance.config[key] = structuredClone(value);
   }
+  return instance;
+}
 
+/**
+ * A mounted widget follows its instance when the config brings it anew (another bar's change comes
+ * from the main one whole: runtime/bar.ts), before the widgets' own listeners hear of the change.
+ */
+function follow(widget: MountedWidget, instance: WidgetInstance | undefined) {
+  if (instance && toRaw(instance) !== toRaw(widget.instance)) widget.instance = completed(instance, widget.definition);
+}
+onConfigSaved(() => {
+  for (const widget of mounted.values()) follow(widget, placed(widget.instance.id));
+});
+
+export function mountWidget(instance: WidgetInstance): MountedWidget | undefined {
+  const existing = mounted.get(instance.id);
+  if (existing) {
+    follow(existing, instance);
+    return existing;
+  }
+  const definition = getWidget(instance.type);
+  if (!definition) return undefined;
+  completed(instance, definition);
   // A gallery preview is a picture with sample data: it reads once, and only the clocks it
   // subscribes to on the shared clock move it, while it is seen (clocks). Ninety live previews
   // (clocks, pollers, network refreshes) each re-rendering the gallery made it crawl.
@@ -47,9 +73,13 @@ export function mountWidget(instance: WidgetInstance): MountedWidget | undefined
       console.error(label, error);
     }
   };
+  /** The instance as the config holds it now (follow). */
+  let live = instance;
   const ctx: WidgetContext<Record<string, unknown>> = {
     instanceId: instance.id,
-    config: instance.config,
+    get config() {
+      return live.config;
+    },
     get app() {
       if (!appHandle) throw new Error("widget used the app before it started");
       return appHandle;
@@ -102,7 +132,12 @@ export function mountWidget(instance: WidgetInstance): MountedWidget | undefined
   };
   const [state, clocks] = preview ? clockGroup(() => definition.setup(ctx)) : [definition.setup(ctx), undefined];
   const widget: MountedWidget = {
-    instance,
+    get instance() {
+      return live;
+    },
+    set instance(next) {
+      live = next;
+    },
     definition,
     ctx,
     state,

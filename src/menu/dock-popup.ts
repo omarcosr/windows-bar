@@ -2,6 +2,7 @@ import type { AppHandle, ScreenInfo, SizeEvent } from "@tarve/core";
 import { waveBar } from "../config";
 import { waveReach } from "../dock/wave-window";
 import { DockWindow } from "../native/dock-window";
+import { barScreen } from "../runtime/bar";
 import { windowRect } from "../native/win32";
 import { dockEdge } from "../services/taskbar-prefs";
 import { windowOverlapPx } from "../theme";
@@ -54,12 +55,12 @@ const LEANS: readonly [Lean, number][] = [
 ];
 
 /**
- * The monitor point `p` is on (the primary one when it is on none or unknown): its scale and the
- * area a popup there stays inside, the whole screen or its work area (without the taskbar and AppBars).
+ * The monitor point `p` is on (this bar's when it is on none or unknown): its scale and the area a
+ * popup there stays inside, the whole screen or its work area (without the taskbar and AppBars).
  */
 export function monitorAt(screens: ScreenInfo[], p: { x: number; y: number } | null, workArea = false) {
   const hit = p && screens.find((s) => p.x >= s.x && p.x < s.x + s.width && p.y >= s.y && p.y < s.y + s.height);
-  const screen = hit || screens.find((s) => s.primary) || screens[0];
+  const screen = hit || barScreen(screens) || screens.find((s) => s.primary) || screens[0];
   if (!screen) return null;
   const { x, y, width, height } = workArea ? screen.workArea : screen;
   return { scale: screen.scale || 1, area: { x, y, width, height } };

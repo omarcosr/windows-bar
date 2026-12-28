@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { configDir } from "../config";
 import { takeHeld, type HeldTime } from "../native/ffi";
 import { onShellEvent } from "../native/shell-events";
+import { barDisplay } from "../runtime/bar";
 import { onExit } from "./exit";
 import { appendCapped, localStamp } from "./log-file";
 import { dockAway, onDockCoveredChange } from "./poller";
@@ -28,6 +29,8 @@ const LOG = join(configDir, "stalls.log");
 // Past the longest timer step ffi.ts times on: one step alone is a short call's rounding.
 const HELD_MS = 20;
 const HELD_SHOWN = 4;
+/** Each bar's process writes to the same log (runtime/bar.ts): the lines of another display's bar say which. */
+const BAR = barDisplay ? ` [bar ${barDisplay.x},${barDisplay.y}]` : "";
 
 function write(text: string) {
   if (!text) return;
@@ -80,7 +83,7 @@ export function watchStalls() {
     const before = used;
     used = cpu();
     if (late <= STALL_MS) return;
-    const line = `${localStamp(Date.now() - late)} ${Math.round(late)} ms: ${why(interval, before, used, holds)}\n`;
+    const line = `${localStamp(Date.now() - late)}${BAR} ${Math.round(late)} ms: ${why(interval, before, used, holds)}\n`;
     pending.add(line);
     setTimeout(() => pending.delete(line) && write(line), SETTLE_MS).unref?.();
   };

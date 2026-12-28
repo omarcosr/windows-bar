@@ -1359,6 +1359,8 @@ export function serve(lookups: ShellLookups, fs: Fs, cacheDir: string) {
   };
   /** Written into each file: one written under other rules is not read. */
   const FORMAT = 3;
+  /** A temporary file no older than this may be a write under way. */
+  const TEMP_MS = 60_000;
   /** A cache file's header and pixels, while the files its icon came from are as they were. */
   function current(file: string): { head: { path: string; px: number; width: number; height: number }; rgba: Uint8Array } | null {
     let data: Uint8Array;
@@ -1398,8 +1400,10 @@ export function serve(lookups: ShellLookups, fs: Fs, cacheDir: string) {
       const data = new Uint8Array(head.length + pixels.rgba.length);
       data.set(head);
       data.set(pixels.rgba, head.length);
-      fs.writeFileSync(`${file}.tmp`, data);
-      fs.renameSync(`${file}.tmp`, file);
+      // Each bar's process (runtime/bar.ts) its own: two writing the same icon each replace it whole.
+      const temp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(temp, data);
+      fs.renameSync(temp, file);
     } catch (error) {
       console.error("[shell-worker] icon cache", error);
     }
@@ -1432,6 +1436,8 @@ export function serve(lookups: ShellLookups, fs: Fs, cacheDir: string) {
     const name = unchecked.pop();
     if (name === undefined) return false;
     const file = `${cacheDir}\\${name}`;
+    // Another bar's write under way; one older was left by a process that ended in the middle of it.
+    if (name.endsWith(".tmp") && Date.now() - (stamp(file)?.[1] ?? 0) < TEMP_MS) return true;
     if (!name.endsWith(".rgba") || !current(file)) {
       try {
         fs.unlinkSync(file);

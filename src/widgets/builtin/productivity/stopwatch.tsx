@@ -39,7 +39,14 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
   defaultConfig: {},
   setup(ctx) {
     const state = makeState(ctx.config.run);
-    const save = persist(ctx, () => ({ running: state.running, startAt: state.startAt, acc: state.acc, laps: [...state.laps] }));
+    const save = persist(
+      ctx,
+      () => ({ running: state.running, startAt: state.startAt, acc: state.acc, laps: [...state.laps] }),
+      (run) => {
+        Object.assign(state, run, { now: Date.now() });
+        sub.update();
+      },
+    );
     const elapsed = () => state.acc + (state.running ? Date.now() - state.startAt : 0);
     // Tenths only move while it runs and the dock is visible: the shared clock wakes on the next
     // tenth of the elapsed time only then (a covered dock catches up once when it is back).

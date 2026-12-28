@@ -4,18 +4,20 @@
 //!
 //!   windowsbar-watchdog launch <dock window> <snapshot> [<dock exe> <ms>]
 //!     Run and awaited by the dock, which puts a handle of itself, one of its "taskbar hidden" event
-//!     and one of its state byte (memory it shares) into it and writes their values to its stdin:
+//!     and one of its memory shared with the watchdog into it and writes their values to its stdin:
 //!     starts `watch` outside the dock's job, then exits 0 printing its pid once it is armed, or
 //!     exits 1 printing why it is not.
 //!   windowsbar-watchdog watch <dock handle> <dock window> <snapshot> <armed event> <hidden event> <state> [<dock exe> <ms>]
 //!     Started by `launch` with the handles it names (<state> 0 when the dock gave none): waits for
-//!     the dock to end. If the dock set the hidden event, it removes the dock's AppBar, gives
-//!     Explorer's taskbar the state the dock put in the state byte (else the one kept in the
-//!     snapshot, else 0: shown without auto-hide) and shows it, waiting for Explorer's taskbar when it
-//!     has to, until the taskbar holds it a while (visible, on its monitor, with that auto-hide); then
-//!     it drops the snapshot, which it repaired first when it held another state or none. A newer
-//!     dock's watchdog taking over stops it and leaves the snapshot to that dock. Given the dock's
-//!     exe, starts it again when the dock crashed after running `ms` or longer.
+//!     the dock to end. It lets go of the strips of the bars on other displays whose windows went
+//!     with it. If the dock set the hidden event, it shows Explorer's taskbars on the other displays
+//!     when the dock hid some, removes the dock's AppBar, gives Explorer's taskbar the state the dock
+//!     put in the state byte (else the one kept in the snapshot, else 0: shown without auto-hide) and
+//!     shows it, waiting for Explorer's taskbar when it has to, until the taskbar holds it a while
+//!     (visible, on its monitor, with that auto-hide); then it drops the snapshot, which it repaired
+//!     first when it held another state or none. A newer dock's watchdog taking over stops it and
+//!     leaves the snapshot to that dock. Given the dock's exe, starts it again when the dock crashed
+//!     after running `ms` or longer.
 #![windows_subsystem = "windows"]
 
 use std::ffi::{c_void, OsStr, OsString};
@@ -53,6 +55,10 @@ const WM_COPYDATA: u32 = 0x004A;
 const SMTO_ABORTIFHUNG: u32 = 0x0002;
 const MONITOR_DEFAULTTONEAREST: u32 = 2;
 const FILE_MAP_READ: u32 = 0x0004;
+/// The memory the dock shares (src/native/watchdog.ts): at 0 the state byte; at 1, 1 while it hides
+/// Explorer's taskbars on other displays too; from 4 on, the windows of the bars on other displays,
+/// 32 bits each, 0 for none.
+const SECTION_BYTES: usize = 64;
 /// How long a restore waits for Explorer's taskbar to take the state back.
 const EXPLORER_WAIT: Duration = Duration::from_secs(600);
 /// Between two tries of a restore while Explorer's taskbar is missing, without the lock.
@@ -183,6 +189,7 @@ extern "system" {
     fn GetClassNameW(window: Hwnd, name: *mut u16, size: i32) -> i32;
     fn GetWindowTextW(window: Hwnd, text: *mut u16, size: i32) -> i32;
     fn IsWindowVisible(window: Hwnd) -> i32;
+    fn IsWindow(window: Hwnd) -> i32;
     fn ShowWindowAsync(window: Hwnd, command: i32) -> i32;
     fn GetWindowRect(window: Hwnd, rect: *mut [i32; 4]) -> i32;
     fn MonitorFromWindow(window: Hwnd, flags: u32) -> isize;
@@ -231,6 +238,57 @@ fn explorer_taskbar(class: &[u16]) -> Option<(Hwnd, u32)> {
 /// taskbar (SHAppBarMessage is only sent once that taskbar is found).
 fn taskbar_class() -> Vec<u16> {
     wide(std::env::var_os("WINDOWSBAR_WATCHDOG_TASKBAR").unwrap_or_else(|| "Shell_TrayWnd".into()))
+}
+
+/// The class of Explorer's taskbars on the other displays; for tests, that taskbar's class with
+/// ".Secondary" (see taskbar_class).
+fn secondary_class() -> Vec<u16> {
+    wide(std::env::var_os("WINDOWSBAR_WATCHDOG_TASKBAR").map_or_else(
+        || "Shell_SecondaryTrayWnd".into(),
+        |class| {
+            let mut class = class;
+            class.push(".Secondary");
+            class
+        },
+    ))
+}
+
+/// Shows each of Explorer's taskbars on the other displays that is hidden, as the dock hides those
+/// of the displays it has bars on. Found by class alone, never by where they are: one hidden after
+/// this watchdog was armed, one Explorer moved to another display or another scale, is shown all
+/// the same. A window met twice ends the walk (one restacked meanwhile can send FindWindowEx back
+/// to the first).
+unsafe fn show_secondaries() {
+    let class = secondary_class();
+    let mut seen = Vec::new();
+    let mut tray = 0;
+    loop {
+        tray = FindWindowExW(0, tray, class.as_ptr(), null());
+        if tray == 0 || seen.contains(&tray) {
+            return;
+        }
+        seen.push(tray);
+        let mut pid = 0;
+        GetWindowThreadProcessId(tray, &mut pid);
+        if IsWindowVisible(tray) == 0 && image_name(pid).is_some_and(|name| name.to_lowercase().ends_with("\\explorer.exe")) {
+            ShowWindowAsync(tray, SW_SHOWNA);
+        }
+    }
+}
+
+/// Has Explorer let go of the strip of each bar on another display among `bars` whose window is gone
+/// (ended with the dock, or since): Explorer keeps it reserved, as the dock's own after a crash. A
+/// bar still running lets go of its own: those are returned.
+unsafe fn let_go_of_bars(bars: &[Hwnd]) -> Vec<Hwnd> {
+    let (running, gone): (Vec<Hwnd>, Vec<Hwnd>) = bars.iter().copied().partition(|&bar| IsWindow(bar) != 0);
+    if !gone.is_empty() {
+        if let Some((tray, _)) = explorer_taskbar(&taskbar_class()) {
+            for bar in gone {
+                appbar(tray, ABM_REMOVE, bar, 0);
+            }
+        }
+    }
+    running
 }
 
 /// How long a restore waits for Explorer; WINDOWSBAR_WATCHDOG_WAIT_MS shortens it for tests.
@@ -381,10 +439,15 @@ fn watch(dock: Handle, dock_window: Hwnd, snapshot: &OsStr, armed: Handle, hidde
         }
         (lock, dock_pid, identity)
     };
+    let (secondaries, bars) = unsafe { given_displays(state) };
+    let running = unsafe { let_go_of_bars(&bars) };
     // A dock that never hid the taskbar, or gave it back and saw it hold, has nothing to give back.
     let (code, taken_over) = if unsafe { WaitForSingleObject(hidden, 0) } != WAIT_OBJECT_0 {
         (0, false)
     } else {
+        if secondaries {
+            unsafe { show_secondaries() };
+        }
         let kept = read_snapshot(snapshot);
         // The state byte first: the dock fills it before it hides the taskbar, and a full or failing
         // disk may have kept the state from the snapshot. With neither, the taskbar is given back
@@ -402,14 +465,34 @@ fn watch(dock: Handle, dock_window: Hwnd, snapshot: &OsStr, armed: Handle, hidde
             Restore::TakenOver => (0, true),
         }
     };
+    // Bars still running as the dock ended mostly end themselves; one ended since without letting go.
+    unsafe { let_go_of_bars(&running) };
     if let (false, Some((exe, after))) = (taken_over, relaunch) {
         unsafe {
-            if relaunch_due(dock, dock_pid, &identity, exe, after) {
+            if relaunch_due(dock, dock_pid, &identity, &bars, exe, after) {
                 start_dock(exe);
             }
         }
     }
     code
+}
+
+/// What the dock put in the rest of the memory it shares (`section`, null when it gave none, see
+/// SECTION_BYTES): whether it hid Explorer's taskbars on other displays, and the windows of its bars
+/// on other displays.
+unsafe fn given_displays(section: Handle) -> (bool, Vec<Hwnd>) {
+    if section.is_null() {
+        return (false, Vec::new());
+    }
+    let view = MapViewOfFile(section, FILE_MAP_READ, 0, 0, SECTION_BYTES);
+    if view.is_null() {
+        return (false, Vec::new());
+    }
+    let bytes = std::slice::from_raw_parts(view, SECTION_BYTES);
+    let secondaries = bytes[1] == 1;
+    let bars = bytes[4..].chunks_exact(4).map(|window| u32::from_le_bytes([window[0], window[1], window[2], window[3]]) as Hwnd).filter(|&window| window != 0).collect();
+    UnmapViewOfFile(view);
+    (secondaries, bars)
 }
 
 /// The state the dock put in the byte of memory it shares (`section`, null when it gave none):
@@ -623,8 +706,9 @@ unsafe fn dock_identity(window: Hwnd, dock_pid: u32) -> Option<(Vec<u16>, Vec<u1
     (class_length > 0 && title_length > 0).then(|| (class[..=class_length].to_vec(), title[..=title_length].to_vec()))
 }
 
-/// Another process has a window like the dock's: another dock runs.
-unsafe fn other_dock(identity: &Option<(Vec<u16>, Vec<u16>)>, dock_pid: u32) -> bool {
+/// Another process has a window like the dock's, not one of the dock's `bars` on other displays:
+/// another dock runs.
+unsafe fn other_dock(identity: &Option<(Vec<u16>, Vec<u16>)>, dock_pid: u32, bars: &[Hwnd]) -> bool {
     let Some((class, title)) = identity else { return false };
     let mut window = 0;
     loop {
@@ -634,7 +718,7 @@ unsafe fn other_dock(identity: &Option<(Vec<u16>, Vec<u16>)>, dock_pid: u32) -> 
         }
         let mut pid = 0;
         GetWindowThreadProcessId(window, &mut pid);
-        if pid != dock_pid {
+        if pid != dock_pid && !bars.contains(&window) {
             return true;
         }
     }
@@ -664,9 +748,9 @@ fn crashed(code: u32) -> bool {
 }
 
 /// Whether the dock crashed after more than `after` ms (a quicker crash would only come again),
-/// with no other dock running, no update on trial (Tarve's rollback watchdog starts the build it
-/// keeps) and the session not ending.
-unsafe fn relaunch_due(dock: Handle, dock_pid: u32, identity: &Option<(Vec<u16>, Vec<u16>)>, exe: &OsStr, after: u64) -> bool {
+/// with no other dock running (its own `bars` on other displays are none), no update on trial
+/// (Tarve's rollback watchdog starts the build it keeps) and the session not ending.
+unsafe fn relaunch_due(dock: Handle, dock_pid: u32, identity: &Option<(Vec<u16>, Vec<u16>)>, bars: &[Hwnd], exe: &OsStr, after: u64) -> bool {
     let mut code = 0;
     GetExitCodeProcess(dock, &mut code);
     let (mut created, mut ended, mut kernel, mut user) = (0, 0, 0, 0);
@@ -676,7 +760,7 @@ unsafe fn relaunch_due(dock: Handle, dock_pid: u32, identity: &Option<(Vec<u16>,
     crashed(code)
         && ended.saturating_sub(created) / 10_000 > after
         && GetSystemMetrics(SM_SHUTTINGDOWN) == 0
-        && !other_dock(identity, dock_pid)
+        && !other_dock(identity, dock_pid, bars)
         && !Path::new(&trial).exists()
 }
 

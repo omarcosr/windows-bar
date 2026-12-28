@@ -107,7 +107,9 @@ const ElementFromHandle = 6;
 const CreatePropertyCondition = 23;
 // IUIAutomationElement slots.
 const CreateCacheRequest = 20;
+const FindFirst = 5;
 const FindAllBuildCache = 8;
+const GetCurrentPatternAs = 14;
 const get_CachedName = 55;
 const get_CachedAutomationId = 61;
 const get_CachedClassName = 62;
@@ -129,9 +131,15 @@ const IID_StructureChangedEventHandler = "{e81d1b4e-11c5-42f8-9754-e7036c79f054}
 // IUIAutomationElementArray slots.
 const get_Length = 3;
 const GetElement = 4;
+// The Toggle pattern (Start's button has no Invoke pattern) and IUIAutomationTogglePattern's Toggle slot.
+const UIA_TogglePatternId = 10015;
+const IID_IUIAutomationTogglePattern = guid("94cf8058-9b8d-4ab9-8bfd-4cd0a33c8c70");
+const Toggle = 3;
 
 let automation: Pointer | null = null;
 let condition: Pointer | null = null;
+/** The condition that finds Start's button (AutomationId "StartButton"), made the first time it is pressed. */
+let startButton: Pointer | null = null;
 /**
  * The properties a search or an event brings along with each element, so reading them never
  * calls back into Explorer.
@@ -171,16 +179,7 @@ async function setUp(): Promise<boolean> {
   const made = new BigUint64Array(1);
   if ((await ole32.CoCreateInstance(CLSID_CUIAutomation, null, CLSCTX_INPROC_SERVER, IID_IUIAutomation, made)) !== 0 || !made[0]) return false;
   automation = Number(made[0]) as Pointer;
-  // VARIANT (VT_BSTR) with the class name of the task list buttons; x64 passes it by reference.
-  const bstr = oleaut32.symbols.SysAllocString(Buffer.from("Taskbar.TaskListButtonAutomationPeer\0", "utf16le")) as Pointer;
-  const variant = new Uint8Array(24);
-  const v = new DataView(variant.buffer);
-  v.setUint16(0, VT_BSTR, true);
-  v.setBigUint64(8, BigInt(bstr as number), true);
-  out[0] = 0n;
-  const hr = com(automation, CreatePropertyCondition, ["i32", "ptr", "ptr"], UIA_ClassNamePropertyId, variant, out);
-  oleaut32.symbols.SysFreeString(bstr);
-  condition = hr === 0 ? outPtr() : null;
+  condition = propertyCondition(UIA_ClassNamePropertyId, BUTTON_CLASS);
   out[0] = 0n;
   if (com(automation, CreateCacheRequest, ["ptr"], out) === 0 && out[0]) {
     cache = outPtr()!;
@@ -189,6 +188,20 @@ async function setUp(): Promise<boolean> {
     com(cache, put_AutomationElementMode, ["i32"], 0);
   }
   return !!(condition && cache);
+}
+
+/** A condition, made in-process, that an element's string `property` is `value`; null when UIA made none. */
+function propertyCondition(property: number, value: string): Pointer | null {
+  // VARIANT (VT_BSTR); x64 passes it by reference.
+  const bstr = oleaut32.symbols.SysAllocString(Buffer.from(`${value}\0`, "utf16le")) as Pointer;
+  const variant = new Uint8Array(24);
+  const v = new DataView(variant.buffer);
+  v.setUint16(0, VT_BSTR, true);
+  v.setBigUint64(8, BigInt(bstr as number), true);
+  out[0] = 0n;
+  const hr = com(automation!, CreatePropertyCondition, ["i32", "ptr", "ptr"], property, variant, out);
+  oleaut32.symbols.SysFreeString(bstr);
+  return hr === 0 ? outPtr() : null;
 }
 
 function failed(error: unknown): null {
@@ -209,6 +222,45 @@ const bridgeClass = Buffer.from("Windows.UI.Composition.DesktopWindowContentBrid
 export function taskbarContent(): Pointer | null {
   const tray = explorerTray();
   return tray ? (user32.symbols.FindWindowExW(tray, null, bridgeClass, null) as Pointer | null) : null;
+}
+
+/**
+ * Presses Start's button on `tray`, Explorer's taskbar of another display (Shell_SecondaryTrayWnd),
+ * through UI Automation (its Toggle pattern; it has no Invoke): Start opens on that display, hidden
+ * taskbar or not, where SC_TASKLIST opens it on the primary one. Found from the XAML island inside
+ * the taskbar, as the task list's buttons are (taskbarContent): from the taskbar window UIA does not
+ * reach it. True once the press was taken; false with nothing pressed (no island, no button, no UIA,
+ * a call refused). Toggling it again does not close Start.
+ */
+export async function pressStartButton(tray: Pointer): Promise<boolean> {
+  const island = user32.symbols.FindWindowExW(tray, null, bridgeClass, null) as Pointer | null;
+  if (unsupported || !island) return false;
+  try {
+    if (!(await start())) return false;
+    startButton ??= propertyCondition(UIA_AutomationIdPropertyId, "StartButton");
+    if (!startButton) return false;
+    const found = new BigUint64Array(1);
+    // Each object asked for, released on the UIA thread once the next one is had (or not).
+    const next = async (from: Pointer | null, ask: (into: BigUint64Array) => Promise<number>) => {
+      found[0] = 0n;
+      try {
+        return (await ask(found)) === 0 && found[0] ? (Number(found[0]) as Pointer) : null;
+      } finally {
+        if (from) releaseOnUiaThread(from);
+      }
+    };
+    const root = await next(null, (into) => onUiaThread(automation!, ElementFromHandle, ["ptr", "buffer"], island, into));
+    const button = root && (await next(root, (into) => onUiaThread(root, FindFirst, ["i32", "ptr", "buffer"], TreeScope_Descendants, startButton, into)));
+    const toggle = button && (await next(button, (into) => onUiaThread(button, GetCurrentPatternAs, ["i32", "buffer", "buffer"], UIA_TogglePatternId, IID_IUIAutomationTogglePattern, into)));
+    if (!toggle) return false;
+    try {
+      return (await onUiaThread(toggle, Toggle, [])) === 0;
+    } finally {
+      releaseOnUiaThread(toggle);
+    }
+  } catch (error) {
+    return failed(error) ?? false;
+  }
 }
 
 /** Explorer's task list buttons, or null when they cannot be read (no Explorer taskbar, no UIA). */

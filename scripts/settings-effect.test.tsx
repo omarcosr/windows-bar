@@ -36,6 +36,8 @@ const motion = own ? await import("../src/motion") : ({} as never);
 const options = own ? await import("../src/panels/options") : ({} as never);
 const wave = own ? await import("../src/dock/wave-window") : ({} as never);
 const dropShape = own ? await import("../src/menu/drop-shape") : ({} as never);
+const bars = own ? await import("../src/gallery/bars") : ({} as never);
+const Widgets = own ? await import("../src/gallery/Widgets") : ({} as never);
 const { t } = own ? await import("../src/i18n") : ({} as never);
 const { taskbarPrefs } = own ? await import("../src/services/taskbar-prefs") : ({} as never);
 const { media } = own ? await import("../src/services/media") : ({} as never);
@@ -105,6 +107,8 @@ const PROBES: Record<string, () => unknown> = {
   // Clear of the neck's least: the lift as the stretch sets it.
   "look.dropAmount": () => (drops() ? dropShape.liftOf(100, 1, options.surfaceLook().dropAmount, 1000) : null),
   "look.dropSpeed": () => (drops() ? dropShape.dropPace(options.surfaceLook(), 200) : null),
+  // Which displays get a bar, connected or not. Not in ALT: hidden on one display while "primary", where no value gives another display a bar now.
+  multiMonitor: () => bars.barsOnOtherDisplays(),
 };
 
 /** Another value for each probed key, to try on a key whose control is hidden. */
@@ -317,4 +321,72 @@ test.if(own)("the opacity is offered in every material and mode, its top what th
   Object.assign(taskbarPrefs, { transparency: true });
   // A stored 100 % over the acrylic reads as what the acrylic keeps, as it is drawn.
   expect(opacityNow()).toBe(theme.acrylicTint(1) === theme.dockBackground(0.8) ? 0.8 : 0.88);
+});
+
+test.if(own)("the displays the bar shows on: offered with a second display or once chosen, each option changes which displays get a bar, and with one display only the primary has one", () => {
+  const failures: string[] = [];
+  const label = t("settings.barOnDisplays");
+  for (const count of [1, 2])
+    for (const multiMonitor of ["primary", "system", "all"] as const)
+      for (const mmEnabled of [false, true]) {
+        const scene = `${count}displays/${multiMonitor}/${mmEnabled ? "windowsOnAll" : "windowsOnMain"}`;
+        bars.displays.count = count;
+        Object.assign(config, { material: "default", mode: "floating", barEdge: "straight", reserveSpace: true, autoHide: false, hideNativeTaskbar: true, panels: {}, multiMonitor });
+        Object.assign(taskbarPrefs, { edge: "bottom", transparency: true, height: 48, mmEnabled });
+        const choice = controls("position", Settings.PositionPage()).find((c) => c.label === label);
+        if (!!choice !== (count > 1 || multiMonitor !== "primary")) failures.push(`${scene}: ${choice ? "shown" : "hidden"}`);
+        if (choice && (choice.description === t("settings.barOnDisplaysAsWindows")) !== (multiMonitor === "system")) failures.push(`${scene}: says it follows Windows' setting: ${json(choice.description)}`);
+        const others = multiMonitor === "all" || (multiMonitor === "system" && mmEnabled);
+        if (bars.otherBars() !== (count > 1 && others)) failures.push(`${scene}: other displays ${bars.otherBars() ? "have" : "lack"} a bar`);
+        audit(scene, { position: Settings.PositionPage }, [], failures);
+      }
+  bars.displays.count = 1;
+  Object.assign(config, { multiMonitor: "primary" });
+  Object.assign(taskbarPrefs, { mmEnabled: false });
+  expect(kindsOf(failures)).toEqual([]);
+});
+
+test.if(own)("the widgets' pages switch between the bars only while other displays have one, and each option shows that bar's widgets", () => {
+  /** The widgets "Na barra" lists, by id. */
+  const rows = () => {
+    const out: string[] = [];
+    const walk = (node: unknown): void => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) return node.forEach(walk);
+      const { type, props } = node as { type: any; props: Any };
+      if (type?.name === "PlacedRow") out.push(props.instance.id);
+      if (props) walk(props.children);
+    };
+    walk(Widgets.PlacedPage());
+    return json(out);
+  };
+  const main = json(config.widgets.map((w) => w.id));
+  config.secondaryWidgets = [
+    { id: "start-other", type: "start", config: {} },
+    { id: "tray-clock-other", type: "tray-clock", config: {} },
+  ];
+  const second = json(config.secondaryWidgets.map((w) => w.id));
+  const failures: string[] = [];
+  taskbarPrefs.mmEnabled = true;
+  for (const count of [1, 2])
+    for (const multiMonitor of ["primary", "system", "all"] as const) {
+      const scene = `${count}displays/${multiMonitor}`;
+      bars.displays.count = count;
+      config.multiMonitor = multiMonitor;
+      const choice = Widgets.ListSwitch() as { props: Any } | null;
+      if (!!choice !== (count > 1 && multiMonitor !== "primary")) failures.push(`${scene}: the switch is ${choice ? "shown" : "hidden"}`);
+      if (!choice) {
+        if (rows() !== main) failures.push(`${scene}: lists ${rows()}, not the main bar's`);
+        continue;
+      }
+      for (const option of [...choice.props.options].reverse()) {
+        choice.props.onChange(option.value);
+        const shown = (Widgets.ListSwitch() as { props: Any }).props.value;
+        if (shown !== option.value || rows() !== (option.value === "main" ? main : second)) failures.push(`${scene} ${option.value}: the switch shows ${shown}, the list ${rows()}`);
+      }
+    }
+  bars.displays.count = 1;
+  Object.assign(config, { multiMonitor: "primary", secondaryWidgets: null });
+  taskbarPrefs.mmEnabled = false;
+  expect(failures).toEqual([]);
 });

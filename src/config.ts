@@ -3,6 +3,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { protect, unprotect } from "./native/dpapi";
 import { writeFileAtomic } from "./runtime/atomic-file";
+import { mainBar } from "./runtime/bar";
+import { onMainMessage, tellMain } from "./runtime/bar-channel";
 import { onExit } from "./services/exit";
 import type { StoredPanels } from "./panels/options";
 // registry.ts imports only types: no cycle with the widget definitions, which import this module and register later.
@@ -101,9 +103,16 @@ export const attentionPresets: Record<Exclude<AttentionStyle, "custom">, Attenti
   },
 };
 
+export type MultiMonitor = "primary" | "system" | "all";
+
 export interface DockConfig {
   version: 3;
+  /** The main bar's, in order. */
   widgets: WidgetInstance[];
+  /** Those of the bars on the other displays, the same on each of them; null: never opened yet (runtime/bar.ts). */
+  secondaryWidgets: WidgetInstance[] | null;
+  /** The displays with a bar: the primary one, those Windows shows its taskbar on, or all. */
+  multiMonitor: MultiMonitor;
   /** Exclude WS_EX_TOOLWINDOW windows from the bar even when WS_EX_APPWINDOW is also set. */
   hideToolWindows: boolean;
   /** Reserve a strip at the bottom of the screen so maximized windows stop above the dock. */
@@ -247,6 +256,8 @@ const configPath = join(configDir, "config.json");
 
 export const defaultConfig = (): DockConfig => ({
   version: 3,
+  multiMonitor: "primary",
+  secondaryWidgets: null,
   reserveSpace: true,
   hideNativeTaskbar: false,
   stripFollowsApp: true,
@@ -324,20 +335,32 @@ let writable = true;
 type Sealed = { dpapi: string };
 const isSealed = (value: unknown): value is Sealed => typeof value === "object" && value !== null && typeof (value as Partial<Sealed>).dpapi === "string";
 
+/** The lists of placed widgets, each widget's secrets encrypted on disk. */
+const WIDGET_LISTS = ["widgets", "secondaryWidgets"] as const;
+type WidgetList = (typeof WIDGET_LISTS)[number];
+type Stored = Partial<Record<WidgetList, unknown>>;
+
 /**
- * The ciphertext on disk of each widget secret, by "instance id\0key", with the value it holds (""
- * when it could not be decrypted, e.g. a config copied from another PC: it is written back as it was).
+ * The ciphertext on disk of each widget secret, by "list\0instance id\0key", with the value it holds
+ * ("" when it could not be decrypted, e.g. a config copied from another PC: it is written back as it was).
  */
 let sealedSecrets = new Map<string, { plain: string; cipher: string }>();
 
-/** Each placed widget's settings as config.json holds them, by instance id. */
+/** Each placed widget's settings as config.json holds them, by "list\0instance id". */
 let onDisk = new Map<string, { type: string; config: Record<string, unknown> }>();
 
-function noteOnDisk(widgets: unknown) {
+/** The widgets a list of the config holds, as far as they are objects. */
+function listed(stored: Stored, list: WidgetList): Partial<WidgetInstance>[] {
+  const widgets = stored[list];
+  return Array.isArray(widgets) ? widgets.filter((w): w is Partial<WidgetInstance> => typeof w === "object" && w !== null) : [];
+}
+
+function noteOnDisk(stored: Stored) {
   onDisk = new Map();
-  if (!Array.isArray(widgets)) return;
-  for (const widget of widgets as Partial<WidgetInstance>[]) {
-    if (typeof widget?.config === "object" && widget.config !== null) onDisk.set(String(widget.id), { type: String(widget.type), config: { ...widget.config } });
+  for (const list of WIDGET_LISTS) {
+    for (const widget of listed(stored, list)) {
+      if (typeof widget.config === "object" && widget.config !== null) onDisk.set(`${list}\0${widget.id}`, { type: String(widget.type), config: { ...widget.config } });
+    }
   }
 }
 
@@ -347,22 +370,23 @@ function secretKeys(type: string): string[] {
 }
 
 /** Decrypts the widgets' secrets in place; one that cannot be decrypted reads as empty. */
-function unseal(widgets: unknown) {
-  noteOnDisk(widgets);
-  if (!Array.isArray(widgets)) return;
-  for (const widget of widgets as Partial<WidgetInstance>[]) {
-    const values = widget?.config;
-    if (typeof values !== "object" || values === null) continue;
-    for (const [key, value] of Object.entries(values)) {
-      if (!isSealed(value)) continue;
-      let plain = "";
-      try {
-        plain = unprotect(value.dpapi);
-      } catch (error) {
-        console.error("[config] could not decrypt", widget.type, key, error);
+function unseal(stored: Stored) {
+  noteOnDisk(stored);
+  for (const list of WIDGET_LISTS) {
+    for (const widget of listed(stored, list)) {
+      const values = widget.config;
+      if (typeof values !== "object" || values === null) continue;
+      for (const [key, value] of Object.entries(values)) {
+        if (!isSealed(value)) continue;
+        let plain = "";
+        try {
+          plain = unprotect(value.dpapi);
+        } catch (error) {
+          console.error("[config] could not decrypt", widget.type, key, error);
+        }
+        values[key] = plain;
+        sealedSecrets.set(`${list}\0${widget.id}\0${key}`, { plain, cipher: value.dpapi });
       }
-      values[key] = plain;
-      sealedSecrets.set(`${widget.id}\0${key}`, { plain, cipher: value.dpapi });
     }
   }
 }
@@ -370,37 +394,40 @@ function unseal(widgets: unknown) {
 /** The config as written to disk, each widget secret encrypted, with the ciphertexts it holds; the live one untouched. */
 function sealed(raw: DockConfig): { raw: DockConfig; secrets: typeof sealedSecrets } {
   const next = new Map<string, { plain: string; cipher: string }>();
-  const widgets = raw.widgets.map((widget) => {
-    const keys = new Set(secretKeys(widget.type));
-    for (const key of Object.keys(widget.config)) if (sealedSecrets.has(`${widget.id}\0${key}`)) keys.add(key);
-    if (!keys.size) return widget;
-    const values = { ...widget.config };
-    for (const key of keys) {
-      const id = `${widget.id}\0${key}`;
-      const value = values[key];
-      const known = sealedSecrets.get(id);
-      if (known && known.plain === value) {
-        next.set(id, known);
-        values[key] = { dpapi: known.cipher };
-        continue;
-      }
-      if (typeof value !== "string" || !value) continue;
-      try {
-        const cipher = protect(value);
-        next.set(id, { plain: value, cipher });
-        values[key] = { dpapi: cipher };
-      } catch (error) {
-        console.error("[config] could not encrypt", widget.type, key, error);
-        // Not in plain text unless it already was: the file keeps what it held for the key, or nothing.
-        const before = onDisk.get(widget.id)?.config[key];
-        if (before === undefined) delete values[key];
-        else values[key] = before;
-        if (known) next.set(id, known);
-      }
+  const seal = (list: WidgetList, widgets: WidgetInstance[]) => widgets.map((widget) => sealWidget(list, widget, next));
+  return { raw: { ...raw, widgets: seal("widgets", raw.widgets), secondaryWidgets: raw.secondaryWidgets && seal("secondaryWidgets", raw.secondaryWidgets) }, secrets: next };
+}
+
+/** One widget as written to disk, its secrets encrypted, noting their ciphertexts in `next`. */
+function sealWidget(list: WidgetList, widget: WidgetInstance, next: typeof sealedSecrets): WidgetInstance {
+  const keys = new Set(secretKeys(widget.type));
+  for (const key of Object.keys(widget.config)) if (sealedSecrets.has(`${list}\0${widget.id}\0${key}`)) keys.add(key);
+  if (!keys.size) return widget;
+  const values = { ...widget.config };
+  for (const key of keys) {
+    const id = `${list}\0${widget.id}\0${key}`;
+    const value = values[key];
+    const known = sealedSecrets.get(id);
+    if (known && known.plain === value) {
+      next.set(id, known);
+      values[key] = { dpapi: known.cipher };
+      continue;
     }
-    return { ...widget, config: values };
-  });
-  return { raw: { ...raw, widgets }, secrets: next };
+    if (typeof value !== "string" || !value) continue;
+    try {
+      const cipher = protect(value);
+      next.set(id, { plain: value, cipher });
+      values[key] = { dpapi: cipher };
+    } catch (error) {
+      console.error("[config] could not encrypt", widget.type, key, error);
+      // Not in plain text unless it already was: the file keeps what it held for the key, or nothing.
+      const before = onDisk.get(`${list}\0${widget.id}`)?.config[key];
+      if (before === undefined) delete values[key];
+      else values[key] = before;
+      if (known) next.set(id, known);
+    }
+  }
+  return { ...widget, config: values };
 }
 
 /**
@@ -454,10 +481,11 @@ function load(): DockConfig {
     if (typeof value === "object" && value !== null && !Array.isArray(value)) parsed = value;
   } catch {}
   if (!parsed) {
-    writable = keepAside(bytes);
+    // Kept aside by the main bar alone: another one only reads the file.
+    writable = mainBar && keepAside(bytes);
     return defaultConfig();
   }
-  unseal(parsed.widgets);
+  unseal(parsed);
   const loaded: DockConfig = { ...defaultConfig(), ...parsed, version: 3 };
   loaded.hideToolWindows = typeof parsed.hideToolWindows === "boolean" ? parsed.hideToolWindows : false;
   // A hand-edited version that is no number counts as an earlier one.
@@ -471,17 +499,33 @@ function load(): DockConfig {
 /** Live configuration: changing it re-renders the dock; call saveConfig() to persist. */
 export const config = store(load());
 
+/**
+ * The widgets of this process's bar, live: what the bar draws, moves and removes. The other displays'
+ * list is filled by the main bar before the first of their bars starts (bar-processes.ts).
+ */
+export function barWidgets(): WidgetInstance[] {
+  return mainBar ? config.widgets : (config.secondaryWidgets ?? []);
+}
+
+/** What the other displays' bars start with, as Windows' own there: Start, the apps and the clock, each set up as the main bar's. */
+export function secondaryDefaults(): WidgetInstance[] {
+  return ["start", "apps", "tray-clock"].map((type) => {
+    const own = config.widgets.find((w) => w.type === type);
+    return { id: newInstanceId(type), type, config: structuredClone(toRaw(own?.config ?? getWidget(type)?.defaultConfig ?? {})) as Record<string, unknown> };
+  });
+}
+
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 const savedListeners = new Set<() => void>();
 
-/** Runs `fn` each time the configuration is changed and saved; returns the unsubscribe function. */
+/** Runs `fn` each time the configuration is changed and saved, in any bar; returns the unsubscribe function. */
 export function onConfigSaved(fn: () => void): () => void {
   savedListeners.add(fn);
   return () => savedListeners.delete(fn);
 }
 
-export function saveConfig() {
+function notifySaved() {
   for (const fn of savedListeners) {
     try {
       fn();
@@ -489,8 +533,208 @@ export function saveConfig() {
       console.error("[config]", error);
     }
   }
+}
+
+/**
+ * Saves the configuration. Only the main bar writes config.json; another one sends the main one the
+ * top-level keys it changed since the last configuration it got (sendChanges), and the main one
+ * merges them (mergeBarConfig), saves them and tells every bar.
+ */
+export function saveConfig() {
+  notifySaved();
+  if (!mainBar) return sendChanges();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(writeConfig, 250);
+}
+
+const plainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const withId = (value: unknown): value is { id: string } => plainObject(value) && typeof value.id === "string";
+
+/** JSON with each object's keys in order: two values holding the same read the same, whatever order their keys came in. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_key, inner: unknown) => (plainObject(inner) ? Object.fromEntries(Object.keys(inner).sort().map((k) => [k, inner[k]])) : inner));
+
+const keyed = (values: object) => new Map(Object.entries(values).map(([key, value]) => [key, canonical(value)]));
+
+/** In a bar that is not the main one: each top-level key of the last configuration it got, as canonical JSON. */
+let given = mainBar ? new Map<string, string>() : keyed(toRaw(config));
+/** Keys this bar sent and the main one has not sent back yet: what it sent, and in which message (seq). */
+const sent = new Map<string, { json: string; seq: number }>();
+let sentSeq = 0;
+let sending = false;
+
+/** The keys that differ from what the main one holds or is about to, sent once per turn however many saves it took. */
+function sendChanges() {
+  if (sending) return;
+  sending = true;
+  queueMicrotask(() => {
+    sending = false;
+    const changed: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(toRaw(config))) {
+      if (canonical(value) !== (sent.get(key)?.json ?? given.get(key))) changed[key] = value;
+    }
+    const keys = Object.keys(changed);
+    if (!keys.length) return;
+    sentSeq++;
+    for (const key of keys) sent.set(key, { json: canonical(changed[key]), seq: sentSeq });
+    tellMain({ type: "config", changed, seq: sentSeq });
+  });
+}
+
+/**
+ * Sets `target[key]` to `next`, changing only what differs and keeping the objects that stay (a placed
+ * widget and its settings, matched by id): what holds them, as a mounted widget its ctx.config, still
+ * holds the live ones.
+ */
+function reconcile(target: Record<string | number, unknown>, key: string | number, next: unknown) {
+  const current = target[key];
+  if (canonical(current) === canonical(next)) return;
+  if (plainObject(current) && plainObject(next)) return reconcileObject(current, next);
+  if (Array.isArray(current) && Array.isArray(next) && current.every(withId) && next.every(withId)) {
+    const kept = new Map(current.map((item) => [item.id, item]));
+    const list = next.map((item) => {
+      const own = kept.get(item.id);
+      if (!own) return item;
+      reconcileObject(own, item);
+      return toRaw(own);
+    });
+    if (list.length !== current.length || list.some((item, i) => item !== toRaw(current[i]))) target[key] = list;
+    return;
+  }
+  target[key] = next;
+}
+
+function reconcileObject(current: Record<string, unknown>, next: Record<string, unknown>) {
+  for (const key of Object.keys(current)) if (!Object.hasOwn(next, key)) delete current[key];
+  for (const [key, value] of Object.entries(next)) reconcile(current, key, value);
+}
+
+let firstConfig: () => void = () => {};
+const gotConfig = mainBar ? Promise.resolve() : new Promise<void>((resolve) => (firstConfig = resolve));
+
+/** Settled once this bar holds the main one's configuration: at once in the main one. */
+export function configFromMain(): Promise<void> {
+  return gotConfig;
+}
+
+/** In a bar that is not the main one: the configuration the main one sent, but the keys this bar changed that it does not hold yet. */
+function receiveConfig(incoming: Record<string, unknown>, ack: number) {
+  for (const [key, { seq }] of sent) if (seq <= ack) sent.delete(key);
+  given = keyed(incoming);
+  let changed = false;
+  const live = config as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(incoming)) {
+    if (key === "version" || sent.has(key) || canonical(live[key]) === given.get(key)) continue;
+    reconcile(live, key, value);
+    changed = true;
+  }
+  firstConfig();
+  if (changed) notifySaved();
+}
+
+if (!mainBar) {
+  onMainMessage((message) => {
+    if (message.type === "config") receiveConfig(message.config, message.ack);
+  });
+}
+
+/** A placed widget of the other displays' list as the main bar holds it: `rev` is the list's revision it was last saved in. */
+type Revised = Record<string, unknown> & { id: string; rev?: unknown };
+
+const REVISIONS_KEPT = 64;
+/** In the main bar: the other displays' list as each of its last REVISIONS_KEPT revisions held it, what a bar's change was made on. */
+const revisions = new Map<number, Revised[]>();
+let revision = 0;
+/** The latest revision's list without its stamps, canonical: a save that leaves it as it was is no new one. */
+let revised = "";
+let listedIds = new Set<string>();
+/** Widgets taken off the other displays' list: a bar's change made before does not bring one back. */
+const removedIds = new Set<string>();
+
+const unstamped = (list: Revised[]) => canonical(list.map(({ rev: _rev, ...widget }) => widget));
+
+/** Each save that changes the other displays' list makes a new revision of it, stamped on every widget it holds, before the bars are told. */
+function stampRevision() {
+  const list = config.secondaryWidgets as Revised[] | null;
+  if (!list) return;
+  const raw = toRaw(list);
+  const text = unstamped(raw);
+  if (text === revised && raw.every((widget) => widget.rev === revision)) return;
+  revised = text;
+  revision++;
+  for (const widget of list) widget.rev = revision;
+  revisions.set(revision, structuredClone(toRaw(list)));
+  revisions.delete(revision - REVISIONS_KEPT);
+  const ids = new Set(raw.map((widget) => widget.id));
+  for (const id of listedIds) if (!ids.has(id)) removedIds.add(id);
+  for (const id of ids) removedIds.delete(id);
+  listedIds = ids;
+}
+
+if (mainBar) {
+  // The list config.json holds is the revision every bar starts on when it was saved as one.
+  const loaded = (toRaw(config).secondaryWidgets ?? []) as unknown as Revised[];
+  revision = Math.max(0, ...loaded.map((widget) => (typeof widget.rev === "number" ? widget.rev : 0)));
+  if (loaded.length && loaded.every((widget) => widget.rev === revision)) {
+    revisions.set(revision, structuredClone(loaded));
+    revised = unstamped(loaded);
+  }
+  listedIds = new Set(loaded.map((widget) => widget.id));
+  onConfigSaved(stampRevision);
+}
+
+/** Sets in `target` what `theirs` changed from `was`, key by key, but `skip`: as `join` makes it of what `target` holds, else as it came. */
+function takeChanged(target: Record<string, unknown>, was: Record<string, unknown>, theirs: Record<string, unknown>, skip: string[] = [], join?: (key: string, held: unknown) => unknown) {
+  for (const key of new Set([...Object.keys(was), ...Object.keys(theirs)])) {
+    if (skip.includes(key) || canonical(theirs[key]) === canonical(was[key])) continue;
+    if (Object.hasOwn(theirs, key)) target[key] = join ? join(key, target[key]) : theirs[key];
+    else delete target[key];
+  }
+}
+
+/**
+ * The other displays' list with what a bar changed in it, `next`, from the revision it changed (its
+ * widgets' stamp): each widget's settings one by one over what another bar or the main one changed
+ * meanwhile. A widget moved, added or removed in it makes its list of widgets the one kept, but for those
+ * removed since; else the list stays as it is. Unknown to the main bar (no stamp, or too old), it is kept as it came.
+ */
+function mergeSecondary(next: Revised[]): Revised[] {
+  const current = (toRaw(config).secondaryWidgets ?? []) as unknown as Revised[];
+  const stamps = next.map((widget) => widget.rev).filter((rev): rev is number => typeof rev === "number");
+  const base = stamps.length ? revisions.get(Math.max(...stamps)) : undefined;
+  const ids = (list: Revised[]) => list.map((widget) => widget.id).join("\n");
+  const order = base && ids(next) === ids(base) ? current : next.filter((widget) => !removedIds.has(widget.id));
+  const was = new Map(base?.map((widget) => [widget.id, widget]));
+  const held = new Map(current.map((widget) => [widget.id, widget]));
+  const theirs = new Map(next.map((widget) => [widget.id, widget]));
+  return order.map(({ id }) => {
+    const own = held.get(id), before = was.get(id), changed = theirs.get(id);
+    if (!changed) return own!;
+    if (!own || !before) return changed;
+    const merged = structuredClone(own);
+    takeChanged(merged, before, changed, ["id", "rev", "config"]);
+    if (plainObject(merged.config) && plainObject(before.config) && plainObject(changed.config)) {
+      const was = before.config, theirs = changed.config;
+      const merges = getWidget(String(changed.type))?.merge;
+      takeChanged(merged.config, was, theirs, [], (key, held) => merges?.[key]?.(was[key], theirs[key], held) ?? theirs[key]);
+    }
+    else if (canonical(changed.config) !== canonical(before.config)) merged.config = changed.config;
+    return merged;
+  });
+}
+
+/**
+ * In the main bar: settings another bar changed, by top-level key, merged into the live configuration and
+ * saved (which tells every bar); the other displays' list widget by widget and setting by setting (mergeSecondary).
+ */
+export function mergeBarConfig(changed: Record<string, unknown>) {
+  const known = defaultConfig();
+  const live = config as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(changed)) {
+    if (key === "version" || !Object.hasOwn(known, key)) continue;
+    reconcile(live, key, key === "secondaryWidgets" && Array.isArray(value) && value.every(withId) ? mergeSecondary(value as Revised[]) : value);
+  }
+  saveConfig();
 }
 
 /** True while a save that failed waits to be tried again. */
@@ -517,7 +761,7 @@ function writeConfig(): boolean {
   }
   retrying = false;
   sealedSecrets = secrets;
-  noteOnDisk(raw.widgets);
+  noteOnDisk(raw);
   return true;
 }
 
@@ -526,6 +770,7 @@ function writeConfig(): boolean {
  * were encrypted. Called once the widgets are registered: only they tell which settings are secrets.
  */
 export function sealPlainSecrets() {
+  if (!mainBar) return;
   for (const { type, config: values } of onDisk.values()) {
     if (secretKeys(type).some((key) => typeof values[key] === "string" && values[key] !== "")) {
       writeConfig();
@@ -620,7 +865,7 @@ export function keepDrawnOpacity() {
   config.opacity = pearlBar() || glassOwnPicture() ? 1 : Math.max(lightBar() ? 0.94 : 0.7, stored);
 }
 
-if (earlier) {
+if (earlier && mainBar) {
   keepDrawnOpacity();
   // Written back with version 3: the next start reads it as its own.
   saveConfig();

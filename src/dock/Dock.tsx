@@ -1,13 +1,13 @@
 import { Image, Pressable, Row, Text, View, store, type Child, type ImageRgbaSource } from "@tarve/core";
 import { Window } from "../window";
-import { config, followsAppColor, glassBar, lightBar, pearlBar, reservesSpace, waveBar, type WidgetInstance } from "../config";
+import { barWidgets, config, followsAppColor, glassBar, lightBar, pearlBar, reservesSpace, waveBar, type WidgetInstance } from "../config";
 import { refreshGlass } from "../glass/glass-window";
 import { RIM_REACH, STRIP_BOX, STRIP_FULL, barComesOrGoes, crestCut, crestRimPicture, crestRims, refreshWave, rimCovered, waveColour } from "./wave-window";
 import { PearlLayer } from "../glass/pearl";
 import { GLASS_BAR, glassOverApps, glassRims, pearlOverApps, glassUi } from "../glass/state";
 import { DockWindow } from "../native/dock-window";
 import { acrylicTint, dockBackground, barOverlapPx, devicePx, takesInk, ui, veil, windowOverlapPx } from "../theme";
-import { mountWidget } from "../widgets/host";
+import { mountWidget, onThisBar } from "../widgets/host";
 import { COMPACT_PAD, dockButton } from "../widgets/ui";
 import { setFullForm } from "../widgets/form";
 import { POPUP_FONT, barBlurs, barOpacity, dockTheme, glassPictureOpacity } from "../menu/popup";
@@ -350,13 +350,15 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
   const hideMs = autoHideMs();
   // The strip around a floating bar keeps clear of the wave's crest, which its own window draws behind it there.
   const stripCut = strip && waveBar();
-  // Widgets with nothing to show step aside; edit mode shows them all so they can be reached.
+  // Widgets with nothing to show step aside; edit mode shows them all so they can be reached. One only
+  // the main bar has (the tray) is not drawn on the others, nor set up there.
   const shown = (w: WidgetInstance) => {
+    if (!onThisBar(w.type)) return false;
     if (editing) return true;
     const m = mountWidget(w);
     return !m?.definition.hidden?.({ state: m.state, ctx: m.ctx });
   };
-  const widgets = config.widgets.filter(shown);
+  const widgets = barWidgets().filter(shown);
   // Start and Apps form one group, placed like the Windows taskbar's icons: centred or on the
   // left, following Windows' own taskbar alignment. Other widgets keep their side of the group.
   const slot = (instance: WidgetInstance) => <WidgetSlot key={instance.id} instance={instance} editing={editing} />;

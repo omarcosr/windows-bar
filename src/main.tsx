@@ -1,8 +1,8 @@
 // First: errors.log hears console.error and uncaught errors from here on, the config's load errors included.
 import { appLoaded, maskSecrets } from "./services/error-log";
-import { createApp, requestSingleInstance, type AppHandle, type ScreenInfo } from "@tarve/core";
+import { createApp, requestSingleInstance, toRaw, type AppHandle, type ScreenInfo, type SingleInstance } from "@tarve/core";
 import appIcon from "../assets/icon.png";
-import { config, followsAppColor, onConfigSaved, reservesSpace, saveConfig, sealPlainSecrets } from "./config";
+import { barWidgets, config, configFromMain, followsAppColor, onConfigSaved, reservesSpace, saveConfig, sealPlainSecrets } from "./config";
 import { startAutoHide } from "./dock/auto-hide";
 import { DOCK_TITLE, DockView } from "./dock/Dock";
 import { dockUi, placeTrayOverDock } from "./dock/state";
@@ -11,7 +11,7 @@ import { setGalleryOpener } from "./dock/widget-menu";
 import { initGlass } from "./glass/glass-window";
 import { initWave, waveRise } from "./dock/wave-window";
 import { initCover } from "./glass/cover";
-import { GALLERY_TITLE, GalleryView, PREVIEW_PREFIX, followGallerySight, prepareGallery, releaseGallery, setGalleryPage, type GalleryPage } from "./gallery/Gallery";
+import { GALLERY_TITLE, GalleryView, PREVIEW_PREFIX, followGallerySight, galleryTarget, openGalleryAt, prepareGallery, releaseGallery, setGalleryWindow, type GalleryPage } from "./gallery/Gallery";
 import { setRestarter, t } from "./i18n";
 import { initChartPanel } from "./menu/chart-panel";
 import { initColorPicker, pickingColor } from "./menu/color-picker";
@@ -30,20 +30,23 @@ import { DockWindow } from "./native/dock-window";
 import { forgetPointerOnLeave, wheelAtPointer } from "./native/pointer-return";
 import { watchHoverBlocks } from "./menu/hover-blocks";
 import { labelTask } from "./native/ffi";
-import { waitForProcessExit, windowProcess } from "./native/process-wait";
+import { waitForProcessExit, windowProcesses } from "./native/process-wait";
 import { HSHELL, onShellEvent, startShellEvents } from "./native/shell-events";
 import { setDockScale } from "./native/shell-icon";
 import { explorerTray, refreshRate, showOwnWindowOnTaskbar } from "./native/win32";
+import { barScreen, mainBar, type BarDisplay } from "./runtime/bar";
+import { onMainMessage, onQuitFromMain, tellMain } from "./runtime/bar-channel";
+import { endBars, onBarMessage, onBarWindow, onDisplayBar, startBars, tellBars } from "./runtime/bar-processes";
 import { probeEvents } from "./runtime/perf-probe";
-import { run } from "./runtime/proc";
+import { ownCommand, run } from "./runtime/proc";
 import { watchAppColor } from "./services/app-color";
 import { migrateAutostart, readAutostart, setAutostart } from "./services/autostart";
 import { exitApp } from "./services/exit";
 import { releaseTrayIcon } from "./services/taskbar-host";
 import { watchStalls } from "./services/stall-log";
-import { dockAlign, dockEdge, dockVertical, onTaskbarPrefsChange, watchTaskbarPrefs } from "./services/taskbar-prefs";
+import { dockAlign, dockEdge, dockVertical, onTaskbarPrefsChange, taskbarPrefs, watchTaskbarPrefs } from "./services/taskbar-prefs";
 import { checkNow, restartToUpdate, startUpdater, updateNow, updater, updateStarted } from "./services/updater";
-import { clearFlashing, launch, markFlashing, noteForeground, scheduleRefresh, windowGone, windowShown } from "./services/windows";
+import { clearFlashing, launch, markFlashing, noteForeground, scheduleRefresh, setBarDisplays, windowGone, windowShown } from "./services/windows";
 import { ui, windowOverlapPx } from "./theme";
 import "./widgets/builtin";
 import { disposeWidget, setWidgetApp } from "./widgets/host";
@@ -52,8 +55,10 @@ import { allWidgets, getWidget } from "./widgets/registry";
 import { confirmTyped } from "./widgets/settings";
 // A stray network error (e.g. ECONNRESET from a widget's fetch) must not take the whole dock down.
 appLoaded();
+/** The widgets placed on every bar: the main one's and the other displays'. */
+const placedWidgets = () => [...config.widgets, ...(config.secondaryWidgets ?? [])];
 // A widget's secret as typed, wherever an error carries it (a secret iCal link, a key in a URL's path).
-maskSecrets(() => config.widgets.flatMap((w) => (getWidget(w.type)?.settings ?? []).flatMap((s) => (s.kind === "text" && s.secret ? [w.config[s.key]] : []))));
+maskSecrets(() => placedWidgets().flatMap((w) => (getWidget(w.type)?.settings ?? []).flatMap((s) => (s.kind === "text" && s.secret ? [w.config[s.key]] : []))));
 
 // Command-line jobs the installer runs (package.json tarve.installer), then exit:
 //   --autostart on|off  the "start with Windows" entry
@@ -71,29 +76,34 @@ if (argv.includes("--autostart")) {
 // dock keeps the instance until its process ends (holdUntilExit), as it still gives the strip,
 // Explorer's taskbar and the tray back for a few seconds: a launch then waits for it (two tray hosts
 // at once forward each tray message to each other, each until its 2 s timeout, and both hang), up
-// to ~10 s, then rejects: this process then exits.
+// to ~10 s, then rejects: this process then exits. The bars of the other displays are its own
+// processes (runtime/bar-processes.ts): they claim nothing, and start once they have its settings.
 const claimInstance = () =>
   requestSingleInstance({ id: "WindowsBar.Dock", holdUntilExit: true }).catch((error: unknown) => {
     console.error("[instance]", error);
     return null;
   });
-// The instance is let go as the dock's process starts exiting; the process ends a moment later, and
-// only then are its files free to replace.
-const quitting = argv.includes("--quit") ? windowProcess(DOCK_TITLE) : 0;
-let instance = await claimInstance();
-if (argv.includes("--quit")) {
-  // The running dock got "--quit" and closes: asking again waits until its process has ended, as
-  // installers write files right after this returns.
-  if (instance && !instance.primary) instance = await claimInstance();
-  instance?.release();
-  waitForProcessExit(quitting, 15_000);
-  exitApp(0);
-}
-if (!instance?.primary) exitApp(instance ? 0 : 1);
-const primary = instance;
+let primary: SingleInstance | undefined;
+if (mainBar) {
+  // The instance is let go as the dock's process starts exiting; the process ends a moment later, once
+  // the other displays' bars have ended, and only then are its files free to replace. Each bar has a
+  // window of that title: waiting for all of them is waiting for that process.
+  const quitting = argv.includes("--quit") ? windowProcesses(DOCK_TITLE) : [];
+  let instance = await claimInstance();
+  if (argv.includes("--quit")) {
+    // The running dock got "--quit" and closes: asking again waits until its process has ended, as
+    // installers write files right after this returns.
+    if (instance && !instance.primary) instance = await claimInstance();
+    instance?.release();
+    const end = Date.now() + 15_000;
+    for (const pid of quitting) waitForProcessExit(pid, Math.max(0, end - Date.now()));
+    exitApp(0);
+  }
+  if (!instance?.primary) exitApp(instance ? 0 : 1);
+  primary = instance;
+} else await configFromMain();
 watchStalls();
 sealPlainSecrets();
-
 let dockWindow: DockWindow | undefined;
 let pendingSize: [number, number] | undefined;
 let entranceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -112,10 +122,10 @@ const MSAA = 8;
 let gallery: AppHandle | undefined;
 
 // The settings/widgets window is listed on the dock while it is open, like any app.
-showOwnWindowOnTaskbar(GALLERY_TITLE);
+if (mainBar) showOwnWindowOnTaskbar(GALLERY_TITLE);
 
-function openGallery(page: GalleryPage = "placed") {
-  setGalleryPage(page);
+/** Opens the settings window, or brings it to the front: in the main bar, once openGalleryAt has set where. */
+function showGallery() {
   if (gallery) {
     gallery.activate();
     return;
@@ -129,16 +139,42 @@ function openGallery(page: GalleryPage = "placed") {
   gallery.closed.then(() => {
     gallery = undefined;
     unfollow();
-    if (confirmTyped(config.widgets.map((w) => w.config))) saveConfig();
+    if (confirmTyped(placedWidgets().map((w) => w.config))) saveConfig();
     dockUi.editing = false;
     surfaceChanged();
     for (const w of allWidgets()) disposeWidget(PREVIEW_PREFIX + w.type);
     releaseGallery();
   });
 }
+setGalleryWindow(showGallery);
 
-function openSettings() {
-  openGallery("appearance");
+/** Opens the settings window on `page`, at a placed widget's options; in another bar, the main bar's window. */
+function openGallery(page: GalleryPage = "placed", widget?: string) {
+  openGalleryAt({ page, widget });
+}
+
+function openSettings(page: GalleryPage = "appearance") {
+  openGallery(page);
+}
+
+if (mainBar) {
+  // The gallery sets dockUi.editing as its pages change: the other bars show their edit controls with this one's.
+  const state = toRaw(dockUi);
+  let editing = state.editing;
+  Object.defineProperty(state, "editing", {
+    enumerable: true,
+    configurable: true,
+    get: () => editing,
+    set: (on: boolean) => {
+      if (on === editing) return;
+      editing = on;
+      tellBars({ type: "editing", on });
+    },
+  });
+} else {
+  onMainMessage((message) => {
+    if (message.type === "editing") dockUi.editing = message.on;
+  });
 }
 
 /**
@@ -153,7 +189,7 @@ function openBarMenu() {
     sections: [
       [
         { label: t("app.taskManager"), icon: glyph.activity, onSelect: () => launch("taskmgr.exe") },
-        { label: t("app.barSettings"), icon: "settings", onSelect: openSettings },
+        { label: t("app.barSettings"), icon: "settings", onSelect: () => openSettings() },
       ],
     ],
   });
@@ -215,21 +251,29 @@ let started = false;
 /** Windows ends the session: the close that may come with it was asked for, as a quit. */
 let sessionEnding = false;
 onShellEvent((event) => {
-  if (event.type === "sessionEnd") sessionEnding = true;
+  if (event.type !== "sessionEnd") return;
+  sessionEnding = true;
+  // Windows ends every bar now: none is started again.
+  void endBars();
 });
 // The app can close at any point of the start below (`--quit` as its window appears, its window
 // lost): the start stops at its next step (step), the taskbar is given back and the dock exits here.
 // With 0 only for a close that was asked for or came once the start had ended: an update on trial
 // that exits otherwise (its window lost, Tarve's start failing) is rolled back, not kept.
-const shutdown = app.closed.then(() => {
+const shutdown = app.closed.then(async () => {
   appClosed = true;
   const code = closing || sessionEnding || started ? 0 : 1;
   if (relaunchArgs) relaunch(relaunchArgs);
+  // The other displays' bars end before this process does: its files are free to replace once it has.
+  const barsEnded = endBars();
   const dock = dockWindow;
-  if (!dock) exitApp(code);
+  if (!dock) {
+    await barsEnded;
+    exitApp(code);
+  }
   dock.dispose();
   // Explorer may hide its taskbar again a moment after the restore (see DockWindow.settleTaskbar).
-  return dock.settleTaskbar().finally(() => exitApp(code));
+  return Promise.all([dock.settleTaskbar(), barsEnded]).finally(() => exitApp(code));
 });
 /** What a step of the start gives once the app is closing: it never settles, so the start goes no further. */
 const stopped = new Promise<never>(() => {});
@@ -253,6 +297,8 @@ async function step<T>(run: () => T | PromiseLike<T>): Promise<T> {
 }
 function quit() {
   closing = true;
+  // The other displays' bars go with this one, not after it: each display's taskbar comes back as its bar goes (DockWindow.setDisplayBar).
+  void endBars();
   if (dockWindow) dockWindow.close();
   else {
     // Closed before it is ready, Tarve reports its window as lost.
@@ -261,36 +307,40 @@ function quit() {
   }
 }
 function relaunch(args: string[]) {
-  const exe = process.execPath;
-  const script = /\\bun(\.exe)?$/i.test(exe) && process.argv[1] ? [process.argv[1]] : [];
-  run([exe, ...script, ...args]);
+  run([...ownCommand(), ...args]);
 }
-setRestarter(() => {
-  relaunchArgs ??= [];
-  quit();
-});
-primary.onSecondInstance(({ args }) => {
-  if (args.includes("--quit")) quit();
-  else if (closing) relaunchArgs ??= args;
-  else if (args.includes("--settings")) openSettings();
-  else if (args.includes("--update")) void updateNow();
-  else openGallery();
-});
-// The registry is the truth for "start with Windows" (the user may have changed it elsewhere).
-void migrateAutostart().then(readAutostart).then((on) => {
-  if (config.autostart !== on) config.autostart = on;
-});
-setGalleryOpener(() => openGallery(), openSettings);
+if (mainBar) {
+  setRestarter(() => {
+    relaunchArgs ??= [];
+    quit();
+  });
+  primary?.onSecondInstance(({ args }) => {
+    if (args.includes("--quit")) quit();
+    else if (closing) relaunchArgs ??= args;
+    else if (args.includes("--settings")) openSettings();
+    else if (args.includes("--update")) void updateNow();
+    else openGallery();
+  });
+  // The registry is the truth for "start with Windows" (the user may have changed it elsewhere).
+  void migrateAutostart().then(readAutostart).then((on) => {
+    if (config.autostart !== on) config.autostart = on;
+  });
+  // A bar of another display opens the settings here (openGalleryAt there).
+  onBarMessage((message) => {
+    if (message.type === "settings") openGalleryAt(galleryTarget(message));
+  });
+} else onQuitFromMain(quit);
+setGalleryOpener((widget) => openGallery("placed", widget), openSettings);
 
 await step(() => app.ready);
 probeEvents("dock", app);
 
-// The dock lays itself on the primary display (DockWindow.layout): it snaps to that display's
+// The dock lays itself on its display (DockWindow.layout; barScreen): it snaps to that display's
 // pixels and reads its icons at them. A new scale gives the strip another overlap (stripOverlapPx);
 // a window not attached yet reads its options then.
 const followScale = (screens: readonly ScreenInfo[]) => {
-  const primary = screens.find((s) => s.primary);
-  if (primary && setDockScale(primary.scale) && dockWindow) applyNative();
+  const screen = barScreen(screens);
+  if (screen && setDockScale(screen.scale) && dockWindow) applyNative();
 };
 void step(() => app.screens()).then(({ screens }) => followScale(screens));
 app.onScreensChange(followScale);
@@ -407,15 +457,17 @@ const applyNative = () => {
   dockWindow?.update(nativeOptions());
 };
 dockWindow = DockWindow.attach(app, nativeOptions());
+// Told before its AppBar docks: should this bar end before it lies in its place, the main one lets its strip go.
+if (!mainBar) tellMain({ type: "window", hwnd: Number(dockWindow.hwnd) });
 forgetPointerOnLeave(app);
 watchHoverBlocks(app);
 // Started (or restarted by an update) under a full-screen app: no shell event comes until it changes.
 dockWindow.checkFullscreen();
-// The logical length of the dock's edge of its monitor, the primary one (DockWindow.layout): its
-// width, or height on a side edge, the room the dock may take.
+// The logical length of the dock's edge of its monitor (DockWindow.layout; barScreen): its width,
+// or height on a side edge, the room the dock may take.
 const followScreen = () =>
   void step(() => app.screens()).then(({ screens }) => {
-    const screen = screens.find((s) => s.primary);
+    const screen = barScreen(screens);
     const width = screen ? (dockVertical() ? screen.height : screen.width) / screen.scale : 0;
     if (width && Math.abs(dockRoom.screen - width) > 0.5) dockRoom.screen = width;
   });
@@ -443,41 +495,61 @@ await step(() => initColorPicker(app));
 
 onConfigSaved(applyNative);
 onTaskbarPrefsChange(applyNative);
-// The tray host lies over the dock as Explorer's tray over its taskbar (dock/state.ts).
-placeTrayOverDock();
-app.onWindowChange(({ change }) => {
-  if (change === "move") placeTrayOverDock();
-});
-app.onScreensChange(placeTrayOverDock);
-onConfigSaved(placeTrayOverDock);
-// A right click on a tray icon of the dock ends when the button comes up (pointerEvents above).
-app.onEvent((event) => {
-  if (event.type === "pointer" && event.phase === "up" && event.button === 2) releaseTrayIcon();
-});
+if (mainBar) {
+  // The tray host lies over the dock as Explorer's tray over its taskbar (dock/state.ts); it is the main bar's alone.
+  placeTrayOverDock();
+  app.onWindowChange(({ change }) => {
+    if (change === "move") placeTrayOverDock();
+  });
+  app.onScreensChange(placeTrayOverDock);
+  onConfigSaved(placeTrayOverDock);
+  // A right click on a tray icon of the dock ends when the button comes up (pointerEvents above).
+  app.onEvent((event) => {
+    if (event.type === "pointer" && event.phase === "up" && event.button === 2) releaseTrayIcon();
+  });
+}
 // A new edge turns the room along it from the screen's width to its height or back.
 onTaskbarPrefsChange(followScreen);
 
-app.tray({
-  tooltip: "WindowsBar",
-  onClick: () => openGallery(),
-  menu: [
-    { id: "settings", label: t("app.settings"), onSelect: openSettings },
-    { id: "widgets", label: t("app.widgets"), onSelect: () => openGallery() },
-    { id: "update", label: t("app.checkForUpdates"), onSelect: () => (updater.status === "ready" ? restartToUpdate() : void checkNow()) },
-    { type: "separator" },
-    { id: "quit", label: t("app.quit"), onSelect: quit },
-  ],
-});
+if (mainBar) {
+  app.tray({
+    tooltip: "WindowsBar",
+    onClick: () => openGallery(),
+    menu: [
+      { id: "settings", label: t("app.settings"), onSelect: () => openSettings() },
+      { id: "widgets", label: t("app.widgets"), onSelect: () => openGallery() },
+      { id: "update", label: t("app.checkForUpdates"), onSelect: () => (updater.status === "ready" ? void restartToUpdate() : void checkNow()) },
+      { type: "separator" },
+      { id: "quit", label: t("app.quit"), onSelect: quit },
+    ],
+  });
+}
 
 if (process.argv.includes("--widgets")) openGallery();
 if (process.argv.includes("--settings")) openSettings();
 
 started = true;
-updateStarted();
-startUpdater();
+if (mainBar) {
+  updateStarted();
+  startUpdater();
+}
 // What the bar's tiles open is read before their first click, as tiles and options change.
-prepareHome(() => config.widgets);
-prepareQuick(() => config.widgets);
-prepareDisks(() => config.widgets);
+prepareHome(barWidgets);
+prepareQuick(barWidgets);
+prepareDisks(barWidgets);
+
+if (mainBar) {
+  // The other displays' bars, once this one is up: Windows' taskbar on each display hides under its bar,
+  // and the windows of a display without one have their buttons here.
+  const placed = new Map<string, BarDisplay>();
+  onDisplayBar((display, on) => {
+    if (on) placed.set(`${display.x},${display.y}`, display);
+    else placed.delete(`${display.x},${display.y}`);
+    setBarDisplays([...placed.values()]);
+    dockWindow?.setDisplayBar(display, on);
+  });
+  onBarWindow((display, window) => dockWindow?.setBarWindow(display, window));
+  startBars(app, { systemBars: () => taskbarPrefs.mmEnabled, onSystemChange: onTaskbarPrefsChange });
+} else void step(() => DockWindow.placed()).then(() => tellMain({ type: "placed", on: true }));
 
 await shutdown;

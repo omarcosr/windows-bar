@@ -2,6 +2,7 @@ import { appConfigDirectory } from "@tarve/core";
 import { join } from "node:path";
 import { inspect } from "node:util";
 import { labelTask } from "../native/ffi";
+import { barDisplay } from "../runtime/bar";
 import { exitApp, onExit } from "./exit";
 import { appendCapped, localStamp } from "./log-file";
 
@@ -23,6 +24,8 @@ const ENTRY_CHARS = 8000;
 const KEY_CHARS = 4096;
 const RECENT = 200;
 const REDACTED = "[redacted]";
+/** Each bar's process writes to the same log (runtime/bar.ts): the lines of another display's bar say which. */
+const BAR = barDisplay ? ` [bar ${barDisplay.x},${barDisplay.y}]` : "";
 
 const shown = console.error;
 let queue: string[] = [];
@@ -118,12 +121,12 @@ function flush(final = false) {
     if (repeated.length && (final || now - repeatsWritten >= MINUTE)) {
       repeatsWritten = now;
       for (const seen of repeated) {
-        lines.push(`${localStamp(now)} came ${seen.count} more time(s), ${localStamp(seen.since)} to ${localStamp(seen.last)}: ${mask(seen.headline, known)}\n`);
+        lines.push(`${localStamp(now)}${BAR} came ${seen.count} more time(s), ${localStamp(seen.since)} to ${localStamp(seen.last)}: ${mask(seen.headline, known)}\n`);
         seen.count = 0;
       }
     } else if (repeated.length) schedule(repeatsWritten + MINUTE);
     if (dropped && (final || now - minuteStart >= MINUTE)) {
-      lines.push(`${localStamp(now)} ${dropped} more error(s) not written: over ${NEW_PER_MINUTE} new ones in a minute\n`);
+      lines.push(`${localStamp(now)}${BAR} ${dropped} more error(s) not written: over ${NEW_PER_MINUTE} new ones in a minute\n`);
       dropped = 0;
     } else if (dropped) schedule(minuteStart + MINUTE);
     if (lines.length) write(lines.join(""));
@@ -174,7 +177,7 @@ function note(args: unknown[]) {
       newThisMinute++;
       recent.set(key, { headline: text.split("\n", 1)[0]!.slice(0, 300), count: 0, since: now, last: now });
       if (recent.size > RECENT) recent.delete(recent.keys().next().value!);
-      queue.push(`${localStamp(now)} ${text}\n`);
+      queue.push(`${localStamp(now)}${BAR} ${text}\n`);
       schedule(now + FLUSH_MS);
     }
   }

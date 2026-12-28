@@ -24,6 +24,7 @@ import {
 import { readFileSync } from "node:fs";
 import { config, configDir, onConfigSaved } from "../config";
 import { writeFileAtomic } from "../runtime/atomic-file";
+import { barDisplay, mainBar, type BarDisplay } from "../runtime/bar";
 import { openUri, showInFolder } from "../native/desktop";
 import { explorerButtonRank } from "./explorer-buttons";
 import { onShellEvent } from "../native/shell-events";
@@ -80,6 +81,10 @@ const firstSeen = new Map<HWND, number>();
 const keyOf = new Map<HWND, string>();
 /** The windows of the last refresh, as listed (title, process). */
 let lastListed = new Map<HWND, TopWindow>();
+/** Every app with a window that has a button on some taskbar, this bar's or another's, in appOrder. */
+let everyApp: RunningApp[] = [];
+/** The app in front for screen time (frontApp). */
+let inFront: RunningApp | undefined;
 
 /**
  * The order of the windows inside each app, kept across dock restarts (an update, a crash): the
@@ -95,7 +100,14 @@ try {
   // No order saved yet.
 }
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+/** The windows whose order was last saved. */
+let orderSaved = "";
+/** Every bar lists every window before it keeps its own (refreshWindows): the main one keeps the file, the others read it as they start. */
 function saveOrder(windows: readonly TopWindow[]) {
+  if (!mainBar) return;
+  const ids = windows.map((w) => Number(w.hwnd)).join();
+  if (ids === orderSaved) return;
+  orderSaved = ids;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     const list = windows.filter((w) => firstSeen.has(w.hwnd)).map((w) => [`${Number(w.hwnd)}:${w.pid}`, firstSeen.get(w.hwnd)!]);
@@ -250,17 +262,31 @@ export function refreshWindows() {
   lastListed = new Map(all.map((w) => [w.hwnd, w]));
   const listed = new Set(all.map((w) => w.hwnd as unknown as number));
   for (const hwnd of closing) if (!listed.has(hwnd)) closing.delete(hwnd);
-  const ownDisplay = buttonsOnOwnDisplayOnly();
-  const windows = all.filter((w) => !closing.has(w.hwnd as unknown as number) && (!ownDisplay || onPrimaryDisplay(w.hwnd)));
+  const windows = all.filter((w) => !closing.has(w.hwnd as unknown as number));
+  const here = listsHere();
+  if (here) lastDisplay = new Map();
+  // The windows this bar shows; null: all of them.
+  const shown = here
+    ? new Set(
+        windows
+          .filter((w) => {
+            const display = displayOf(w.hwnd);
+            lastDisplay.set(Number(w.hwnd), display);
+            return here(display);
+          })
+          .map((w) => w.hwnd),
+      )
+    : null;
   // EVENT_SYSTEM_FOREGROUND alone does not tell (measured): a file manager that restored itself
   // raised none, and a window being minimized raised a late one, after that of the window now in front.
   const fg = foregroundWindow();
-  if (fg && (windowPid(fg) !== process.pid || windows.some((w) => w.hwnd === fg))) lastForeground = fg;
+  if (fg && (!ownProcess(windowPid(fg)) || windows.some((w) => w.hwnd === fg))) lastForeground = fg;
   const groups = new Map<string, RunningApp>();
   // The app in front is the one owning the last non-dock foreground window; the desktop or a
   // window that is not on the taskbar leaves no app active, as on the Windows taskbar.
   let activeKey = "";
   let activeHwnd = 0;
+  let frontKey = "";
   const front = buttonOf(lastForeground, (h) => windows.some((w) => w.hwnd === h));
   /** Old key → new one of windows whose app changed since the last refresh (their ID arrived). */
   const moved = new Map<string, string>();
@@ -289,8 +315,11 @@ export function refreshWindows() {
     group.windows.push({ hwnd: w.hwnd, title: w.title, minimized: w.minimized });
     group.recent.push(w.hwnd);
     if (front && w.hwnd === front && !w.minimized) {
-      activeKey = key;
-      activeHwnd = Number(w.hwnd);
+      frontKey = key;
+      if (!shown || shown.has(w.hwnd)) {
+        activeKey = key;
+        activeHwnd = Number(w.hwnd);
+      }
     }
   }
   // A window grouped by its exe until its ID arrived moves to its app: when that leaves its old
@@ -328,7 +357,17 @@ export function refreshWindows() {
     placeStartApps(windows.map((w) => w.hwnd)).catch((error) => console.error("[windows]", error));
   }
   for (const key of groups.keys()) if (!appOrder.includes(key)) appOrder.push(key);
-  const apps = appOrder.filter((key) => groups.has(key)).map((key) => groups.get(key)!);
+  everyApp = appOrder.filter((key) => groups.has(key)).map((key) => groups.get(key)!);
+  // An app shows here with those of its windows this bar shows, the others on their own bars.
+  const apps = !shown
+    ? everyApp
+    : everyApp.flatMap((a) => {
+        const windows = a.windows.filter((w) => shown.has(w.hwnd));
+        if (windows.length === a.windows.length) return [a];
+        return windows.length ? [{ ...a, windows, recent: a.recent.filter((h) => shown.has(h)) }] : [];
+      });
+  inFront = otherBars() ? groups.get(frontKey) : apps.find((a) => a.key === activeKey);
+  saveOrder(windows);
   // Only touch the store when something visible changed, so idle polling paints nothing.
   const next =
     apps
@@ -340,7 +379,6 @@ export function refreshWindows() {
     activeHwnd;
   if (next !== signature) {
     signature = next;
-    saveOrder(windows);
     if (activeHwnd !== desktop.activeHwnd) clearFlashing(activeHwnd);
     if (!patchApps(apps)) desktop.apps = apps;
     desktop.activeKey = activeKey;
@@ -394,6 +432,61 @@ async function placeStartApps(started: HWND[]) {
   refreshWindows();
 }
 
+/** The primary display, "x,y" of its origin: Windows puts it at the virtual screen's. */
+const PRIMARY = "0,0";
+/** This bar's display. */
+const OWN = barDisplay ? `${barDisplay.x},${barDisplay.y}` : PRIMARY;
+
+/** The display a window is on, "x,y" of its origin: the one MonitorFromWindow picks, for a minimized window the one it is restored to. */
+function displayOf(hwnd: HWND): string {
+  const { monitor } = monitorOf(hwnd);
+  return `${monitor.left},${monitor.top}`;
+}
+
+/** Each listed window's display at the last refresh, while the bars list windows by display. */
+let lastDisplay = new Map<number, string>();
+
+/** The other displays have bars of ours too (config.multiMonitor): Windows' own taskbars there, or not. */
+export function otherBars(): boolean {
+  return config.multiMonitor === "all" || (config.multiMonitor === "system" && taskbarPrefs.mmEnabled);
+}
+
+/** The other displays whose bar of ours lies in its place, as the main one knows them (setBarDisplays): none until one tells it is placed. */
+let barDisplays = new Set<string>();
+
+/** Tells the main bar which displays have a bar of ours placed: a window on any other has its button on the main bar, and moves at once. */
+export function setBarDisplays(displays: readonly BarDisplay[]) {
+  const next = new Set(displays.map((d) => `${d.x},${d.y}`));
+  if (next.size === barDisplays.size && [...next].every((d) => barDisplays.has(d))) return;
+  barDisplays = next;
+  if (pollers) refreshWindows();
+}
+
+/**
+ * Which displays' windows this bar lists (by their display, displayOf), as Windows' taskbars do; null:
+ * all of them. With bars of ours on the other displays, Windows' "Show my taskbar apps on"
+ * (MMTaskbarMode), "where the window is open" while Windows' own are on the main display only: all
+ * taskbars; the main one and the one where the window is open; or only that one, the main bar
+ * standing in for a display without a bar of ours. Without them the main bar is Windows' main taskbar,
+ * beside Windows' own on the other displays.
+ */
+function listsHere(): ((display: string) => boolean) | null {
+  if (!otherBars()) {
+    if (!mainBar) return (display) => display === OWN;
+    return buttonsOnOwnDisplayOnly() ? (display) => display === PRIMARY : null;
+  }
+  const mode = taskbarPrefs.mmEnabled ? taskbarPrefs.mmMode : 2;
+  if (mode === 0 || (mode === 1 && mainBar)) return null;
+  if (!mainBar) return (display) => display === OWN;
+  return (display) => display === PRIMARY || !barDisplays.has(display);
+}
+
+/** How this bar combines buttons: Windows' setting for its main taskbar, or for the others (MMTaskbarGlomLevel). */
+export const barGlom = () => (mainBar ? taskbarPrefs.glom : taskbarPrefs.mmGlom);
+
+/** Acquired windowsPollers. */
+let pollers = 0;
+
 /**
  * The list follows the shell's own signals (main.tsx): the shell hook (created, destroyed,
  * activated, title redrawn) and WinEvents (foreground, minimized/restored, cloaked), as
@@ -401,20 +494,27 @@ async function placeStartApps(started: HWND[]) {
  */
 export const windowsPoller = {
   acquire(): () => void {
-    let watchedHideTools = config.hideToolWindows;
+    let watched = `${config.hideToolWindows}:${config.multiMonitor}`;
+    pollers++;
     refreshWindows();
-    // With buttons only on the display where the window is open, a window dragged (or Win+Shift+
-    // arrowed) to another display leaves the dock, and a change of the setting relists them.
+    // While bars list windows by display, a window dragged (or Win+Shift+arrowed) to another display
+    // changes bar, and so do displays coming, going or moving; a change of the settings relists them.
     const offMoved = onShellEvent((event) => {
-      if (event.type === "moved" && buttonsOnOwnDisplayOnly()) scheduleRefresh();
+      if ((event.type !== "moved" && event.type !== "display") || !listsHere()) return;
+      if (event.type === "display" || lastDisplay.get(event.hwnd) !== displayOf(event.hwnd as unknown as HWND)) scheduleRefresh();
     });
     const offPrefs = onTaskbarPrefsChange(scheduleRefresh);
     const offConfig = onConfigSaved(() => {
-      if (config.hideToolWindows === watchedHideTools) return;
-      watchedHideTools = config.hideToolWindows;
+      const now = `${config.hideToolWindows}:${config.multiMonitor}`;
+      if (now === watched) return;
+      watched = now;
       scheduleRefresh();
     });
+    let released = false;
     return () => {
+      if (released) return;
+      released = true;
+      pollers--;
       offMoved();
       offPrefs();
       offConfig();
@@ -461,9 +561,14 @@ function buttonOf(hwnd: HWND | null, listed: (h: HWND) => boolean): HWND | null 
   return null;
 }
 
-/** Other apps' windows, and this app's own taskbar windows (settings); not the dock or its popups. */
+/** This process, or another bar of ours (the same program): no app's, unless one of its windows has a button (settings). */
+function ownProcess(pid: number) {
+  return pid === process.pid || exePathOf(pid).toLowerCase() === process.execPath.toLowerCase();
+}
+
+/** Other apps' windows, and this app's own taskbar windows (settings); not the bars or their popups. */
 function countsAsApp(hwnd: HWND) {
-  return windowPid(hwnd) !== process.pid || desktop.apps.some((a) => a.windows.some((w) => w.hwnd === hwnd));
+  return !ownProcess(windowPid(hwnd)) || everyApp.some((a) => a.windows.some((w) => w.hwnd === hwnd));
 }
 
 /**
@@ -514,7 +619,7 @@ function activateNext(app: RunningApp) {
   // The list the click just read, top to bottom (EnumWindows order): the first app window still
   // on screen is the one under it. With apps of every desktop listed, the other desktops' windows
   // are in it too, cloaked.
-  const next = [...lastListed.values()].find((w) => !mine.has(w.hwnd) && !w.minimized && w.pid !== process.pid && !isCloaked(w.hwnd));
+  const next = [...lastListed.values()].find((w) => !mine.has(w.hwnd) && !w.minimized && !ownProcess(w.pid) && !isCloaked(w.hwnd));
   if (next) {
     activateWindow(next.hwnd);
     lastForeground = next.hwnd;
@@ -532,6 +637,16 @@ export function foregroundApp(): HWND | null {
   return lastForeground;
 }
 
+/** The app in front, as of the last refresh: wherever its window is while there are bars on the other displays, else the one this bar marks. */
+export function frontApp(): RunningApp | undefined {
+  return inFront;
+}
+
+/** Every running app with a button on some taskbar, with all its windows, as of the last refresh: this bar's are desktop.apps. */
+export function runningApps(): readonly RunningApp[] {
+  return everyApp;
+}
+
 export function focusWindow(hwnd: HWND) {
   activateWindow(hwnd);
   lastForeground = hwnd;
@@ -542,15 +657,21 @@ export function openFileLocation(path: string) {
 }
 
 /**
- * "Encerrar tarefa": ends the processes behind the app's windows at once, as the taskbar does
- * with End task on. File Explorer windows are left alone: their process is the shell itself.
+ * Processes End task leaves alone: the shell's own, which draw the desktop, Start, Search, the
+ * flyouts and every Store app's frame, and Windows' core ones.
+ */
+const SHELL_PROCESS = /\\(explorer|ApplicationFrameHost|ShellExperienceHost|StartMenuExperienceHost|SearchHost|SearchApp|ShellHost|dwm|csrss|lsass|wininit|winlogon|services|smss)\.exe$/i;
+
+/**
+ * "Encerrar tarefa": ends the processes behind the app's windows on this bar at once, as the
+ * taskbar does with End task on; Windows' own processes and the bars are left alone.
  */
 export function endTask(key: string) {
   const app = desktop.apps.find((a) => a.key === key);
   if (!app) return;
   const pids = new Set(app.windows.map((w) => appProcessOf(w.hwnd)));
   for (const pid of pids) {
-    if (!pid || pid === process.pid || /\\explorer\.exe$/i.test(exePathOf(pid))) continue;
+    if (!pid || ownProcess(pid) || SHELL_PROCESS.test(exePathOf(pid))) continue;
     if (!terminateProcess(pid)) console.error("[windows] Não foi possível encerrar o processo", pid);
   }
 }
@@ -558,15 +679,6 @@ export function endTask(key: string) {
 export function closeApp(key: string) {
   const app = desktop.apps.find((a) => a.key === key);
   app?.windows.forEach((w) => closeWindow(w.hwnd));
-}
-/**
- * Whether a window is on the primary display, where Explorer keeps its main taskbar (and the dock
- * stands in for it): the display MonitorFromWindow picks, which for a minimized window is the one
- * it will be restored to. The primary display is the one at the virtual screen's origin.
- */
-function onPrimaryDisplay(hwnd: HWND): boolean {
-  const { monitor } = monitorOf(hwnd);
-  return monitor.left === 0 && monitor.top === 0;
 }
 /**
  * A click on one window's own button (the taskbar set to never combine): the window in front

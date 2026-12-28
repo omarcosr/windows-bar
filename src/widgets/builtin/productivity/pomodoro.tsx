@@ -19,6 +19,8 @@ interface Run {
   left: number;
   total: number;
   round: number;
+  /** Until when its end flashes, on every bar it is on. */
+  flashUntil?: number;
 }
 
 interface Config {
@@ -58,7 +60,14 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
   ],
   setup(ctx) {
     const state = makeState(minutes(ctx, "focus"), ctx.config.run);
-    const save = persist(ctx, () => ({ phase: state.phase, running: state.running, endsAt: state.endsAt, left: state.left, total: state.total, round: state.round }));
+    const save = persist(
+      ctx,
+      () => ({ phase: state.phase, running: state.running, endsAt: state.endsAt, left: state.left, total: state.total, round: state.round, flashUntil: state.flashUntil }),
+      (run) => {
+        Object.assign(state, run, { now: Date.now() });
+        sub.update();
+      },
+    );
     // On the shared clock, only when the shown value changes: the next whole second of the countdown
     // (its end rings even behind a full-screen app) and each half-second frame of the end flash.
     // An idle one wakes nothing.
@@ -104,7 +113,7 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
       if (keep) start();
     };
     const finish = () => {
-      ring(state, ctx.config.sound);
+      ring(ctx, state, ctx.config.sound);
       next(true);
     };
     // Its phase ran out while the bar was closed: the next one is ready, silent and not started (no

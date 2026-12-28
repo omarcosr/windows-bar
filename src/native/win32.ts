@@ -1,6 +1,8 @@
 import { openPluginLibrary } from "@tarve/core";
 import { dlopen, JSCallback, type Pointer, CFunction, read } from "./ffi";
 import { WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, shouldListWindowStyle } from "./window-filter";
+import { refreshRateAt } from "./color-picker";
+import { barDisplay } from "../runtime/bar";
 
 /**
  * Win32 bindings used by the dock. The synchronous ones are cheap enough to poll; calls that wait
@@ -12,6 +14,7 @@ const user32 = dlopen("user32.dll", {
   GetShellWindow: { args: [], returns: "ptr" },
   EnumWindows: { args: ["function", "ptr"], returns: "i32" },
   IsWindowVisible: { args: ["ptr"], returns: "i32" },
+  IsWindow: { args: ["ptr"], returns: "i32" },
   EnableWindow: { args: ["ptr", "i32"], returns: "i32" },
   IsIconic: { args: ["ptr"], returns: "i32" },
   IsZoomed: { args: ["ptr"], returns: "i32" },
@@ -129,6 +132,7 @@ export interface Rect {
 
 const wide = (s: string) => Buffer.from(`${s}\0`, "utf16le");
 const trayClass = wide("Shell_TrayWnd");
+const secondaryTrayClass = wide("Shell_SecondaryTrayWnd");
 
 /**
  * Explorer's taskbar window. FindWindow("Shell_TrayWnd") is not enough: the dock's own tray
@@ -141,6 +145,37 @@ export function explorerTray(): HWND | null {
     if (pidBuf[0] !== process.pid) return h;
   }
   return null;
+}
+
+/**
+ * The top-level windows of `cls` (and `title`, if given) of other processes. A window met twice
+ * ends the walk: one destroyed or restacked meanwhile can send FindWindowEx back to the first.
+ */
+function othersWindows(cls: Buffer, title: Buffer | null): HWND[] {
+  const found: HWND[] = [];
+  const seen = new Set<number>();
+  for (let h = U.FindWindowExW(null, null, cls, title) as HWND | null; h && !seen.has(Number(h)); h = U.FindWindowExW(null, h, cls, title) as HWND | null) {
+    seen.add(Number(h));
+    pidBuf[0] = 0;
+    if (U.GetWindowThreadProcessId(h, pidBytes) && pidBuf[0] !== process.pid) found.push(h);
+  }
+  return found;
+}
+
+/** Explorer's taskbars on the displays other than the main one (Shell_SecondaryTrayWnd), one per display. */
+export function explorerSecondaryTrays(): HWND[] {
+  return othersWindows(secondaryTrayClass, null);
+}
+
+/** The windows of other processes with the class and title of `own`, a window of this process: that window of another process of this app. */
+export function windowsLike(own: HWND): HWND[] {
+  const cls = windowClass(own);
+  return cls ? othersWindows(wide(cls), wide(windowTitle(own, true))) : [];
+}
+
+/** Whether `hwnd` names a window still. */
+export function isWindow(hwnd: HWND): boolean {
+  return !!U.IsWindow(hwnd);
 }
 
 function readRect(view: DataView, offset: number): Rect {
@@ -321,8 +356,9 @@ export async function screenPicture(rect: Rect): Promise<{ width: number; height
   }
 }
 
-/** The primary display's refresh rate, in Hz; 0 when it tells none. */
+/** The refresh rate of this bar's display (runtime/bar.ts: the primary one for the main bar), in Hz; 0 when it tells none. */
 export function refreshRate(): number {
+  if (barDisplay) return refreshRateAt(barDisplay.x, barDisplay.y);
   const screen = U.GetDC(null);
   if (!screen) return 0;
   const hz = gdi32.symbols.GetDeviceCaps(screen, 116 /* VREFRESH */);
@@ -362,18 +398,25 @@ export function enableWindow(hwnd: HWND, on: boolean) {
 
 // ---------- Taskbar state (ABM_GETSTATE/ABM_SETSTATE; the dock window uses app.taskbarState/setTaskbarState) ----------
 
+const ABM_REMOVE = 1;
 const ABM_GETSTATE = 4;
 const ABM_SETSTATE = 10;
 export const ABS_AUTOHIDE = 1;
 export const ABS_ALWAYSONTOP = 2;
 
-/** APPBARDATA with no window: the taskbar's own state, `lParam` the state to set. */
-function appBarData(lParam = 0) {
+/** APPBARDATA of `hwnd` (none: the taskbar's own state), `lParam` the state to set. */
+function appBarData(lParam = 0, hwnd = 0) {
   const buf = new Uint8Array(48);
   const view = new DataView(buf.buffer);
   view.setUint32(0, 48, true);
+  view.setBigUint64(8, BigInt(hwnd), true);
   view.setBigInt64(40, BigInt(lParam), true);
   return buf;
+}
+
+/** Has Explorer let go of the strip of AppBar `hwnd`, a window that is gone: Explorer keeps it reserved after a kill or crash. On the shell32 worker. */
+export async function removeAppBarAsync(hwnd: HWND) {
+  await shellWorker().SHAppBarMessage(ABM_REMOVE, appBarData(0, Number(hwnd)));
 }
 
 /**

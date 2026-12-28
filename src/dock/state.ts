@@ -1,5 +1,5 @@
 import { store } from "@tarve/core";
-import { config, newInstanceId, saveConfig } from "../config";
+import { barWidgets, newInstanceId, saveConfig } from "../config";
 import { pruneWidgets } from "../widgets/host";
 import { getWidget } from "../widgets/registry";
 import { inDockGroup } from "../widgets/magnify";
@@ -46,7 +46,7 @@ export function placeTrayOverDock() {
   if (!hwnd) return;
   const r = windowRect(hwnd);
   const bar = { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top };
-  const boxes = config.widgets
+  const boxes = barWidgets()
     .filter((w) => w.type.startsWith("tray"))
     .map((w) => DockWindow.nodeScreenRect(WIDGET_DRAG + w.id))
     .filter((box) => !!box);
@@ -67,7 +67,7 @@ function draggedWidget(source: string, prefix: string): string | null {
   if (prefix === WIDGET_DRAG && widgetDrag.tile && widgetDrag.source) return widgetDrag.source;
   if (!source.startsWith(prefix)) return null;
   const id = source.slice(prefix.length);
-  return config.widgets.some((w) => w.id === id) ? id : null;
+  return barWidgets().some((w) => w.id === id) ? id : null;
 }
 
 /**
@@ -80,7 +80,7 @@ export function tileDragProps() {
   return {
     draggable: true,
     onDragStart: (at: { x: number; y: number }) => {
-      const node = DockWindow.nodeAt(config.widgets.map((w) => WIDGET_DRAG + w.id), at.x, at.y);
+      const node = DockWindow.nodeAt(barWidgets().map((w) => WIDGET_DRAG + w.id), at.x, at.y);
       const hit = node ? node.slice(WIDGET_DRAG.length) : null;
       if (!hit || inDockGroup(hit)) return;
       widgetDrag.source = hit;
@@ -97,11 +97,12 @@ export function tileDragProps() {
 /** Puts widget `id` where `targetId` is: after it when moving right, before it when moving left. */
 export function moveWidgetTo(id: string, targetId: string) {
   if (id === targetId) return;
-  const from = config.widgets.findIndex((w) => w.id === id);
-  const to = config.widgets.findIndex((w) => w.id === targetId);
+  const widgets = barWidgets();
+  const from = widgets.findIndex((w) => w.id === id);
+  const to = widgets.findIndex((w) => w.id === targetId);
   if (from < 0 || to < 0) return;
-  const [item] = config.widgets.splice(from, 1);
-  config.widgets.splice(to, 0, item!);
+  const [item] = widgets.splice(from, 1);
+  widgets.splice(to, 0, item!);
   saveConfig();
 }
 
@@ -134,32 +135,35 @@ export function widgetDragProps(id: string, prefix = WIDGET_DRAG) {
 /** Which side of widget `id` the dragged one will land on, or null when it is not the drop target. */
 export function dropSide(id: string): "left" | "right" | null {
   if (!widgetDrag.source || widgetDrag.over !== id || widgetDrag.source === id) return null;
-  const from = config.widgets.findIndex((w) => w.id === widgetDrag.source);
-  const to = config.widgets.findIndex((w) => w.id === id);
+  const widgets = barWidgets();
+  const from = widgets.findIndex((w) => w.id === widgetDrag.source);
+  const to = widgets.findIndex((w) => w.id === id);
   return from < to ? "right" : "left";
 }
 
 export function addWidget(type: string) {
   const definition = getWidget(type);
   if (!definition) return;
-  config.widgets.push({ id: newInstanceId(type), type, config: structuredClone(definition.defaultConfig) as Record<string, unknown> });
+  barWidgets().push({ id: newInstanceId(type), type, config: structuredClone(definition.defaultConfig) as Record<string, unknown> });
   saveConfig();
 }
 
 export function removeWidget(id: string) {
-  const index = config.widgets.findIndex((w) => w.id === id);
+  const widgets = barWidgets();
+  const index = widgets.findIndex((w) => w.id === id);
   if (index < 0) return;
-  config.widgets.splice(index, 1);
-  pruneWidgets(config.widgets.map((w) => w.id));
+  widgets.splice(index, 1);
+  pruneWidgets(widgets.map((w) => w.id));
   saveConfig();
 }
 
 export function moveWidget(id: string, delta: number) {
-  const index = config.widgets.findIndex((w) => w.id === id);
+  const widgets = barWidgets();
+  const index = widgets.findIndex((w) => w.id === id);
   const target = index + delta;
-  if (index < 0 || target < 0 || target >= config.widgets.length) return;
-  const [item] = config.widgets.splice(index, 1);
-  config.widgets.splice(target, 0, item!);
+  if (index < 0 || target < 0 || target >= widgets.length) return;
+  const [item] = widgets.splice(index, 1);
+  widgets.splice(target, 0, item!);
   saveConfig();
 }
 /**
@@ -167,12 +171,13 @@ export function moveWidget(id: string, delta: number) {
  * part of a side of the full bar, where no widget is there to drop it on. With no group, at the end.
  */
 export function moveWidgetToSide(id: string, side: "before" | "after") {
-  const from = config.widgets.findIndex((w) => w.id === id);
+  const widgets = barWidgets();
+  const from = widgets.findIndex((w) => w.id === id);
   if (from < 0) return;
-  const [item] = config.widgets.splice(from, 1);
-  const group = config.widgets.flatMap((w, i) => (inDockGroup(w.id, config.widgets) ? [i] : []));
-  const at = !group.length ? config.widgets.length : side === "before" ? group[0]! : group[group.length - 1]! + 1;
-  config.widgets.splice(at, 0, item!);
+  const [item] = widgets.splice(from, 1);
+  const group = widgets.flatMap((w, i) => (inDockGroup(w.id, widgets) ? [i] : []));
+  const at = !group.length ? widgets.length : side === "before" ? group[0]! : group[group.length - 1]! + 1;
+  widgets.splice(at, 0, item!);
   if (at !== from) saveConfig();
 }
 /** Drop-target props for an empty side of the full bar (`side:before` / `side:after` in widgetDrag.over). */

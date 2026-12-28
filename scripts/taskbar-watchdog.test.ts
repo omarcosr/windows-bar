@@ -111,7 +111,8 @@ if (built.exitCode !== 0) throw new Error(`The dock's double did not build: ${bu
  * Explorer does (WM_COPYDATA, as SHAppBarMessage sends them), and WM_APP + 1 with its state, for the
  * tests. It starts in STATE (auto-hide by default) and hidden unless VISIBLE, as the dock leaves
  * Explorer's taskbar; with REHIDE_MS it hides its window that long after auto-hide goes off, as
- * Explorer may. At the bottom of the screen and fully transparent: drawn nowhere, never clicked.
+ * Explorer may. With SECONDARIES, as many taskbars of other displays (CLASS with ".Secondary"),
+ * hidden. At the bottom of the screen and fully transparent: drawn nowhere, never clicked.
  */
 const FAKE_EXPLORER = `
   import { dlopen, JSCallback, ptr, read } from "bun:ffi";
@@ -157,20 +158,30 @@ const FAKE_EXPLORER = `
     if (message === 0x8001) return BigInt(state);
     return BigInt(u.DefWindowProcW(hwnd, message, wParam, lParam));
   }, { args: ["u64", "u32", "u64", "ptr"], returns: "i64" });
+  const register = (name) => {
+    // WNDCLASSW: lpfnWndProc at 8, hInstance at 24, lpszClassName at 64.
+    const wc = new BigUint64Array(9);
+    wc[1] = BigInt(proc.ptr);
+    wc[3] = BigInt(GetModuleHandleW(null));
+    wc[8] = BigInt(ptr(name));
+    if (!u.RegisterClassW(ptr(wc))) throw new Error("RegisterClassW");
+  };
   const name = text(env.CLASS);
-  // WNDCLASSW: lpfnWndProc at 8, hInstance at 24, lpszClassName at 64.
-  const wc = new BigUint64Array(9);
-  wc[1] = BigInt(proc.ptr);
-  wc[3] = BigInt(GetModuleHandleW(null));
-  wc[8] = BigInt(ptr(name));
-  if (!u.RegisterClassW(ptr(wc))) throw new Error("RegisterClassW");
+  const secondaryName = text(env.CLASS + ".Secondary");
+  register(name);
+  register(secondaryName);
   const width = u.GetSystemMetrics(0);
   const height = u.GetSystemMetrics(1);
   // WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE; WS_POPUP.
-  window = u.CreateWindowExW(0x80000 | 0x20 | 0x80 | 0x8000000, ptr(name), text("stand-in taskbar"), 0x80000000, 0, height - 48, width, 48, null, null, null, null);
-  u.SetLayeredWindowAttributes(window, 0, 0, 2 /* LWA_ALPHA */);
+  const create = (cls) => {
+    const made = u.CreateWindowExW(0x80000 | 0x20 | 0x80 | 0x8000000, ptr(cls), text("stand-in taskbar"), 0x80000000, 0, height - 48, width, 48, null, null, null, null);
+    u.SetLayeredWindowAttributes(made, 0, 0, 2 /* LWA_ALPHA */);
+    return made;
+  };
+  window = create(name);
   if (env.VISIBLE) u.ShowWindow(window, 8 /* SW_SHOWNA */);
-  console.log(String(window));
+  const secondaries = Array.from({ length: Number(env.SECONDARIES ?? 0) }, () => create(secondaryName));
+  console.log([window, ...secondaries].join(" "));
   const msg = new Uint8Array(48);
   setInterval(() => {
     while (u.PeekMessageW(ptr(msg), null, 0, 0, 1)) {
@@ -186,13 +197,21 @@ if (builtExplorer.exitCode !== 0) throw new Error(`The stand-in Explorer did not
 
 let explorers = 0;
 /** A stand-in Explorer (FAKE_EXPLORER): the env that has a watchdog take it for Explorer's taskbar, what it was told, whether it shows and its state. */
-async function fakeExplorer(options: { state?: number; visible?: boolean; rehideMs?: number } = {}) {
+async function fakeExplorer(options: { state?: number; visible?: boolean; rehideMs?: number; secondaries?: number } = {}) {
   const className = `WindowsBarTest.Taskbar.${process.pid}.${++explorers}`;
-  const env = { ...process.env, CLASS: className, STATE: String(options.state ?? 1), ...(options.visible ? { VISIBLE: "1" } : {}), ...(options.rehideMs ? { REHIDE_MS: String(options.rehideMs) } : {}) };
+  const env = {
+    ...process.env,
+    CLASS: className,
+    STATE: String(options.state ?? 1),
+    ...(options.visible ? { VISIBLE: "1" } : {}),
+    ...(options.rehideMs ? { REHIDE_MS: String(options.rehideMs) } : {}),
+    ...(options.secondaries ? { SECONDARIES: String(options.secondaries) } : {}),
+  };
   const child = Bun.spawn([fakeExplorerExe], { stdout: "pipe", stderr: "inherit", env });
   started.push(child);
   const told: string[] = [];
   let hwnd = 0;
+  let secondaries: number[] = [];
   const ready = Promise.withResolvers<void>();
   void (async () => {
     let text = "";
@@ -202,7 +221,7 @@ async function fakeExplorer(options: { state?: number; visible?: boolean; rehide
       text = lines.pop()!;
       for (const line of lines.map((l) => l.trim()).filter(Boolean)) {
         if (!hwnd) {
-          hwnd = Number(line);
+          [hwnd = 0, ...secondaries] = line.split(" ").map(Number);
           ready.resolve();
         } else told.push(line);
       }
@@ -214,6 +233,8 @@ async function fakeExplorer(options: { state?: number; visible?: boolean; rehide
     /** What it was told, once its output so far is read (exitCode holds this thread meanwhile). */
     told: async () => (await Bun.sleep(100), told),
     visible: () => u.IsWindowVisible(BigInt(hwnd)) === 1,
+    /** Whether each of its taskbars of other displays shows. */
+    secondariesVisible: () => secondaries.map((secondary) => u.IsWindowVisible(BigInt(secondary)) === 1),
     state: () => {
       const answer = new BigInt64Array(1);
       return u.SendMessageTimeoutW(BigInt(hwnd), 0x8001, 0n, 0n, 2 /* SMTO_ABORTIFHUNG */, 2000, ptr(answer)) ? Number(answer[0]) : null;
@@ -267,7 +288,7 @@ const title = () => `WindowsBar test dock ${process.pid}.${++titles}`;
 
 const DOCK = `
   if (process.env.ERROR_LOG) (await import(process.env.ERROR_LOG)).appLoaded();
-  const { startWatchdog, taskbarHidden, taskbarRestored, watchdogEnded } = await import(process.env.MODULE);
+  const { startWatchdog, taskbarHidden, taskbarRestored, watchdogEnded, secondaryTaskbarsHidden, barWindows } = await import(process.env.MODULE);
   const { dlopen, ptr, read } = await import("bun:ffi");
   if (process.env.DENY) {
     // An empty DACL: not even its user may open it.
@@ -298,6 +319,15 @@ const DOCK = `
     } else if (line.trim().startsWith("watch")) {
       // "watch <pid>": "ended" once that watchdog has ended (watchdogEnded).
       watchdogEnded(Number(line.trim().split(" ")[1])).then(() => console.log("ended"), (error) => console.log(error.message));
+    } else if (line.trim() === "window") console.log(String(window));
+    else if (line.trim() === "secondaries") {
+      // Explorer's taskbars on other displays hidden too.
+      secondaryTaskbarsHidden(true);
+      console.log("told");
+    } else if (line.trim().startsWith("bars")) {
+      // "bars <window> ...": the windows of its bars on other displays.
+      barWindows(line.trim().split(" ").slice(1).map(Number));
+      console.log("told");
     } else if (line.trim() === "exit") process.exit(0);
     // A native access violation, as in Tarve's code or through FFI.
     else if (line.trim() === "segfault") read.u8(16);
@@ -445,6 +475,40 @@ withTaskbar("after any end of a dock that hid the taskbar, an exit, a kill or a 
   const restored = { code: 0, visible: true, state: 0, snapshot: false, told: ["setstate 0"] };
   expect(Object.fromEntries(results)).toEqual({ exit: restored, kill: restored, crash: restored });
 }, 30_000);
+
+/** No window has this handle: the window of a bar on another display, gone with the dock. */
+const GONE_BAR = 0x7ffe_0001;
+
+withTaskbar("after any end of a dock that also hid Explorer's taskbars on other displays, told after its watchdog was armed, it shows every one of them, by class, and lets go of the strips of the dock's bars whose windows went with it", async () => {
+  const ends: Record<string, (standIn: Dock) => unknown> = {
+    exit: (standIn) => tell(standIn, "exit"),
+    kill: (standIn) => end(standIn.process, 1),
+    crash: (standIn) => end(standIn.process, 0xc000_0005 /* access violation */),
+  };
+  const results = await Promise.all(
+    Object.entries(ends).map(async ([name, finish]) => {
+      const explorer = await fakeExplorer({ secondaries: 2 });
+      const { standIn, watching } = await watched(snapshot("0"), { env: explorer.env, hide: true });
+      await tell(standIn, "secondaries");
+      expect(await standIn.line()).toBe("told");
+      await tell(standIn, `bars ${GONE_BAR}`);
+      expect(await standIn.line()).toBe("told");
+      await finish(standIn);
+      const code = exitCode(watching, 10_000);
+      return [name, { code, visible: explorer.visible(), secondaries: explorer.secondariesVisible(), told: await explorer.told() }];
+    }),
+  );
+  const restored = { code: 0, visible: true, secondaries: [true, true], told: [`remove ${GONE_BAR}`, "setstate 0"] };
+  expect(Object.fromEntries(results)).toEqual({ exit: restored, kill: restored, crash: restored });
+}, 30_000);
+
+withTaskbar("a dock that hid none of Explorer's taskbars on other displays has its watchdog leave them as they are", async () => {
+  const explorer = await fakeExplorer({ secondaries: 1 });
+  const { standIn, watching } = await watched(snapshot("0"), { env: explorer.env, hide: true });
+  end(standIn.process, 1);
+  expect(exitCode(watching, 10_000)).toBe(0);
+  expect({ visible: explorer.visible(), secondaries: explorer.secondariesVisible(), told: await explorer.told() }).toEqual({ visible: true, secondaries: [false], told: ["setstate 0"] });
+}, 20_000);
 
 withTaskbar("Explorer hiding its taskbar again a while after auto-hide goes off, as on a busy machine, gets it shown again before the snapshot goes", async () => {
   const explorer = await fakeExplorer({ rehideMs: 1200 });
@@ -675,6 +739,26 @@ withTaskbar("a JS error the dock cannot even print ends it with 7, not Task Mana
   const exe = target();
   const env = { ERROR_LOG: join(import.meta.dir, "..", "src", "services", "error-log.ts"), APPDATA: join(temp, "appdata") };
   expect(await crash(exe, (standIn) => tell(standIn, "fatal"), { quiet: true, env })).toEqual({ code: 7, watchdog: 0 });
+  expect(await relaunched(exe, 5000)).toHaveLength(1);
+  endDoubles();
+}, 20_000);
+
+withTaskbar("a bar of the dock on another display, its window like the dock's and still there as the dock crashed, is no other dock: the dock is started again", async () => {
+  const exe = target();
+  const windowTitle = title();
+  const bar = await dock(snapshot(), { env: { WINDOW_TITLE: windowTitle } });
+  await tell(bar, "window");
+  const barWindow = await bar.line();
+  const { watchdog } = await crash(
+    exe,
+    async (standIn) => {
+      await tell(standIn, `bars ${barWindow}`);
+      expect(await standIn.line()).toBe("told");
+      end(standIn.process, 0xc000_0005 /* access violation */);
+    },
+    { env: { WINDOW_TITLE: windowTitle } },
+  );
+  expect(watchdog).toBe(0);
   expect(await relaunched(exe, 5000)).toHaveLength(1);
   endDoubles();
 }, 20_000);

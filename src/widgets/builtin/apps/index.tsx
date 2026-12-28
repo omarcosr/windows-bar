@@ -1,9 +1,10 @@
 import { View } from "@tarve/core";
 import { acquireBadges } from "../../../services/badges";
-import { desktop, flashing, launch, prettyName, windowsPoller, type AppWindow, type RunningApp } from "../../../services/windows";
+import { barGlom, desktop, flashing, launch, prettyName, windowsPoller, type AppWindow, type RunningApp } from "../../../services/windows";
 import { lightBar } from "../../../config";
+import { MAX_ORDER, mergeOrder, mergePins, pinnedInWindows, placeInOrder } from "./shared";
 import { ui } from "../../../theme";
-import { dockVertical, taskbarPrefs } from "../../../services/taskbar-prefs";
+import { dockVertical } from "../../../services/taskbar-prefs";
 import { taskbarPins, watchTaskbarPins } from "../../../services/taskbar-pins";
 import { elastic } from "../../../motion";
 import { SlidingPlate } from "../../ui";
@@ -32,14 +33,14 @@ interface Button {
 }
 
 /**
- * The buttons for Settings > Taskbar > "Combine taskbar buttons and hide labels" (TaskbarGlomLevel),
- * as Explorer lays them out: 0 always, one icon per app; 1 when the taskbar is full, one labelled
- * button per window while they fit, combined icons once they do not; 2 never, labelled buttons that
- * narrow and then overflow behind "•••". Apps that are not running keep an icon-only button. A
- * side-edge column has no room for labels: it always combines.
+ * The buttons for Settings > Taskbar > "Combine taskbar buttons and hide labels" (TaskbarGlomLevel,
+ * MMTaskbarGlomLevel on the other displays' bars), as Explorer lays them out: 0 always, one icon per
+ * app; 1 when the taskbar is full, one labelled button per window while they fit, combined icons once
+ * they do not; 2 never, labelled buttons that narrow and then overflow behind "•••". Apps that are not
+ * running keep an icon-only button. A side-edge column has no room for labels: it always combines.
  */
 function layoutButtons(instanceId: string, items: Item[]) {
-  const glom = taskbarPrefs.glom;
+  const glom = barGlom();
   const combined = (): { visible: Button[]; overflow: Item[]; slots: number[] } => {
     const room = appRoom(instanceId, items.length);
     const overflow = items.length > room ? items.slice(Math.max(0, room - 1)) : [];
@@ -80,6 +81,8 @@ export default defineWidget({
   category: "apps",
   defaultConfig: { showUnpinned: true, dockPins: [] as DockPin[], order: [] as string[] },
   settings: [{ kind: "toggle", key: "showUnpinned", label: tr("widgets.apps.showOpenAppsThat") }],
+  // The same on every bar (shared.ts): two bars' pins and drags made at once are all kept.
+  merge: { dockPins: mergePins, order: mergeOrder },
   setup(ctx) {
     watchTaskbarPins();
     ctx.onDispose(windowsPoller.acquire());
@@ -132,8 +135,8 @@ export default defineWidget({
         attention: attention(key),
       });
     }
-    // Then the dock's own pins, in the order they were pinned.
-    const dockPins = (ctx.config.dockPins ??= []);
+    // Then the dock's own pins, in the order they were pinned: the same on every bar (shared.ts).
+    const dockPins = ctx.config.dockPins ?? [];
     for (const pin of dockPins) {
       // A dock pin kept under its program's path takes that program's windows whatever ID they carry.
       const app =
@@ -141,7 +144,7 @@ export default defineWidget({
         desktop.apps.find((a) => !a.explicitId && a.program === pin.program) ??
         (pin.key.startsWith("shell:appsfolder\\") ? undefined : desktop.apps.find((a) => a.program === pin.program));
       const key = app?.key ?? pin.key;
-      if (items.some((i) => i.key === key)) continue;
+      if (items.some((i) => i.key === key) || (!app && pinnedInWindows(pin, taskbarPins.items))) continue;
       items.push({
         key,
         orderKey: pin.key,
@@ -177,16 +180,15 @@ export default defineWidget({
     // No room for every icon: the last slot becomes the overflow button, as on the taskbar.
     // Labelled per-window buttons when Windows is set not to combine (TaskbarGlomLevel).
     // In the order the buttons were dragged to (the dock's own: see appDrag).
-    const ordered = applyOrder(items, ctx.config.order as string[] | undefined);
+    const ordered = applyOrder(items, ctx.config.order ?? []);
     const moveApp = (source: string, target: string) => {
       const keys = ordered.map((i) => i.orderKey);
       const from = keys.indexOf(source);
       const to = keys.indexOf(target);
       if (from < 0 || to < 0 || from === to) return;
       keys.splice(to, 0, keys.splice(from, 1)[0]!);
-      // Apps closed now keep their remembered place for when they open again.
-      const old = (ctx.config.order as string[] | undefined) ?? [];
-      ctx.config.order = [...keys, ...old.filter((k) => !keys.includes(k))].slice(0, 200);
+      // Apps closed now, and those only the other bars show, keep their places.
+      ctx.config.order = placeInOrder(ctx.config.order ?? [], keys).slice(0, MAX_ORDER);
       ctx.save();
     };
     const { visible, overflow, slots } = layoutButtons(ctx.instanceId, ordered);
@@ -203,12 +205,11 @@ export default defineWidget({
     const pinToDock = (item: Item) => {
       const app = desktop.apps.find((a) => a.key === item.key);
       if (!app || dockPins.some((p) => p.key === app.key)) return;
-      dockPins.push({ path: app.exe, key: app.key, program: app.program, name: app.name });
+      ctx.config.dockPins = [...dockPins, { path: app.exe, key: app.key, program: app.program, name: app.name }];
       ctx.save();
     };
     const unpinFromDock = (pin: DockPin) => {
-      const index = dockPins.indexOf(pin);
-      if (index >= 0) dockPins.splice(index, 1);
+      ctx.config.dockPins = dockPins.filter((p) => p.key !== pin.key);
       ctx.save();
     };
     // One plate for the row: with every button an icon in its own slot, in a row, and none of them being dragged.

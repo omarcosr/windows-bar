@@ -6,9 +6,12 @@ import {
   ABS_AUTOHIDE,
   cursorPos,
   enableWindow,
+  explorerSecondaryTrays,
   explorerTray,
   fullscreenAppActive,
+  isWindow,
   isWindowVisible,
+  removeAppBarAsync,
   setTaskbarState,
   setTaskbarStateAsync,
   showWindow,
@@ -19,6 +22,7 @@ import {
   taskbarStateAsync,
   windowClass,
   windowPid,
+  windowsLike,
   SW_HIDE,
   SW_SHOWNA,
   windowRect,
@@ -28,6 +32,7 @@ import { join } from "node:path";
 import { rmSync } from "node:fs";
 import { dropTaskbarState, readTaskbarState, writeTaskbarState } from "./taskbar-snapshot";
 import { configDir } from "../config";
+import { barScreen, mainBar, type BarDisplay } from "../runtime/bar";
 import { exitApp, onExit } from "../services/exit";
 import { onShellEvent, type ShellEvent } from "./shell-events";
 import { setDockCovered } from "../services/poller";
@@ -169,8 +174,9 @@ interface Area {
 
 /**
  * Owns the native side of the dock window: reserves the strip as an AppBar (app.appBar; the window
- * then covers it), or sizes a free dock to its content at the bottom of its monitor, and optionally
- * hides the Windows taskbar.
+ * then covers it), or sizes a free dock to its content at the bottom of its monitor, on this bar's
+ * display (runtime/bar.ts). The main bar alone hides Windows' taskbars, its own display's and those
+ * of the displays other bars lie on (setDisplayBar), and runs the watchdog.
  */
 export class DockWindow {
   #app: AppHandle;
@@ -216,6 +222,13 @@ export class DockWindow {
   #armed = false;
   /** The next try to hide the taskbar, left shown with no watchdog (#showWithoutWatchdog). */
   #hideRetry: ReturnType<typeof setTimeout> | undefined;
+  /** The displays the other bars lie on, by origin ("x,y"; setDisplayBar), and each bar's window (0: not found). */
+  #displayBars = new Map<string, number>();
+  /** The windows the other bars told, by their display's origin (setBarWindow), placed or not yet. */
+  #barWindows = new Map<string, number>();
+  /** Explorer's taskbars on other displays (Shell_SecondaryTrayWnd) the dock hid, by window: given back by window, wherever Explorer moved them since. */
+  #secondaryHidden = new Set<number>();
+  #secondariesQueued = false;
   #disposed = false;
 
   private constructor(app: AppHandle, hwnd: HWND, options: DockWindowOptions) {
@@ -239,8 +252,8 @@ export class DockWindow {
     });
     if (DockWindow.#hidesTaskbar(options)) this.#hideTaskbar();
     // The watchdog also starts the dock again after a crash; a hide starts it otherwise. Not queued:
-    // the AppBar waits for nothing it does.
-    if (!this.#taskbar) void this.#armWatchdog();
+    // the AppBar waits for nothing it does. The main bar's alone.
+    if (mainBar && !this.#taskbar) void this.#armWatchdog();
     // Exiting without dispose() and settleTaskbar() first leaves no time for the queued calls (an
     // update's restart exits so): given back now, the window held until the taskbar is on screen.
     onExit(() => {
@@ -442,19 +455,26 @@ export class DockWindow {
     if (this.#disposed) return;
     const run = ++this.#layoutRun;
     const full = this.#options.mode === "full";
-    // The dock stands in for the main taskbar, which Explorer keeps on the primary display and moves
-    // to the display the user makes the main one.
-    const screen = (await this.#app.screens().catch(() => undefined))?.screens.find((s) => s.primary);
+    // The main bar stands in for the main taskbar, which Explorer keeps on the primary display and
+    // moves to the display the user makes the main one; another bar lies on its own display.
+    const screens = (await this.#app.screens().catch(() => undefined))?.screens;
     if (run !== this.#layoutRun || this.#disposed) return;
+    const screen = screens && barScreen(screens);
+    if (!screen && !mainBar) {
+      // Its display gone: no strip is taken on the one Windows moves the window to.
+      if (screens) this.#unreserve();
+      return;
+    }
     if (screen) this.#scale = screen.scale;
 
     const edge = this.#options.edge;
+    const replaced = this.#replacedTaskbar(screen);
     // Off the bottom edge Windows does not auto-hide its taskbar: it stays in the normal state,
     // hidden, and keeps its strip reserved. The bar and the strip-spanning dock cover that strip.
-    if (edge !== "bottom" && this.#taskbar && (this.#options.reserveSpace || full)) {
+    if (edge !== "bottom" && replaced && (this.#options.reserveSpace || full)) {
       this.#unreserve();
       if (!this.#size.width) return;
-      const r = windowRect(this.#taskbar.hwnd);
+      const r = windowRect(replaced);
       if (r.right - r.left <= 0 || r.bottom - r.top <= 0) return;
       this.#covering = true;
       this.#setBounds({ x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, physical: true });
@@ -483,7 +503,7 @@ export class DockWindow {
     const height = full ? (vertical ? screen.height : thick) : Math.ceil(this.#size.height * scale);
     const margin = full ? 0 : Math.round(this.#options.bottomMargin * scale);
     // With the taskbar hidden the dock takes its place; otherwise it stays beside what it reserves.
-    const outer = this.#taskbar ? screen : screen.workArea;
+    const outer = replaced ? screen : screen.workArea;
     // Along the edge: centred, or at its start (left, or top on a side edge) like the taskbar's icons.
     const start = this.#options.align === "left";
     const x = vertical
@@ -520,20 +540,20 @@ export class DockWindow {
 
   #dockSettle: ReturnType<typeof setTimeout> | undefined;
   #dockPending = false;
-  /** The display the docked window was last moved off to the primary one (its monitor rect). */
+  /** The last move #moveToScreen made: off which display (its monitor rect) to which screen. */
   #movedTo = "";
 
   /**
    * An AppBar docks on the display its window is on: off `screen`, the strip is released and the
-   * window moved to `screen`'s `edge`, so #dock reserves it there. Once per display it is moved
-   * off: every docking changes a work area, which runs layout() again (app.onScreensChange). The
-   * primary display always starts at 0,0, so the display left behind tells the moves apart.
+   * window moved to `screen`'s `edge`, so #dock reserves it there. Once for a display it is moved
+   * off to a screen: every docking changes a work area, which runs layout() again
+   * (app.onScreensChange), before the window may be seen to have moved.
    */
   #moveToScreen(screen: ScreenInfo, edge: TaskbarEdge) {
     const m = monitorOf(this.#hwnd).monitor;
-    const key = `${m.left},${m.top},${m.right},${m.bottom}`;
-    if ((m.left === screen.x && m.top === screen.y) || this.#movedTo === key) return;
-    this.#movedTo = key;
+    const move = `${m.left},${m.top},${m.right},${m.bottom}>${screen.x},${screen.y},${screen.width},${screen.height}`;
+    if ((m.left === screen.x && m.top === screen.y) || this.#movedTo === move) return;
+    this.#movedTo = move;
     this.#unreserve();
     const r = windowRect(this.#hwnd);
     const width = Math.min(r.right - r.left, screen.width);
@@ -545,6 +565,23 @@ export class DockWindow {
       height,
       physical: true,
     });
+  }
+
+  /**
+   * Windows' taskbar the dock takes the place of: the main bar's while it hides it (#hideTaskbar).
+   * Another bar's is the one on its display while the settings have the main bar hide Windows'
+   * taskbar, which it does there once this bar lies in its place (setDisplayBar).
+   */
+  #replacedTaskbar(screen: ScreenInfo | undefined): HWND | null {
+    if (mainBar) return this.#taskbar?.hwnd ?? null;
+    if (!screen || !DockWindow.#hidesTaskbar(this.#options)) return null;
+    return explorerSecondaryTrays().find((tray) => DockWindow.#isOn(tray, screen)) ?? null;
+  }
+
+  /** Whether window `hwnd` is on the display whose origin is `display`. */
+  static #isOn(hwnd: HWND, display: BarDisplay) {
+    const m = monitorOf(hwnd).monitor;
+    return m.left === display.x && m.top === display.y;
   }
 
   /** app.appBar and app.setBounds calls waiting in #explorer. */
@@ -612,8 +649,9 @@ export class DockWindow {
       });
   }
 
+  /** Hides Windows' taskbar, the main bar alone: the other bars ask it to (setDisplayBar). */
   #hideTaskbar() {
-    if (this.#taskbar) return;
+    if (this.#taskbar || !mainBar) return;
     const tray = explorerTray();
     if (!tray) return;
     clearTimeout(this.#hideRetry);
@@ -643,9 +681,118 @@ export class DockWindow {
       }
       taskbar.state = state;
       await this.#setTaskbarState(stateOf(this.#hiddenState(state)));
+      if (this.#taskbar !== taskbar) return;
       // Async: a plain ShowWindow on Explorer's window waits for its busy thread (up to ~300 ms).
-      if (this.#taskbar === taskbar) showWindowAsync(taskbar.hwnd, SW_HIDE);
+      showWindowAsync(taskbar.hwnd, SW_HIDE);
+      this.#applySecondaries();
     });
+  }
+
+  /**
+   * The bar on the display whose origin is `display` (physical px, runtime/bar.ts) lies in its place
+   * (`on`), or no longer: it left, or its process ended, however it ended. Windows' taskbar on that
+   * display is hidden while the dock hides Windows' taskbar at all (the settings), hidden again when
+   * Explorer shows it or restarts, and given back once `on` goes false, the setting goes off or the
+   * dock ends. A bar's window gone with `on` false (a kill, a crash) has its strip let go. The main
+   * bar's alone; displays without a bar keep Windows' taskbar.
+   */
+  setDisplayBar(display: { x: number; y: number }, on: boolean) {
+    // Quitting (disposed), a bar that goes still gives its display's taskbar back.
+    if (!mainBar || (this.#disposed && on)) return;
+    const key = `${display.x},${display.y}`;
+    if (on) this.#displayBars.set(key, this.#barWindows.get(key) || this.#barWindowOn(display));
+    else {
+      const window = this.#displayBars.get(key);
+      if (!this.#displayBars.delete(key)) return;
+      this.#releaseGone(window);
+    }
+    this.#tellBarWindows();
+    // Quitting, at once, as its bar goes: the restore queued may still wait for the main taskbar.
+    if (this.#disposed) this.#applySecondaries();
+    else this.#syncSecondaries();
+  }
+
+  /**
+   * The window of the bar on `display`, as that bar told it before it docked its AppBar; 0 once its
+   * process ended. A bar ended before it lay in its place (a kill, a crash) has its strip let go too,
+   * here or, should the dock end first, by the watchdog. The main bar's alone.
+   */
+  setBarWindow(display: { x: number; y: number }, window: number) {
+    if (!mainBar || (this.#disposed && window)) return;
+    const key = `${display.x},${display.y}`;
+    const before = this.#barWindows.get(key);
+    if (window) this.#barWindows.set(key, window);
+    else {
+      if (!this.#barWindows.delete(key)) return;
+      this.#releaseGone(before);
+    }
+    this.#tellBarWindows();
+  }
+
+  /** Explorer keeps the strip of an AppBar whose window is gone reserved: let go. */
+  #releaseGone(window: number | undefined) {
+    if (window && !isWindow(window)) removeAppBarAsync(window).catch((error: unknown) => console.error("[dock] bar's strip", error));
+  }
+
+  /** The window of the bar on `display`: one like the dock's, of another process (each bar is a process with the whole app), on that display; 0 when none is. */
+  #barWindowOn(display: BarDisplay): number {
+    return Number(windowsLike(this.#hwnd).find((window) => DockWindow.#isOn(window, display)) ?? 0);
+  }
+
+  /** Hands the bars' windows to the watchdog, which lets go of the strip of each one gone once the dock has ended. */
+  #tellBarWindows() {
+    this.#watchdogs?.barWindows([...new Set([...this.#displayBars.values(), ...this.#barWindows.values()])].filter(Boolean));
+  }
+
+  /** Brings Explorer's taskbars on the other displays in line (#applySecondaries) after the calls queued before. */
+  #syncSecondaries() {
+    if (this.#secondariesQueued) return;
+    this.#secondariesQueued = true;
+    this.#enqueue(() => {
+      this.#secondariesQueued = false;
+      this.#applySecondaries();
+    });
+  }
+
+  /**
+   * Hides Windows' taskbar on each display a bar lies on (setDisplayBar) while the main one is hidden
+   * with its state handed over (#hideTaskbar), and shows each one hidden that is not to be now: its
+   * bar gone, the main one given back, or moved by Explorer to a display without a bar. Found on
+   * their displays at each call and given back by window, never by a place they may have left. The
+   * watchdog learns first: after a kill or crash it shows every one hidden, wherever it is. Quitting
+   * (disposed), none is hidden anew and each stays hidden until its bar has gone: the bars end with
+   * the dock (runtime/bar-processes.ts endBars), and a taskbar and a bar never lie there at once.
+   */
+  #applySecondaries() {
+    if (!this.#displayBars.size && !this.#secondaryHidden.size) return;
+    const wanted = new Set<number>();
+    if (this.#disposed) {
+      for (const tray of this.#secondaryHidden) {
+        if (!isWindow(tray)) continue;
+        const m = monitorOf(tray).monitor;
+        if (this.#displayBars.has(`${m.left},${m.top}`)) wanted.add(tray);
+      }
+    } else if (this.#taskbar && this.#taskbar.state !== null && this.#displayBars.size) {
+      for (const tray of explorerSecondaryTrays()) {
+        const m = monitorOf(tray).monitor;
+        if (this.#displayBars.has(`${m.left},${m.top}`)) wanted.add(Number(tray));
+      }
+    }
+    for (const tray of this.#secondaryHidden) if (!wanted.has(tray)) this.#showSecondary(tray);
+    if (!wanted.size) return;
+    this.#watchdogs?.secondaryTaskbarsHidden(true);
+    for (const tray of wanted) {
+      this.#secondaryHidden.add(tray);
+      // Async, as the main one's.
+      if (isWindowVisible(tray)) showWindowAsync(tray, SW_HIDE);
+    }
+  }
+
+  /** Gives back a taskbar of another display the dock hid, unless Explorer dropped it since; posted, so an exit gives it back too. */
+  #showSecondary(tray: number) {
+    this.#secondaryHidden.delete(tray);
+    if (isWindow(tray) && !isWindowVisible(tray)) showWindowAsync(tray, SW_SHOWNA);
+    if (!this.#secondaryHidden.size) this.#watchdogs?.secondaryTaskbarsHidden(false);
   }
 
   /**
@@ -722,6 +869,8 @@ export class DockWindow {
       const pid = await watchdog.startWatchdog(join(configDir, "watchdog"), this.#hwnd, SNAPSHOT, RELAUNCH);
       this.#watchdogPid = pid;
       this.#watchdogArmedAt = performance.now();
+      // Bars placed before the first watchdog had no memory to be told in.
+      this.#tellBarWindows();
       watchdog.watchdogEnded(pid).then(
         () => this.#watchdogEnded(pid),
         (error: unknown) => console.error("[dock] watchdog", error),
@@ -773,6 +922,8 @@ export class DockWindow {
     this.#taskbar = null;
     this.#enqueue(async () => {
       try {
+        // Those of the other displays first: shown at once, with nothing to wait for.
+        this.#applySecondaries();
         if (taskbar.restored) return;
         // Null: the hide ended before changing anything (see #hideTaskbar).
         if (taskbar.state !== null && (await this.#settle(taskbar)) && !this.#setTurnedAway && !(this.#disposed && this.#armed)) {
@@ -848,6 +999,7 @@ export class DockWindow {
    */
   #restoreTaskbarNow(untilShown = false) {
     this.#taskbar = null;
+    for (const tray of [...this.#secondaryHidden]) this.#showSecondary(tray);
     const pending = [...this.#unrestored];
     this.#unrestored.clear();
     for (const taskbar of pending) taskbar.restored = true;
@@ -1020,16 +1172,20 @@ export class DockWindow {
       if (this.#taskbar !== taskbar || state === null) return;
       const tray = explorerTray();
       if (tray && tray !== taskbar.hwnd) taskbar.hwnd = tray;
-      if (!tray || !(request.force || isWindowVisible(tray))) return;
-      const watchdog = await this.#armWatchdog();
-      if (!watchdog) return this.#showWithoutWatchdog();
-      watchdog.taskbarHidden(state);
-      // ABM_SETSTATE makes Explorer lay its taskbar out again, which shows it once more: only the
-      // auto-hide bit is given, which Tarve sets only when it differs, or the two keep answering
-      // each other (26 rounds in 30 s while the widgets window opened).
-      await this.#setTaskbarState({ autoHide: !!(this.#hiddenState(state) & ABS_AUTOHIDE) });
-      // Async: a plain ShowWindow on Explorer's window waits for its busy thread (up to ~300 ms).
-      if (this.#taskbar === taskbar) showWindowAsync(tray, SW_HIDE);
+      if (tray && (request.force || isWindowVisible(tray))) {
+        const watchdog = await this.#armWatchdog();
+        if (!watchdog) return this.#showWithoutWatchdog();
+        watchdog.taskbarHidden(state);
+        // ABM_SETSTATE makes Explorer lay its taskbar out again, which shows it once more: only the
+        // auto-hide bit is given, which Tarve sets only when it differs, or the two keep answering
+        // each other (26 rounds in 30 s while the widgets window opened).
+        await this.#setTaskbarState({ autoHide: !!(this.#hiddenState(state) & ABS_AUTOHIDE) });
+        if (this.#taskbar !== taskbar) return;
+        // Async: a plain ShowWindow on Explorer's window waits for its busy thread (up to ~300 ms).
+        showWindowAsync(tray, SW_HIDE);
+      }
+      // Those of the other displays too: shown again, new after Explorer's restart, or moved.
+      this.#applySecondaries();
     });
   }
 

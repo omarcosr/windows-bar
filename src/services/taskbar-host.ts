@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { knownFolderPath } from "../native/shell-item";
 import { configDir } from "../config";
+import { mainBar } from "../runtime/bar";
 import { cursorPos, exePathOf, listTaskbarWindows, mouseHoverTime, secondaryButtonDown } from "../native/win32";
 import {
   broadcastTaskbarButtonCreated,
@@ -438,8 +439,13 @@ function start() {
   ];
 }
 
-/** Starts hosting the tray and task band; returns the release function. */
+/**
+ * Starts hosting the tray and task band; returns the release function. Only the main bar hosts them,
+ * as Windows' main taskbar holds the tray: the other bars' app buttons go without what apps set
+ * through ITaskbarList3 (overlay badges, progress, thumbnail toolbars), which reaches the main one only.
+ */
 export function acquireTaskbarHost(): () => void {
+  if (!mainBar) return () => {};
   if (users++ === 0) start();
   let released = false;
   return () => {

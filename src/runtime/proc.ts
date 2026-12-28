@@ -8,6 +8,12 @@ export function run(args: readonly string[]): void {
   child.unref();
 }
 
+/** How to start this program again: the built exe, or bun with the script it runs (development). */
+export function ownCommand(): string[] {
+  const exe = process.execPath;
+  return /\\bun(\.exe)?$/i.test(exe) && process.argv[1] ? [exe, process.argv[1]] : [exe];
+}
+
 /** Runs a console program with no console window and returns its stdout. */
 export async function output(args: readonly string[]): Promise<{ code: number; stdout: string }> {
     if (!args.length) throw new Error("Missing executable");

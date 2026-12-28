@@ -19,6 +19,8 @@ interface Run {
   total: number;
   /** When a countdown ran out unseen (the bar was closed), until dismissed; 0: none. */
   endedAt?: number;
+  /** Until when its end flashes, on every bar it is on; a click on one mutes them all. */
+  flashUntil?: number;
 }
 
 interface Config {
@@ -41,12 +43,19 @@ export default defineWidget<Config, ReturnType<typeof makeState>>({
   ],
   setup(ctx) {
     const state = makeState(ctx.config.run);
-    const save = persist(ctx, () => ({ active: state.active, running: state.running, endsAt: state.endsAt, left: state.left, total: state.total, endedAt: state.endedAt }));
+    const save = persist(
+      ctx,
+      () => ({ active: state.active, running: state.running, endsAt: state.endsAt, left: state.left, total: state.total, endedAt: state.endedAt, flashUntil: state.flashUntil }),
+      (run) => {
+        Object.assign(state, run, { now: Date.now() });
+        sub.update();
+      },
+    );
     const finish = () => {
       state.running = false;
       state.active = false;
       state.left = 0;
-      ring(state, ctx.config.sound);
+      ring(ctx, state, ctx.config.sound);
     };
     // Ran out while the bar was closed: finished and silent, flashing only for what its end flash had
     // left, then saying when it ended until a click or another countdown.

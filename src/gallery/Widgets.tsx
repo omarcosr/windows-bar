@@ -1,6 +1,6 @@
-import { Column, Input, Pressable, Row, Text, View, component, createRef, memo, onCleanup, onMount, rerender, store, type SizeEvent } from "@tarve/core";
-import { config, type WidgetInstance } from "../config";
-import { addWidget, dropSide, moveWidget, removeWidget, widgetDrag, widgetDragProps } from "../dock/state";
+import { Column, Input, Pressable, Row, Text, View, component, createRef, memo, onCleanup, onMount, rerender, store, type AppHandle, type SizeEvent } from "@tarve/core";
+import { saveConfig, type WidgetInstance } from "../config";
+import { widgetDrag } from "../dock/state";
 import { t } from "../i18n";
 import { FluentGlyph } from "../menu/dock-menu";
 import { openPanelSettings, panelOfWidget } from "../panels/options";
@@ -9,8 +9,9 @@ import { taskbarPrefs } from "../services/taskbar-prefs";
 import { mountWidget } from "../widgets/host";
 import { allWidgets, getWidget } from "../widgets/registry";
 import { activeSettings, confirmSetting, editWidgetSettings, setSetting, typeSetting, widgetSettings } from "../widgets/settings";
-import { categoryLabels, type WidgetCategory, type WidgetDefinition, type WidgetSetting } from "../widgets/types";
-import { Button, CARD, Card, ChoiceSetting, GlyphButton, lit, Setting, SOFT, ToggleSetting, unlit, WELL, WideSetting } from "./kit";
+import { categoryLabels, type WidgetCategory, type WidgetContext, type WidgetDefinition, type WidgetSetting } from "../widgets/types";
+import { addTo, chooseList, dropSideIn, listDragProps, moveIn, notOffered, otherBars, removeFrom, selectIn, settingsWindow, shownList, widgetsOf, type BarList } from "./bars";
+import { Button, CARD, Card, Choice, ChoiceSetting, GlyphButton, lit, Setting, SOFT, ToggleSetting, unlit, WELL, WideSetting } from "./kit";
 
 export const PREVIEW_PREFIX = "preview:";
 
@@ -20,20 +21,35 @@ const GLYPHS: Record<WidgetCategory, number> = { clock: 0xe823, apps: 0xe71d, sy
 
 // ---------- on the bar ----------
 
-/** A widget's name, numbered when the bar has several of its type. */
-function nameOf(instance: WidgetInstance) {
+/** Which bar's widgets the widgets' pages show, while other displays have a bar. */
+export function ListSwitch() {
+  if (!otherBars()) return null;
+  return (
+    <Choice
+      value={shownList()}
+      options={[
+        { value: "main", label: t("settings.mainDisplay") },
+        { value: "others", label: t("gallery.otherDisplays") },
+      ]}
+      onChange={chooseList}
+    />
+  );
+}
+
+/** A widget's name, numbered when its bar has several of its type. */
+function nameOf(list: BarList, instance: WidgetInstance) {
   const name = getWidget(instance.type)?.name ?? instance.type;
-  const siblings = config.widgets.filter((w) => w.type === instance.type);
+  const siblings = widgetsOf(list).filter((w) => w.type === instance.type);
   return siblings.length > 1 ? `${name} ${siblings.findIndex((w) => w.id === instance.id) + 1}` : name;
 }
 
-function PlacedRow(props: { instance: WidgetInstance; selected: boolean }) {
-  const { instance, selected } = props;
-  const side = dropSide(instance.id);
+function PlacedRow(props: { list: BarList; instance: WidgetInstance; selected: boolean }) {
+  const { list, instance, selected } = props;
+  const side = dropSideIn(list, instance.id);
   return (
     <Pressable
-      {...widgetDragProps(instance.id, "gallery-widget:")}
-      onClick={() => editWidgetSettings(instance.id)}
+      {...listDragProps(list, instance.id)}
+      onClick={() => selectIn(list, instance.id)}
       style={{
         position: "relative",
         direction: "row",
@@ -50,31 +66,46 @@ function PlacedRow(props: { instance: WidgetInstance; selected: boolean }) {
       {side ? <View style={{ position: "absolute", left: 6, right: 6, height: 3, radius: 2, background: taskbarPrefs.accent, [side === "left" ? "top" : "bottom"]: -3 }} /> : null}
       <FluentGlyph code={GLYPHS[getWidget(instance.type)?.category ?? "apps"]} size={16} color="rgba(255,255,255,0.85)" />
       <Text size={13} color="#fff" style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
-        {nameOf(instance)}
+        {nameOf(list, instance)}
       </Text>
       <FluentGlyph code={0xe76f /* GripperBarHorizontal */} size={14} color={SOFT} />
     </Pressable>
   );
 }
 
+/**
+ * What a placed widget's options read and write. The main bar's widget is set up by the bar in this
+ * process; one of the other displays' bars, by theirs: here only its config, a key it lacks reading
+ * as its default (setSetting and the others use only the config and save).
+ */
+function optionsOf(list: BarList, instance: WidgetInstance, definition: WidgetDefinition) {
+  if (list === "main") {
+    const widget = mountWidget(instance);
+    return widget && { ctx: widget.ctx, values: widget.ctx.config, app: (): AppHandle | undefined => widget.ctx.app };
+  }
+  const ctx = { instanceId: instance.id, config: instance.config, save: saveConfig } as WidgetContext<Record<string, unknown>>;
+  return { ctx, values: { ...definition.defaultConfig, ...instance.config }, app: () => settingsWindow };
+}
+
 /** The options of one placed widget, drawn from its `settings`. */
-function WidgetPanel(props: { instance: WidgetInstance }) {
-  const { instance } = props;
+function WidgetPanel(props: { list: BarList; instance: WidgetInstance }) {
+  const { list, instance } = props;
   const definition = getWidget(instance.type);
-  const widget = definition?.settings?.length ? mountWidget(instance) : undefined;
-  const settings = widget ? activeSettings(definition!.settings as AnySetting[], widget.ctx.config) : [];
-  const index = config.widgets.findIndex((w) => w.id === instance.id);
+  const own = definition?.settings?.length ? optionsOf(list, instance, definition) : undefined;
+  const settings = own ? activeSettings(definition!.settings as AnySetting[], own.values) : [];
+  const widgets = widgetsOf(list);
+  const index = widgets.findIndex((w) => w.id === instance.id);
   return (
-    <Card title={nameOf(instance)}>
+    <Card title={nameOf(list, instance)}>
       {settings.map((s) => {
-        const value = widget!.ctx.config[s.key];
-        const change = (v: unknown) => setSetting(widget!.ctx, s.key, v);
+        const value = own!.values[s.key];
+        const change = (v: unknown) => setSetting(own!.ctx, s.key, v);
         if (s.kind === "toggle") return <ToggleSetting key={s.key} label={s.label} description={s.description} checked={value === true} onChange={change} />;
         if (s.kind === "choice") {
           return <ChoiceSetting key={s.key} id={`${instance.id}-${s.key}`} label={s.label} description={s.description} value={String(value ?? "")} options={s.options} onChange={change} />;
         }
         if (s.kind === "text") {
-          const confirm = () => confirmSetting(widget!.ctx, s.key);
+          const confirm = () => confirmSetting(own!.ctx, s.key);
           return (
             <WideSetting key={s.key} label={s.label} description={s.description}>
               <Input
@@ -82,7 +113,7 @@ function WidgetPanel(props: { instance: WidgetInstance }) {
                 aria-label={s.label}
                 value={String(value ?? "")}
                 placeholder={s.placeholder}
-                onChange={(v) => typeSetting(widget!.ctx, s.key, v)}
+                onChange={(v) => typeSetting(own!.ctx, s.key, v)}
                 onBlur={confirm}
                 onSubmit={confirm}
                 style={{ width: "100%" }}
@@ -91,12 +122,12 @@ function WidgetPanel(props: { instance: WidgetInstance }) {
           );
         }
         const path = String(value ?? "");
-        const pick = () => widget!.ctx.app.openFileDialog({ title: s.label, filters: s.filters?.map((f) => ({ name: f.name, extensions: [...f.extensions] })) });
+        const pick = () => own!.app()?.openFileDialog({ title: s.label, filters: s.filters?.map((f) => ({ name: f.name, extensions: [...f.extensions] })) });
         return (
           <Setting key={s.key} label={s.label} description={path ? path.split(/[\\/]/).pop() : s.description}>
             <Row style={{ gap: 6 }}>
               {path ? <Button label={t("widgetSettings.remove")} onClick={() => change("")} /> : null}
-              <Button label={t("widgetSettings.choose")} onClick={() => void pick().then((picked) => picked && change(picked))} />
+              <Button label={t("widgetSettings.choose")} onClick={() => void pick()?.then((picked) => picked && change(picked))} />
             </Row>
           </Setting>
         );
@@ -108,35 +139,37 @@ function WidgetPanel(props: { instance: WidgetInstance }) {
       ) : null}
       <Setting label={t("widgetSettings.order")}>
         <Row style={{ gap: 6 }}>
-          <GlyphButton code={0xe70e} label={t("widgetSettings.moveBefore")} disabled={index <= 0} onClick={() => moveWidget(instance.id, -1)} />
-          <GlyphButton code={0xe70d} label={t("widgetSettings.moveAfter")} disabled={index >= config.widgets.length - 1} onClick={() => moveWidget(instance.id, 1)} />
+          <GlyphButton code={0xe70e} label={t("widgetSettings.moveBefore")} disabled={index <= 0} onClick={() => moveIn(list, instance.id, -1)} />
+          <GlyphButton code={0xe70d} label={t("widgetSettings.moveAfter")} disabled={index >= widgets.length - 1} onClick={() => moveIn(list, instance.id, 1)} />
         </Row>
       </Setting>
       <Setting label={t("widgetSettings.takeOff")}>
-        <Button label={t("widgetSettings.remove")} danger onClick={() => removeWidget(instance.id)} />
+        <Button label={t("widgetSettings.remove")} danger onClick={() => removeFrom(list, instance.id)} />
       </Setting>
     </Card>
   );
 }
 
 export function PlacedPage() {
-  const selected = config.widgets.find((w) => w.id === widgetSettings.editing) ?? config.widgets[0];
+  const list = shownList();
+  const widgets = widgetsOf(list);
+  const selected = widgets.find((w) => w.id === widgetSettings.editing) ?? widgets[0];
   if (!selected) {
     return (
       <Text size={13} color={SOFT} style={{ padding: 48, textAlign: "center" }}>
-        {t("gallery.barIsEmpty")}
+        {list === "main" ? t("gallery.barIsEmpty") : t("gallery.otherDisplaysEmpty")}
       </Text>
     );
   }
   return (
     <Row style={{ gap: 16, align: "start" }}>
       <Column style={{ ...CARD, width: 290, shrink: 0, padding: 6 }}>
-        {config.widgets.map((instance) => (
-          <PlacedRow key={instance.id} instance={instance} selected={instance.id === selected.id} />
+        {widgets.map((instance) => (
+          <PlacedRow key={instance.id} list={list} instance={instance} selected={instance.id === selected.id} />
         ))}
       </Column>
       <View key={selected.id} style={{ flex: 1, minWidth: 0 }}>
-        <WidgetPanel instance={selected} />
+        <WidgetPanel list={list} instance={selected} />
       </View>
     </Row>
   );
@@ -401,16 +434,17 @@ const PreviewView = component((props: { definition: WidgetDefinition; onScreen: 
   };
 });
 
-/** On the bar, and the one whose options "Na barra" shows. */
+/** On the bar whose widgets the page shows, and the one whose options "Na barra" shows. */
 function add(type: string) {
-  addWidget(type);
-  editWidgetSettings(config.widgets.at(-1)?.id ?? null);
+  const list = shownList();
+  addTo(list, type);
+  editWidgetSettings(widgetsOf(list).at(-1)?.id ?? null);
 }
 
-/** `live`: in the rows in view, with its preview; a card out of them renders again only when what it shows changes. */
+/** `live`: in the rows in view, with its preview; a card out of them renders again only when what it shows changes. `off`: why it cannot go on the bar shown. */
 const WidgetCard = memo(
-  (props: { definition: WidgetDefinition; placed: number; live: boolean }) => {
-    const { definition, placed } = props;
+  (props: { definition: WidgetDefinition; placed: number; off?: string; live: boolean }) => {
+    const { definition, placed, off } = props;
     return (
       <Column style={{ ...CARD, ...PLACE, padding: { ...PLACE.padding, top: 8, bottom: 10 }, gap: 10 }}>
         <View style={{ position: "relative", height: 84, radius: 9, background: WELL, overflow: "hidden" }}>
@@ -424,16 +458,22 @@ const WidgetCard = memo(
             <Text size={13} weight={600} color="#fff" style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
               {definition.name}
             </Text>
-            <Text size={12} color={placed ? "#fff" : SOFT} style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
-              {placed ? t("gallery.onTheBarCount", { placed }) : definition.description}
-            </Text>
+            {off ? (
+              <Text size={12} color={SOFT}>
+                {off}
+              </Text>
+            ) : (
+              <Text size={12} color={placed ? "#fff" : SOFT} style={{ whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+                {placed ? t("gallery.onTheBarCount", { placed }) : definition.description}
+              </Text>
+            )}
           </Column>
-          <GlyphButton code={0xe710} label={`${t("gallery.add")} ${definition.name}`} onClick={() => add(definition.type)} onFocus={followFocus} />
+          <GlyphButton code={0xe710} label={`${t("gallery.add")} ${definition.name}`} disabled={!!off} onClick={() => add(definition.type)} onFocus={followFocus} />
         </Row>
       </Column>
     );
   },
-  (before, now) => !before.live && !now.live && before.definition === now.definition && before.placed === now.placed,
+  (before, now) => !before.live && !now.live && before.definition === now.definition && before.placed === now.placed && before.off === now.off,
 );
 
 const shelf = store({ category: "all" as WidgetCategory | "all", search: "" });
@@ -518,7 +558,8 @@ const Shelf = component(() => {
       queueMicrotask(() => setTimeout(drawNext, 0));
     }
     const placed = new Map<string, number>();
-    for (const w of config.widgets) placed.set(w.type, (placed.get(w.type) ?? 0) + 1);
+    const bar = shownList();
+    for (const w of widgetsOf(bar)) placed.set(w.type, (placed.get(w.type) ?? 0) + 1);
     return (
       <Column style={{ gap: ROW_GAP }}>
         <Row style={{ gap: 4, margin: { bottom: 2 } }}>
@@ -544,7 +585,7 @@ const Shelf = component(() => {
               <Row key={row[0]!.type} onSize={at === 0 ? onRowSize : undefined} style={{ gap: ROW_GAP }}>
                 {row.map((definition, i) =>
                   definition ? (
-                    <WidgetCard key={definition.type} definition={definition} placed={placed.get(definition.type) ?? 0} live={at >= first && at <= last} />
+                    <WidgetCard key={definition.type} definition={definition} placed={placed.get(definition.type) ?? 0} off={notOffered(bar, definition.type)} live={at >= first && at <= last} />
                   ) : (
                     <View key={i} style={{ ...PLACE, borderColor: "rgba(0,0,0,0)" }} />
                   ),

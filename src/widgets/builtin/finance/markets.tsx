@@ -1,6 +1,6 @@
 import { Pressable, Row, Text } from "@tarve/core";
 import { launch } from "../../../services/windows";
-import { config } from "../../../config";
+import { barWidgets } from "../../../config";
 import { toggleChartPanel, type ChartSource, type PanelOption } from "../../../menu/chart-panel";
 import {
   asCryptoWindow,
@@ -54,10 +54,10 @@ import {
 
 import { t as tr, formatDecimal, language } from "../../../i18n";
 import { currencyDigits } from "../../../native/locale-format";
-/** The symbols other tiles of these types show, for "Comparar com" (up to 3, without `self`). */
+/** The symbols other tiles of these types on this bar show, for "Comparar com" (up to 3, without `self`). */
 function otherSymbols(types: readonly string[], self: string, of: (config: Record<string, unknown>) => string[]) {
   const out: string[] = [];
-  for (const w of config.widgets) {
+  for (const w of barWidgets()) {
     if (!types.includes(w.type)) continue;
     for (const s of of((w.config ?? {}) as Record<string, unknown>)) if (s && s !== self && !out.includes(s)) out.push(s);
   }

@@ -2,7 +2,8 @@ import { openPluginLibrary } from "@tarve/core";
 import { onExit } from "../services/exit";
 import { CFunction, dlopen, read } from "./ffi";
 import { followForeground, onShellEvent } from "./shell-events";
-import { exePathOf, explorerTray, windowClass as classOf, foregroundWindow, tapKey, tapKeys, VK, windowPid, type HWND } from "./win32";
+import { exePathOf, explorerSecondaryTrays, explorerTray, windowClass as classOf, foregroundWindow, monitorOf, tapKey, tapKeys, VK, windowPid, type HWND } from "./win32";
+import { barDisplay } from "../runtime/bar";
 
 let commandWorker: ReturnType<typeof openCommandWorker> | undefined;
 /** Its own worker: a command waits on Explorer's thread (up to its timeout) without holding other queues. */
@@ -188,10 +189,55 @@ export async function openUri(uri: string, directory?: string, verb = "open"): P
   }
 }
 
-/** The Start button: SC_TASKLIST to Explorer's taskbar opens the Start menu, or closes it when open. */
+/** The processes that draw the Start menu (and its search) on Windows 11. */
+const START_HOSTS = /\\(SearchHost|StartMenuExperienceHost|SearchApp)\.exe$/i;
+
+/** Whether the Start menu is the window in front (open). */
+export function startMenuInFront(): boolean {
+  const fg = foregroundWindow();
+  return !!fg && START_HOSTS.test(exePathOf(windowPid(fg)));
+}
+
+/** A press of Start's button on this bar's display's taskbar, under way (pressStartButton): a press meanwhile adds none. */
+let pressing: Promise<void> | null = null;
+
+/**
+ * The Start button: opens the Start menu, or closes it when open. On the main bar, and to close it,
+ * SC_TASKLIST to Explorer's taskbar (Start opens on the primary display). Another bar presses the
+ * Start button of Explorer's taskbar on its own display (taskbar-buttons.ts), off the JS thread, so
+ * Start opens there; with no such taskbar (Windows' setting off), no button or a press refused, it
+ * opens as on the main bar.
+ */
 export function openStartMenu() {
+  const tray = barDisplay && !startMenuInFront() ? barTaskbar() : null;
+  if (!tray) return taskList();
+  if (pressing) return;
+  pressing = import("./taskbar-buttons")
+    .then(({ pressStartButton }) => pressStartButton(tray))
+    .then(
+      (pressed) => void (pressed || taskList()),
+      (error: unknown) => {
+        console.error("[desktop] Start's button", error);
+        taskList();
+      },
+    )
+    .finally(() => (pressing = null));
+}
+
+/** SC_TASKLIST to Explorer's main taskbar, or the Win key without one. */
+function taskList() {
   const tray = explorerTray();
   if (!tray || !user32.symbols.PostMessageW(tray, 0x112 /* WM_SYSCOMMAND */, 0xf130n /* SC_TASKLIST */, 0n)) tapKey(VK.LWIN);
+}
+
+/** Explorer's taskbar on the display of this bar, not the main one (Shell_SecondaryTrayWnd); null where Windows shows none. */
+function barTaskbar(): HWND | null {
+  if (!barDisplay) return null;
+  const { x, y } = barDisplay;
+  return explorerSecondaryTrays().find((tray) => {
+    const { monitor } = monitorOf(tray);
+    return monitor.left === x && monitor.top === y;
+  }) ?? null;
 }
 
 /** The Run dialog (Explorer's own File > Run command). */

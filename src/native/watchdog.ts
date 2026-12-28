@@ -24,12 +24,19 @@ const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 const SECTION_MAP_READ = 0x0004;
 /** The state byte before the dock hides the taskbar, and after it gave it back: nothing to give back. */
 const NO_STATE = 0xff;
+/**
+ * The memory shared with the watchdog (watchdog/src/main.rs reads it so): at 0 the state byte; at 1,
+ * 1 while Explorer's taskbars on other displays are hidden too; from 4 on, BAR_WINDOWS window
+ * handles (32 bits each, 0 for none) of the bars on other displays.
+ */
+const SECTION_BYTES = 64;
+const BAR_WINDOWS = (SECTION_BYTES - 4) / 4;
 
 /** Set once this dock hides Explorer's taskbar (taskbarHidden): only then does its watchdog give it back. Unnamed: the watchdog gets a handle. */
 let hidden = 0n;
 /**
- * One byte of memory shared with the watchdog: the state to give the taskbar back (ABS_* bits), or
- * NO_STATE. Not on disk: a full or failing disk cannot keep it from the watchdog.
+ * Memory shared with the watchdog (SECTION_BYTES), its first byte the state to give the taskbar back
+ * (ABS_* bits), or NO_STATE. Not on disk: a full or failing disk cannot keep it from the watchdog.
  */
 let section = 0n;
 let state: Uint8Array | null = null;
@@ -112,9 +119,9 @@ export async function startWatchdog(dir: string, dockWindow: number, snapshot: s
   if (!mayStart()) throw new Error("Not the bar: only the built bar, src/main.tsx or a test with a stand-in taskbar (WINDOWSBAR_WATCHDOG_TASKBAR) starts the watchdog");
   hidden ||= kernel32.CreateEventW(null, 1, 0, null);
   if (!section) {
-    section = kernel32.CreateFileMappingW(-1n /* INVALID_HANDLE_VALUE: memory only */, null, 0x04 /* PAGE_READWRITE */, 0, 1, null);
-    const view = section ? kernel32.MapViewOfFile(section, 0x02 /* FILE_MAP_WRITE */, 0, 0, 1n) : null;
-    state = view ? new Uint8Array(toArrayBuffer(view, 0, 1)) : null;
+    section = kernel32.CreateFileMappingW(-1n /* INVALID_HANDLE_VALUE: memory only */, null, 0x04 /* PAGE_READWRITE */, 0, SECTION_BYTES, null);
+    const view = section ? kernel32.MapViewOfFile(section, 0x02 /* FILE_MAP_WRITE */, 0, 0, BigInt(SECTION_BYTES)) : null;
+    state = view ? new Uint8Array(toArrayBuffer(view, 0, SECTION_BYTES)) : null;
     if (state) state[0] = NO_STATE;
   }
   const args = ["launch", String(dockWindow), snapshot, ...(relaunch ? [relaunch.exe, String(relaunch.afterMs)] : [])];
@@ -179,7 +186,26 @@ export async function watchdogEnded(pid: number): Promise<void> {
 /** This dock gave the taskbar back and saw it hold: its watchdog leaves it alone, whatever the user sets after. */
 export function taskbarRestored() {
   if (hidden) kernel32.ResetEvent(hidden);
-  if (state) state[0] = NO_STATE;
+  if (state) {
+    state[0] = NO_STATE;
+    state[1] = 0;
+  }
+}
+
+/**
+ * This dock hides Explorer's taskbars on other displays too (`on`, told before it hides one), or none
+ * any more: should it end without giving them back, its watchdog shows every one hidden, by class,
+ * wherever it is. Only while the taskbar is hidden (taskbarHidden).
+ */
+export function secondaryTaskbarsHidden(on: boolean) {
+  if (state) state[1] = on ? 1 : 0;
+}
+
+/** The windows of the bars on other displays, the first BAR_WINDOWS: once the dock has ended, its watchdog lets go of the strip of each one gone, and takes none of them for another dock. */
+export function barWindows(windows: readonly number[]) {
+  if (!state) return;
+  const view = new DataView(state.buffer, state.byteOffset, SECTION_BYTES);
+  for (let i = 0; i < BAR_WINDOWS; i++) view.setUint32(4 + i * 4, windows[i] ?? 0, true);
 }
 
 /**

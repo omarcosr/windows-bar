@@ -400,6 +400,8 @@ const all = (names: string, answer: Answer = none) => Object.fromEntries(names.s
 const LISTED: Record<string, Listed> = {
   "src/services/windows.ts": {
     actions: all("launch launchAsAdmin activateApp cycleApp activateWindowButton focusWindow openFileLocation endTask closeApp restoreApp minimizeApp showWindowSystemMenu"),
+    // Which bars there are and what the last refresh found: reads of the settings and the list.
+    keep: ["otherBars", "barGlom", "frontApp", "runningApps"],
   },
   "src/native/desktop.ts": {
     actions: { ...all("toggleDesktop openUri", later), ...all("openStartMenu openRunDialog openNotificationCenter openQuickSettings showInFolder signOut sleep endSession restart shutDown withPrivilege") },

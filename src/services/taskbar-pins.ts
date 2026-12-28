@@ -18,6 +18,8 @@ export interface TaskbarPin {
   /** Program the icon is read from. */
   exe: string;
   name: string;
+  /** The arguments its shortcut passes: a Chrome profile's, a web app's. */
+  args?: string;
 }
 
 export const taskbarPins = store({ items: [] as TaskbarPin[], loaded: false });
@@ -68,7 +70,7 @@ function readPins(): TaskbarPin[] {
   const pins: (TaskbarPin & { at: number })[] = [];
   for (const file of listFiles(PINNED_DIR, "*.lnk")) {
     const path = `${PINNED_DIR}\\${file}`;
-    const [target, appId] = itemStrings(path, [PKEY.linkTarget, PKEY.appUserModelId]);
+    const [target, appId, args] = itemStrings(path, [PKEY.linkTarget, PKEY.appUserModelId, PKEY.linkArguments]);
     const program = (target || path).toLowerCase();
     pins.push({
       at: offsetIn(favorites, file),
@@ -77,6 +79,7 @@ function readPins(): TaskbarPin[] {
       program,
       exe: target || path,
       name: file.replace(/\.lnk$/i, ""),
+      ...(args ? { args } : {}),
     });
   }
   for (const app of packagedPins(favorites)) {

@@ -3,6 +3,9 @@ import { config } from "../config";
 import { readUserValue } from "../native/shell-item";
 import { ABS_AUTOHIDE, explorerTray, taskbarStateAsync, windowRect, windowScale } from "../native/win32";
 import { onShellEvent, onWatchChange, SPI_SETWORKAREA } from "../native/shell-events";
+import { mainBar } from "../runtime/bar";
+import { onMainMessage } from "../runtime/bar-channel";
+import { tellBars } from "../runtime/bar-processes";
 
 /** How the taskbar combines buttons: 0 always, 1 when the taskbar is full, 2 never. */
 export type GlomLevel = 0 | 1 | 2;
@@ -109,9 +112,11 @@ function readSearchMode(): 0 | 1 | 2 | 3 {
 /**
  * The thickness Windows gives its taskbar (height, or width on a side edge), measured on Explorer's
  * own taskbar window (it keeps its size while the dock hides it). An auto-hidden taskbar is a
- * sliver: then the last thickness stands.
+ * sliver: then the last thickness stands. Measured by the main bar alone: the others, which may start
+ * once it auto-hid the taskbar, take its measure (shareHeight).
  */
 async function readTaskbarHeight(edge: TaskbarEdge): Promise<number | null> {
+  if (!mainBar) return null;
   // Hidden by the dock at the bottom, the taskbar is only measurable mid-relayout (a theme change
   // shows it for a moment at a passing size): each new value would move the reserved strip, and
   // every work-area change stalls the window manager. The size measured before it was hidden (at
@@ -131,6 +136,27 @@ async function readTaskbarHeight(edge: TaskbarEdge): Promise<number | null> {
   return height;
 }
 let heightMeasured = false;
+
+let heightShared = 0;
+/** The main bar's measure, told to the other bars: first of all, then as it changes. */
+function shareHeight() {
+  if (!mainBar || taskbarPrefs.height === heightShared) return;
+  heightShared = taskbarPrefs.height;
+  tellBars({ type: "taskbarHeight", height: heightShared });
+}
+
+let heightGiven: () => void = () => {};
+/** Another bar: settled once it holds the main bar's measure. */
+const heightFromMain = mainBar ? Promise.resolve() : new Promise<void>((resolve) => (heightGiven = resolve));
+if (!mainBar) {
+  onMainMessage((message) => {
+    if (message.type !== "taskbarHeight") return;
+    heightGiven();
+    if (message.height === taskbarPrefs.height) return;
+    taskbarPrefs.height = message.height;
+    notifyPrefs();
+  });
+}
 
 function readAccent(): string | null {
   const v = readUserValue("Software\\Microsoft\\Windows\\DWM", "AccentColor", "dword");
@@ -155,20 +181,23 @@ export function onTaskbarPrefsChange(fn: () => void): () => void {
   return () => prefsListeners.delete(entry);
 }
 
+function notifyPrefs() {
+  for (const { fn } of prefsListeners) fn();
+}
+
 let watching = false;
 
 /**
  * Reads the settings now and again whenever Windows says they changed: the registry keys they
  * live in (Explorer\Advanced, Search, DWM), WM_SETTINGCHANGE ("TraySettings",
  * "ImmersiveColorSet") and display/DPI changes for the taskbar's height. Nothing is polled.
- * Resolves once the first height read (on the shell32 worker) is applied.
+ * Resolves once the first height read (on the shell32 worker) is applied; in another bar, once it
+ * holds the main bar's.
  */
 export function watchTaskbarPrefs(): Promise<void> {
   if (watching) return Promise.resolve();
   watching = true;
-  const notify = () => {
-    for (const { fn } of prefsListeners) fn();
-  };
+  const notify = notifyPrefs;
   const tick = (): Promise<void> => {
     let heightRead = Promise.resolve();
     let changed = false;
@@ -184,6 +213,7 @@ export function watchTaskbarPrefs(): Promise<void> {
         .then((height) => {
           if (height === null || height === taskbarPrefs.height) return;
           taskbarPrefs.height = height;
+          shareHeight();
           notify();
         })
         .catch((error) => console.error("[taskbar-prefs]", error));
@@ -204,7 +234,7 @@ export function watchTaskbarPrefs(): Promise<void> {
     if (changed) notify();
     return heightRead;
   };
-  const first = tick();
+  const first = Promise.all([tick().then(shareHeight), heightFromMain]).then(() => {});
   onWatchChange(["advanced", "search", "dwm"], tick);
   let settle: ReturnType<typeof setTimeout> | undefined;
   onShellEvent((event) => {

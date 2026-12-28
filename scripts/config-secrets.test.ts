@@ -80,6 +80,45 @@ test("a secret saved in plain text before is encrypted once the widgets are regi
   }
 }, 40_000);
 
+test("the other displays' widgets keep their secrets encrypted on disk as the main bar's do", () => {
+  const appData = mkdtempSync(join(tmpdir(), "windowsbar-secrets-"));
+  const file = join(appData, "windows-bar", "config.json");
+  const both = (then: string) =>
+    dock(then).replace("console.log(JSON.stringify(live));", "console.log(JSON.stringify({ ...live, ...Object.fromEntries(config.secondaryWidgets.map((w) => [w.id, w.config.token])) }));");
+  const saved = () => JSON.parse(readFileSync(file, "utf8"));
+  try {
+    mkdirSync(join(appData, "windows-bar"));
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 3,
+        widgets: [{ id: "main", type: "test-secret", config: { token: "main-token-123" } }],
+        secondaryWidgets: [{ id: "other", type: "test-secret", config: { token: "other-token-456", label: "keep me" } }],
+      }),
+    );
+
+    // Written in plain text by hand: sealed once the widgets are registered, with no change made.
+    run(appData, both("sealPlainSecrets();"));
+    const text = readFileSync(file, "utf8");
+    expect(text).not.toContain("main-token-123");
+    expect(text).not.toContain("other-token-456");
+    const sealed = saved().secondaryWidgets[0].config;
+    expect(sealed.label).toBe("keep me");
+    expect(typeof sealed.token.dpapi).toBe("string");
+    // As an earlier version reads the file: the main bar's widgets as they were, the version it knows.
+    expect(saved().version).toBe(3);
+    expect(typeof saved().widgets[0].config.token.dpapi).toBe("string");
+
+    expect(run(appData, both("config.barHeight = 61; saveConfig();"))).toEqual({ main: "main-token-123", other: "other-token-456" });
+    // Not encrypted again when it did not change.
+    expect(saved().secondaryWidgets[0].config.token).toEqual(sealed.token);
+    expect(saved().barHeight).toBe(61);
+    expect(run(appData, both(""))).toEqual({ main: "main-token-123", other: "other-token-456" });
+  } finally {
+    rmSync(appData, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test("a secret Windows refuses to encrypt keeps the value config.json already held for it", () => {
   const appData = mkdtempSync(join(tmpdir(), "windowsbar-secrets-"));
   const file = join(appData, "windows-bar", "config.json");

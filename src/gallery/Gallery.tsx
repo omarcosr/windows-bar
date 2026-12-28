@@ -2,20 +2,24 @@ import { setDarkCards, setFullForm } from "../widgets/form";
 import { Column, Image, Pressable, Row, Scroll, Text, Theme, TitleBar, View, component, darkTheme, onCleanup, onMount, rerender, store, type AppHandle, type VNode } from "@tarve/core";
 import { Window } from "../window";
 import { appIcon } from "../app-icon";
-import { config } from "../config";
 import { dockUi } from "../dock/state";
 import { t } from "../i18n";
 import { FluentGlyph } from "../menu/dock-menu";
 import { POPUP_FONT } from "../menu/popup";
 import { taskbarPrefs } from "../services/taskbar-prefs";
 import { numeric, setSeeThrough } from "../theme";
+import { isPanelId, type PanelId } from "../panels/options";
+import { mainBar } from "../runtime/bar";
+import { letMainToFront, tellMain } from "../runtime/bar-channel";
 import { allWidgets } from "../widgets/registry";
+import { editWidgetSettings } from "../widgets/settings";
 import { Button, lit, SOFT, unlit } from "./kit";
 import { PICTURE_WIDTH, deskTone, forgetDesktop, readDesktop } from "./pictures";
 import { AlertsPage, AppearancePage, clearAttentionDraft, IconsPage, PositionPage, SystemPage } from "./Settings";
 import { EffectsPage, EffectsReset } from "./Effects";
-import { PanelsPage, PanelsPreview, PanelsReset, seePanelPreview } from "./Panels";
-import { AddPage, PlacedPage, WidgetSearch, catchUpPreviews, clearShelf, seeGalleryBy, shelfScroll } from "./Widgets";
+import { PanelsPage, PanelsPreview, PanelsReset, seePanelPreview, showPanelOptions } from "./Panels";
+import { AddPage, ListSwitch, PlacedPage, WidgetSearch, catchUpPreviews, clearShelf, seeGalleryBy, shelfScroll } from "./Widgets";
+import { followDisplays, followEditing, shownList, widgetsOf } from "./bars";
 import { onShellEvent } from "../native/shell-events";
 import { windowUnseen, type HWND } from "../native/win32";
 
@@ -42,10 +46,27 @@ const PAGES: Record<GalleryPage, { title: string; glyph: number; View: () => VNo
     title: t("gallery.onTheBar"),
     glyph: 0xe8fd,
     View: PlacedPage,
-    count: () => config.widgets.length,
-    end: () => <Button label={t("gallery.addWidget")} primary={taskbarPrefs.accent} onClick={() => setGalleryPage("add")} />,
+    count: () => widgetsOf(shownList()).length,
+    end: () => (
+      <>
+        <ListSwitch />
+        <Button label={t("gallery.addWidget")} primary={taskbarPrefs.accent} onClick={() => setGalleryPage("add")} />
+      </>
+    ),
   },
-  add: { title: t("gallery.add"), glyph: 0xe710, View: AddPage, count: () => allWidgets().length, end: () => <WidgetSearch />, scroll: shelfScroll },
+  add: {
+    title: t("gallery.add"),
+    glyph: 0xe710,
+    View: AddPage,
+    count: () => allWidgets().length,
+    end: () => (
+      <>
+        <ListSwitch />
+        <WidgetSearch />
+      </>
+    ),
+    scroll: shelfScroll,
+  },
 };
 const BAR_PAGES: GalleryPage[] = ["appearance", "effects", "position", "icons", "alerts", "panels", "system"];
 const WIDGET_PAGES: GalleryPage[] = ["placed", "add"];
@@ -70,6 +91,7 @@ const OnScreen = component((props: { page: GalleryPage }) => {
 export function setGalleryPage(page: GalleryPage, held = false) {
   gallery.held = held && onScreen !== page;
   gallery.page = page;
+  followEditing();
   clearAttentionDraft();
   // The dock shows its edit controls beside the widgets' pages, not over a bar being set up.
   dockUi.editing = WIDGET_PAGES.includes(page);
@@ -78,6 +100,47 @@ export function setGalleryPage(page: GalleryPage, held = false) {
 /** The page held by setGalleryPage has scrolled where it was opened at: it shows. */
 export function releasePage() {
   gallery.held = false;
+}
+
+/** Where the settings window opens: on a page, at a placed widget's options or at a panel's (on the Panels page). */
+export interface GalleryTarget {
+  page: GalleryPage;
+  widget?: string;
+  panel?: PanelId;
+}
+
+/** The target a bar asked for (runtime/bar.ts "settings"): a page or panel that is none of the window's reads as none. */
+export function galleryTarget(asked: { page?: string; widget?: string; panel?: string }): GalleryTarget {
+  return {
+    page: asked.page && Object.hasOwn(PAGES, asked.page) ? (asked.page as GalleryPage) : "placed",
+    widget: typeof asked.widget === "string" ? asked.widget : undefined,
+    panel: typeof asked.panel === "string" && isPanelId(asked.panel) ? asked.panel : undefined,
+  };
+}
+
+let openWindow = () => {};
+
+/** main.tsx hands over how the settings window opens, or comes to the front. */
+export function setGalleryWindow(open: () => void) {
+  openWindow = open;
+}
+
+/**
+ * Opens the settings window at `target`, from any bar. Only the main bar's process has the window and
+ * its state: another bar asks it. There the state is set before the window opens, so its first frame
+ * is already there.
+ */
+export function openGalleryAt(target: GalleryTarget) {
+  if (!mainBar) {
+    // In front as this bar's click would have brought it.
+    letMainToFront();
+    tellMain({ type: "settings", ...target });
+    return;
+  }
+  if (target.widget) editWidgetSettings(target.widget);
+  if (target.panel) showPanelOptions(target.panel);
+  else setGalleryPage(target.page);
+  openWindow();
 }
 
 /** The height of the scroll area a page lies in, logical px; read in a view, the view follows it. */
@@ -116,7 +179,7 @@ const PageBody = component((props: { View: () => VNode }) => {
  * Lets the previews (their clocks, Widgets.tsx) ask whether the window can be seen as each wake comes
  * due; as the window changes and others come to the front, move or change state, those that missed
  * one catch up at once, and the Panels page's preview rests its panel while the window cannot be
- * seen. Returns the stop.
+ * seen. Follows the displays connected too (bars.ts). Returns the stop.
  */
 export function followGallerySight(window: AppHandle): () => void {
   const seen = () => {
@@ -136,10 +199,12 @@ export function followGallerySight(window: AppHandle): () => void {
   const offShell = onShellEvent((event) => {
     if (event.type === "foreground" || event.type === "windowState" || event.type === "moved") soon();
   });
+  const offDisplays = followDisplays(window);
   return () => {
     clearTimeout(timer);
     offWindow();
     offShell();
+    offDisplays();
     seeGalleryBy(() => true);
     seePanelPreview(true);
   };

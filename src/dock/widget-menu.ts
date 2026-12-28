@@ -1,25 +1,29 @@
+import type { GalleryPage } from "../gallery/Gallery";
 import { glyph, showDockMenu, updateDockMenu, type DockMenuItem, type DockMenuSpec } from "../menu/dock-menu";
 import { withIcons } from "../services/icons";
 import type { MountedWidget } from "../widgets/host";
 import { editWidgetSettings } from "../widgets/settings";
 
 import { t } from "../i18n";
-let openGallery: () => void = () => {};
-let openSettings: () => void = () => {};
+let openGallery: (widget?: string) => void = () => {};
+let openSettings: (page?: GalleryPage) => void = () => {};
 
-/** main.tsx hands over how to open the widget gallery and the bar's settings. */
-export function setGalleryOpener(gallery: () => void, settings: () => void) {
+/**
+ * main.tsx hands over how to open the widget gallery (at a placed widget's options) and the bar's
+ * settings (on a page). In a bar that is not the main one they open the main one's window (runtime/bar.ts).
+ */
+export function setGalleryOpener(gallery: (widget?: string) => void, settings: (page?: GalleryPage) => void) {
   openGallery = gallery;
   openSettings = settings;
 }
 
-/** Opens the bar's own settings. */
-export const openBarSettings = () => openSettings();
+/** Opens the bar's own settings, on `page` (Appearance by default), from any bar. */
+export const openBarSettings = (page?: GalleryPage) => openSettings(page);
 
 /** Opens the gallery with this widget's settings popup. */
 export function openWidgetSettings(id: string) {
   editWidgetSettings(id);
-  openGallery();
+  openGallery(id);
 }
 
 /**

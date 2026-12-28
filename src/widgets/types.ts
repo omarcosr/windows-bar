@@ -90,6 +90,14 @@ export interface WidgetDefinition<C extends object = Record<string, unknown>, S 
    * drawn whole and stacked; others are minimal and show in full on hover (pass the same to Tile).
    */
   sideForm?: "full";
+  /** Only the main bar's (runtime/bar.ts): the tray icons, which Windows shows on its main taskbar only. */
+  mainBarOnly?: true;
+  /**
+   * How a setting one of the other displays' bars changed, from `was` to `theirs`, joins `held`, what
+   * the main bar's process holds now, which another bar may have changed since (config.ts
+   * mergeBarConfig). Without one, `theirs` is set as it came.
+   */
+  merge?: { [K in keyof C]?: (was: C[K] | undefined, theirs: C[K], held: C[K] | undefined) => C[K] };
 }
 
 export function defineWidget<C extends object, S extends object>(definition: WidgetDefinition<C, S>) {

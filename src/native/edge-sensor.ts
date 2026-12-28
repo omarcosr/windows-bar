@@ -1,6 +1,7 @@
 import { messageWindow, type MessageWindow } from "@tarve/core";
 import { dlopen } from "./ffi";
 import { cursorPos, type Rect } from "./win32";
+import { barDisplay } from "../runtime/bar";
 
 const user32 = dlopen("user32.dll", {
   SetWindowPos: { args: ["ptr", "i64", "i32", "i32", "i32", "i32", "u32"], returns: "i32" },
@@ -20,9 +21,11 @@ const SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0
 /** Posted to the window's own thread: the JS thread does not wait for it. */
 const SWP_ASYNCWINDOWPOS = 0x4000;
 
-/** Physical bounds of the primary display, the one the dock lays itself on (DockWindow.layout). */
-export function primaryMonitor(): Rect {
-  const mon = U.MonitorFromPoint(0n, 1 /* MONITOR_DEFAULTTOPRIMARY */);
+/** Physical bounds of this bar's display (runtime/bar.ts), the one the dock lays itself on (DockWindow.layout): the primary one for the main bar. */
+export function barMonitor(): Rect {
+  // POINT by value: x in the low 32 bits, y in the high ones.
+  const at = barDisplay ? (BigInt(barDisplay.y >>> 0) << 32n) | BigInt(barDisplay.x >>> 0) : 0n;
+  const mon = U.MonitorFromPoint(at, barDisplay ? 2 /* MONITOR_DEFAULTTONEAREST */ : 1 /* MONITOR_DEFAULTTOPRIMARY */);
   const info = new DataView(new ArrayBuffer(40));
   info.setUint32(0, 40, true);
   U.GetMonitorInfoW(mon, new Uint8Array(info.buffer));

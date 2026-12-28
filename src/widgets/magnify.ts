@@ -1,5 +1,5 @@
 import { store, type Style } from "@tarve/core";
-import { config, reservesSpace, waveMotion, waveSpeed, waveWidth, type WidgetInstance } from "../config";
+import { barWidgets, config, reservesSpace, waveMotion, waveSpeed, waveWidth, type WidgetInstance } from "../config";
 import { dockEdge, dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
 import { bounce, elastic, motionMs, springOf, stillMotion } from "../motion";
 import { devicePx, ui } from "../theme";
@@ -344,7 +344,7 @@ export function searchSlots(look: string) {
  * Whether a widget sits in the Start + Apps group. Search joins it when placed right next to
  * Start or Apps, as the taskbar's Search sits between Start and the app buttons.
  */
-export function inDockGroup(id: string, list: readonly WidgetInstance[] = config.widgets) {
+export function inDockGroup(id: string, list: readonly WidgetInstance[] = barWidgets()) {
   const i = list.findIndex((w) => w.id === id);
   const w = list[i];
   if (!w) return false;
@@ -381,7 +381,7 @@ export function noteSlotWidth(id: string, width: number) {
 /** Slots the group spends on Start and Search (everything but app icons). */
 export function fixedGroupSlots() {
   let n = 0;
-  for (const w of config.widgets) if (w.type !== "apps") n += slotsOf(w);
+  for (const w of barWidgets()) if (w.type !== "apps") n += slotsOf(w);
   return n;
 }
 
@@ -391,7 +391,7 @@ const appWanted = new Map<string, number>();
 export function appRoom(id: string, wanted: number) {
   appWanted.set(id, wanted);
   let left = dockRoom.appSlots;
-  for (const w of config.widgets) {
+  for (const w of barWidgets()) {
     if (w.type !== "apps") continue;
     if (w.id === id) break;
     left -= appWanted.get(w.id) ?? 0;
@@ -402,7 +402,7 @@ export function appRoom(id: string, wanted: number) {
 /** Index of `local` (an icon of widget `instanceId`) across the whole group. */
 export function dockIndex(instanceId: string, local: number) {
   let index = 0;
-  for (const w of config.widgets) {
+  for (const w of barWidgets()) {
     if (w.id === instanceId) return index + local;
     index += slotsOf(w);
   }
@@ -418,6 +418,6 @@ export function dockMetrics(): MagnifyMetrics {
 
 export function dockCount() {
     let n = 0;
-    for (const w of config.widgets) n += slotsOf(w);
+    for (const w of barWidgets()) n += slotsOf(w);
     return n;
 }

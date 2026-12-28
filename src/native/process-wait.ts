@@ -6,17 +6,23 @@ const kernel32 = dlopen("kernel32.dll", {
   CloseHandle: { args: ["ptr"], returns: "i32" },
 });
 const user32 = dlopen("user32.dll", {
-  FindWindowW: { args: ["ptr", "ptr"], returns: "ptr" },
+  FindWindowExW: { args: ["ptr", "ptr", "ptr", "ptr"], returns: "ptr" },
   GetWindowThreadProcessId: { args: ["ptr", "ptr"], returns: "u32" },
 });
 
-/** The process of the top-level window titled `title`, or 0 when there is none. */
-export function windowProcess(title: string): number {
-  const hwnd = user32.symbols.FindWindowW(null, Buffer.from(`${title}\0`, "utf16le"));
-  if (!hwnd) return 0;
+/** The processes of the top-level windows titled `title` (every bar's, runtime/bar.ts); none when there is none. */
+export function windowProcesses(title: string): number[] {
+  const text = Buffer.from(`${title}\0`, "utf16le");
+  const pids = new Set<number>();
+  const seen = new Set<number>();
   const pid = new Uint32Array(1);
-  user32.symbols.GetWindowThreadProcessId(hwnd, new Uint8Array(pid.buffer));
-  return pid[0]!;
+  // A window destroyed or restacked meanwhile can send FindWindowEx back to the first: a window seen twice ends the walk.
+  for (let hwnd = user32.symbols.FindWindowExW(null, null, null, text); hwnd && !seen.has(Number(hwnd)); hwnd = user32.symbols.FindWindowExW(null, hwnd, null, text)) {
+    seen.add(Number(hwnd));
+    user32.symbols.GetWindowThreadProcessId(hwnd, new Uint8Array(pid.buffer));
+    if (pid[0]) pids.add(pid[0]);
+  }
+  return [...pids];
 }
 
 const SYNCHRONIZE = 0x100000;

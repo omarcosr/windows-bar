@@ -1,6 +1,7 @@
 import { canInstallUpdate, checkForUpdate, cleanupUpdate, confirmUpdate, downloadUpdate, installUpdate, store, type Update } from "@tarve/core";
 import pkg from "../../package.json" with { type: "json" };
 import { config } from "../config";
+import { endBars, resumeBars } from "../runtime/bar-processes";
 import { refreshLoop, remoteGet } from "./remote";
 
 /**
@@ -100,11 +101,13 @@ async function fetchUpdate(update: Update): Promise<void> {
 
 /**
  * Swaps the executable for the downloaded one and starts it; this process exits (its exit handlers
- * give the strip and the Windows taskbar back first). A new version that does not reach
- * `updateStarted` is replaced by this one again; packs come back on their own.
+ * give the strip and the Windows taskbar back first). The other displays' bars, processes of the
+ * same executable, end before it is swapped; they start again when it could not be. A new version
+ * that does not reach `updateStarted` is replaced by this one again; packs come back on their own.
  */
-export function restartToUpdate() {
+export async function restartToUpdate(): Promise<void> {
   if (!downloaded) return;
+  await endBars();
   try {
     try {
       installUpdate(downloaded, { restart: true, rollback: true });
@@ -115,6 +118,7 @@ export function restartToUpdate() {
     }
   } catch (error) {
     Object.assign(updater, { status: "error", error: error instanceof Error ? error.message : String(error) });
+    resumeBars();
   }
 }
 
@@ -131,7 +135,7 @@ export function updateStarted() {
 export async function updateNow(): Promise<void> {
   if (updater.status !== "ready") await checkNow();
   if (updater.status === "available") await download();
-  if (updater.status === "ready") restartToUpdate();
+  if (updater.status === "ready") await restartToUpdate();
 }
 
 /**

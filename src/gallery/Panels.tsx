@@ -1,6 +1,5 @@
 import { Column, Input, Pressable, Row, Scroll, Switch, Text, View, component, createRef, memo, onMount, store, type VNode } from "@tarve/core";
 import { config } from "../config";
-import { openBarSettings } from "../dock/widget-menu";
 import { t } from "../i18n";
 import { FluentGlyph } from "../menu/dock-menu";
 import { closePanel, panelPreview, type PanelSpec } from "../menu/panel";
@@ -46,7 +45,7 @@ import { quiet } from "../services/quiet";
 import { taskbarPrefs } from "../services/taskbar-prefs";
 import { lightMaterial, setSeeThrough } from "../theme";
 import { setDarkCards } from "../widgets/form";
-import { pageHeight, releasePage, setGalleryPage } from "./Gallery";
+import { openGalleryAt, pageHeight, releasePage, setGalleryPage } from "./Gallery";
 import { Button, Card, Choice, ChoiceSetting, GlyphButton, lit, RangeSetting, Setting, SOFT, Swatches, ToggleSetting, unlit, WideSetting } from "./kit";
 
 /**
@@ -121,8 +120,7 @@ const Land = () => {
 // The panels' Customise button: the panel gives way to the settings window, open at it.
 setPanelSettingsOpener((id) => {
   void closePanel();
-  openBarSettings();
-  showPanelOptions(id);
+  openGalleryAt({ page: "panels", panel: id });
 });
 
 // ---------- names ----------

@@ -20,6 +20,7 @@ const { default: timer } = own ? await import("../src/widgets/builtin/productivi
 const { default: pomodoro } = own ? await import("../src/widgets/builtin/productivity/pomodoro") : ({} as never);
 const { default: stopwatch } = own ? await import("../src/widgets/builtin/productivity/stopwatch") : ({} as never);
 const { t: i18n } = own ? await import("../src/i18n") : ({} as never);
+const { saveConfig } = own ? await import("../src/config") : ({} as never);
 const { formatTime } = own ? await import("../src/native/locale-format") : ({} as never);
 afterEach(() => void jest.useRealTimers());
 afterAll(() => {
@@ -160,6 +161,61 @@ test.if(own)("a timer that ran out unseen while the bar was closed says when it 
   expect(s.state.running).toBe(true);
   expect(shown(s).label).not.toBe(timesUp.label);
   s.dispose();
+});
+
+test.if(own)("a counter on two bars is one: what one bar saved shows on the other as the config brings it, and saves nothing there", () => {
+  for (const widget of [timer, pomodoro, stopwatch]) {
+    const here = place(widget);
+    const there = place(widget, JSON.parse(JSON.stringify(here.config)));
+    here.click();
+    // The main bar writes the change and hands every bar the config (runtime/bar.ts).
+    there.config.run = JSON.parse(JSON.stringify(here.config.run));
+    saveConfig();
+    expect(there.state.running).toBe(true);
+    expect(there.saved.count).toBe(0);
+    if ("endsAt" in here.state) expect(there.state.endsAt).toBe(here.state.endsAt);
+    else expect(there.state.startAt).toBe(here.state.startAt);
+    // Its own save heard back is no change.
+    const before = { ...here.state };
+    saveConfig();
+    expect({ ...here.state }).toEqual(before);
+    here.dispose();
+    there.dispose();
+  }
+});
+
+test.if(own)("a countdown on two bars ends on both, rung by the one whose end came first: its flash is the other's, and a click mutes both", () => {
+  jest.useFakeTimers();
+  for (const [widget, config] of [
+    [timer, { ...timer.defaultConfig, preset: "1" }],
+    [pomodoro, { ...pomodoro.defaultConfig, focus: "1", short: "1", autoStart: true }],
+  ] as const) {
+    rings = 0;
+    const here = place(widget, config);
+    const there = place(widget, JSON.parse(JSON.stringify(config)));
+    const hand = (from: typeof here, to: typeof here) => {
+      to.config.run = JSON.parse(JSON.stringify(from.config.run));
+      saveConfig();
+    };
+    here.click();
+    hand(here, there);
+    jest.setSystemTime(here.state.endsAt + 5);
+    here.click();
+    hand(here, there);
+    jest.advanceTimersByTime(1_000);
+    expect(rings).toBe(1);
+    expect(there.state.flashUntil).toBe(here.state.flashUntil);
+    expect(there.state.flashUntil).toBeGreaterThan(Date.now());
+    if (widget === pomodoro) expect([there.state.phase, there.state.running]).toEqual(["short", true]);
+    else expect(there.state.active).toBe(false);
+    if (widget === timer) {
+      there.click();
+      hand(there, here);
+      expect(here.state.flashUntil).toBe(0);
+    }
+    here.dispose();
+    there.dispose();
+  }
 });
 
 test.if(own)("a timer saves when it starts and ends, not on the ticks between, and a gallery preview never saves", () => {

@@ -18,6 +18,7 @@ import { attentionColor, attentionLook, attentionMotion, parseHexColor } from ".
 import { activePlate } from "../widgets/builtin/apps/plate";
 import { MAGNIFIED, magnifyRowProps, magnifyStyles, maxExtra, spreading, type MagnifyMetrics } from "../widgets/magnify";
 import { HoverGlow, HoverLight, SlidingPlate, glowColors, hoverEffects, iconHover, pressLook, windowsHighlight, windowsHoverPlate } from "../widgets/ui";
+import { displays } from "./bars";
 import { Button, Card, Choice, Pair, RangeSetting, Setting, SOFT, Swatches, ToggleSetting } from "./kit";
 import { BarPicture, PICTURE_WIDTH } from "./pictures";
 
@@ -335,6 +336,21 @@ export function PositionPage() {
           disabled={full}
           onChange={(v) => set("hideNativeTaskbar", v)}
         />
+        <Setting
+          label={t("settings.barOnDisplays")}
+          description={config.multiMonitor === "system" ? t("settings.barOnDisplaysAsWindows") : undefined}
+          when={displays.count > 1 || config.multiMonitor !== "primary"}
+        >
+          <Choice
+            value={config.multiMonitor}
+            options={[
+              { value: "primary", label: t("settings.mainDisplay") },
+              { value: "system", label: t("settings.asWindows") },
+              { value: "all", label: t("settings.allDisplays") },
+            ]}
+            onChange={(v) => set("multiMonitor", v)}
+          />
+        </Setting>
         {/* A floating dock that reserves no strip carries the button at its own end, not at the screen's corner. */}
         <ToggleSetting label={floating && !reservesSpace() ? t("settings.showDesktopAtEnd") : t("settings.showDesktopInBar")} checked={config.showDesktop} onChange={(v) => set("showDesktop", v)} />
       </Card>
@@ -826,7 +842,7 @@ export function SystemPage() {
             label={t("settings.restore")}
             danger
             onClick={() => {
-              const { widgets: _widgets, autostart: _autostart, version: _version, ...defaults } = defaultConfig();
+              const { widgets: _widgets, secondaryWidgets: _secondaryWidgets, autostart: _autostart, version: _version, ...defaults } = defaultConfig();
               Object.assign(config, defaults);
               saveConfig();
             }}

@@ -1,6 +1,6 @@
 import { View, store, type AppHandle } from "@tarve/core";
 import { Window } from "../window";
-import { config } from "../config";
+import { barWidgets } from "../config";
 import { WIDGET_DRAG, dockUi, widgetDrag } from "../dock/state";
 import { DockWindow } from "../native/dock-window";
 import { POPUP_RENDERER, surfaceChanged } from "../dock/surfaces";
@@ -41,7 +41,7 @@ let leaveTimer: ReturnType<typeof setTimeout> | undefined;
 function PeekView() {
   // This window draws the widget in full (see widgets/form.ts).
   setFullForm(true);
-  const instance = config.widgets.find((w) => w.id === peek.id);
+  const instance = barWidgets().find((w) => w.id === peek.id);
   const widget = instance ? mountWidget(instance) : undefined;
   const WidgetView = widget?.definition.View;
   return (

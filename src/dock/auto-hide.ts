@@ -3,7 +3,7 @@ import { config, onConfigSaved } from "../config";
 import { motionMs } from "../motion";
 import { cursorPos, monitorOf, mouseButtonDown, windowRect, type Rect } from "../native/win32";
 import { shellSurfaceInFront, type DockWindow } from "../native/dock-window";
-import { EdgeSensor, primaryMonitor } from "../native/edge-sensor";
+import { EdgeSensor, barMonitor } from "../native/edge-sensor";
 import { onShellEvent, watchCapturedMoves, watchPointerLeave, watchPointerMoves, type ShellEvent } from "../native/shell-events";
 import { dockCovered, onDockCoveredChange } from "../services/poller";
 import { dockEdge, onTaskbarPrefsChange } from "../services/taskbar-prefs";
@@ -86,9 +86,9 @@ function zoneOf(dock: DockWindow): "window" | "gap" | "off" {
   return gap ? "gap" : "off";
 }
 
-/** The last EDGE_PX physical px of the dock's monitor (the primary display) on the edge it sits on, along that whole edge. */
+/** The last EDGE_PX physical px of the dock's monitor (this bar's display) on the edge it sits on, along that whole edge. */
 function edgeStrip(): Rect {
-  const m = primaryMonitor();
+  const m = barMonitor();
   const edge = dockEdge();
   if (edge === "top") return { ...m, bottom: m.top + EDGE_PX };
   if (edge === "left") return { ...m, right: m.left + EDGE_PX };

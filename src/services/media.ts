@@ -14,7 +14,7 @@ import { basename } from "node:path";
 import { dlopen, read, toArrayBuffer, type Pointer } from "../native/ffi";
 import { programOfAppId } from "../native/shell-item";
 import { worker } from "../native/win32";
-import { desktop, focusWindow, launch } from "./windows";
+import { focusWindow, launch, runningApps } from "./windows";
 import { iconFor } from "./icons";
 import { prepareCover } from "./picture-color";
 import { startNames } from "./shell-worker";
@@ -497,12 +497,14 @@ function programOf(appId: string) {
   return /\.exe$/i.test(appId) ? programOfAppId(appId.replace(/^.*\\/, "")) || appId.toLowerCase() : programOfAppId(appId);
 }
 
+/** The player's app, its window on whichever display. */
 function runningApp(appId: string) {
   const key = `shell:appsfolder\\${appId}`.toLowerCase();
-  const byKey = desktop.apps.find((a) => a.key === key);
+  const apps = runningApps();
+  const byKey = apps.find((a) => a.key === key);
   if (byKey) return byKey;
   const exe = basename((programOf(appId) || appId).replace(/\\/g, "/")).toLowerCase();
-  return desktop.apps.find((a) => basename(a.program.replace(/\\/g, "/")) === exe);
+  return apps.find((a) => basename(a.program.replace(/\\/g, "/")) === exe);
 }
 
 /** Brings the player forward (the Windows flyout's title click), or starts it if no window is open. */
