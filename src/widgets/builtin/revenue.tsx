@@ -144,7 +144,7 @@ export default defineWidget({
         }}
       >
         <Badge color="#635bff" letter="S" size={BADGE.lead} />
-        <Lines label={`${label} · ${span} d`} tag={<DemoTag demo={state.demo} />} value={d ? money(d.total, d.currency) : "—"} />
+        <Lines label={`${label} · ${t("native.duration.days", { d: span })}`} tag={<DemoTag demo={state.demo} />} value={d ? money(d.total, d.currency) : "—"} />
         <Sparkline values={d?.series ?? []} width={52} height={spark} color={up ? ui.green : ui.danger} />
         {mode === "none" || !d ? null : (
           <Lines align="end" valueFirst value={`${up ? "▲" : "▼"} ${delta}`} valueColor={up ? ui.green : ui.danger} label={t("widgets.revenue.vsPrevD", { span, count: span })} />

@@ -210,7 +210,7 @@ type Look = { language: string; width: Record<string, unknown>; density: string;
 const DEFAULT: Look = { language: "pt-BR", width: { width: "normal" }, density: "normal", textScale: 100 };
 const WIDTHS = [{ width: "custom", widthScale: 90 }, { width: "normal" }, { width: "custom", widthScale: 145 }];
 /** The looks where the review found Shut down under the power button at a maximum height of 320, and its confirmation under Shut down. */
-const SPACIOUS: Look[] = ["pt-BR", "en-US"].flatMap((language) => WIDTHS.flatMap((width) => [85, 130].map((textScale) => ({ language, width, density: "spacious", textScale }))));
+const SPACIOUS: Look[] = ["pt-BR", "en-US", "ja-JP", "zh-CN"].flatMap((language) => WIDTHS.flatMap((width) => [85, 130].map((textScale) => ({ language, width, density: "spacious", textScale }))));
 
 async function apply(look: Look, panels: Record<string, Record<string, unknown>>) {
   await i18next.changeLanguage(look.language);

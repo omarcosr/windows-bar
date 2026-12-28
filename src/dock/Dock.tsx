@@ -10,7 +10,7 @@ import { acrylicTint, dockBackground, barOverlapPx, devicePx, takesInk, ui, veil
 import { mountWidget } from "../widgets/host";
 import { COMPACT_PAD, dockButton } from "../widgets/ui";
 import { setFullForm } from "../widgets/form";
-import { POPUP_FONT, barBlurs, barOpacity, dockTheme, glassPictureOpacity } from "../menu/popup";
+import { barBlurs, barOpacity, dockTheme, glassPictureOpacity } from "../menu/popup";
 import { hidePeek, peekWidget } from "../menu/widget-peek";
 import { dockAlign, dockEdge, dockVertical, taskbarPrefs } from "../services/taskbar-prefs";
 import { appColor } from "../services/app-color";
@@ -527,7 +527,6 @@ export function DockView(props: { onSize: (width: number, height: number) => voi
         onContextMenu={props.onContextMenu}
         onHover={config.autoHide ? dockHovered : undefined}
         style={{
-          fontFamily: POPUP_FONT,
           // Invisible while the dock starts (sizes, place and icons still settling), then one
           // native fade and rise, run by the renderer: no intermediate frame is seen.
           // Auto-hide (dock/auto-hide.ts) slides it out past the screen edge or fades it.

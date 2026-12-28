@@ -1,6 +1,6 @@
 import { store } from "@tarve/core";
 import { acquireForecast, type MeteoData } from "./weather";
-import { language } from "../i18n";
+import { t } from "../i18n";
 
 /**
  * Forecast data for the weather-media widgets: the same provider (Open-Meteo) and location
@@ -130,6 +130,6 @@ export function upcomingDays(count: number, now = Date.now()) {
 
 /** Wind direction (degrees it comes from) -> compass point in the UI language. */
 export function compass(deg: number) {
-  const points = language === "pt-BR" ? ["N", "NE", "L", "SE", "S", "SO", "O", "NO"] : ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-  return points[Math.round((((deg % 360) + 360) % 360) / 45) % 8]!;
+  const points = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
+  return t(`services.weather.compass.${points[Math.round((((deg % 360) + 360) % 360) / 45) % 8]!}`);
 }

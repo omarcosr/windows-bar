@@ -39,7 +39,7 @@ function minutes(ctx: WidgetContext<Config>, phase: Phase) {
 
 export default defineWidget<Config, ReturnType<typeof makeState>>({
   type: "productivity-pomodoro",
-  name: "Pomodoro",
+  name: t("widgets.productivity.pomodoro.name"),
   description: t("widgets.productivity.pomodoro.roundsOfFocusAnd"),
   category: "productivity",
   defaultConfig: { focus: "25", short: "5", long: "15", rounds: "4", autoStart: false, sound: true },

@@ -5,7 +5,7 @@ import { accent, corner, fade, lookNow, motion, space, textSize, withAlpha } fro
 import { Pressable, View } from "./page-controls";
 import { backPage, pageAct, pagePressTakes, panelDepth, panelNodeRect, panelOnDock, panelPageKey } from "./panel";
 
-import { t } from "../i18n";
+import { t, UI_FONT } from "../i18n";
 
 /**
  * What the dock's panels (menu/panel.tsx) are made of: cards, rows, tiles, sliders, switches,
@@ -25,7 +25,6 @@ export { accent, corner, fade, motion, space, textSize, withAlpha };
 const moves = () => panelOnDock();
 
 const FLUENT_FONT = "Segoe Fluent Icons, Segoe MDL2 Assets";
-const TEXT_FONT = "Segoe UI Variable Text, Segoe UI";
 
 /** A glyph of Segoe Fluent Icons by code point (0xe713 Settings…). */
 export function Glyph(props: { code: number; size?: number; color?: string }) {
@@ -112,7 +111,7 @@ export function PanelHeader(props: { title: string; subtitle?: string; back?: bo
     <Row style={{ align: "center", gap: 8, minHeight: 32 }}>
       {back ? <IconButton glyph={0xe72b /* Back */} label={t("panels.kit.back")} size={30} onClick={props.onBack ?? (() => backPage())} /> : null}
       <View style={{ flex: 1, minWidth: 0, gap: 1, padding: { left: back ? 0 : 2 } }}>
-        <Text size={textSize(15)} weight={600} color={ui.text} style={{ fontFamily: TEXT_FONT, ...ellipsis }} role="heading" aria-level={2}>
+        <Text size={textSize(15)} weight={600} color={ui.text} style={{ fontFamily: UI_FONT, ...ellipsis }} role="heading" aria-level={2}>
           {props.title}
         </Text>
         {props.subtitle ? (

@@ -6,7 +6,7 @@ export type WidgetCategory = "clock" | "apps" | "system" | "media" | "finance" |
 
 export const categoryLabels: Record<WidgetCategory, string> = {
   clock: t("widgets.categories.clockAndWeather"),
-  apps: "Apps",
+  apps: t("widgets.apps.apps"),
   system: t("widgets.categories.system"),
   media: t("widgets.categories.media"),
   finance: t("widgets.categories.finance"),

@@ -14,7 +14,7 @@ import { glassUi } from "../glass/state";
 import { systemScale } from "../native/shell-icon";
 import { litPicture, litSlices, type Lit, type Paint } from "./lit-picture";
 
-import { t, language } from "../i18n";
+import { t, language, latinLength } from "../i18n";
 /**
  * The graphite card every dock widget sits on. Its content is one row, centred vertically, padded
  * 10 px on both sides (8 px on the left when it starts with a round icon or ring: `lead="round"`).
@@ -249,7 +249,7 @@ function compactTree(node: Child): Child {
     // to 8 px; past that it ends in an ellipsis.
     const text = typeof props.children === "string" || typeof props.children === "number" ? String(props.children) : null;
     const size = typeof props.size === "number" ? props.size : 13;
-    const fit = text ? Math.floor(room / (Math.max(1, text.length) * 0.58)) : size;
+    const fit = text ? Math.floor(room / (Math.max(1, latinLength(text)) * 0.58)) : size;
     const capped = size > 13 ? Math.max(13, Math.min(size, Math.round(room * 0.4))) : size;
     if (Math.min(capped, fit) !== size) next.size = Math.max(8, Math.min(capped, fit));
   } else if (type === Row || type === View || type === Pressable) {
@@ -623,7 +623,7 @@ export function Badge(props: { color: string; letter: string; size?: number; fg?
  * goes before the title gives way: the name stays readable on a short tile.
  */
 export function DemoTag(props: { demo: boolean; error?: string; partial?: string }) {
-  const text = props.error || (props.demo ? "demo" : props.partial);
+  const text = props.error || (props.demo ? t("widgets.demo") : props.partial);
   if (!text) return null;
   return (
     <Text size={10} color={props.error ? ui.danger : ui.faint} style={{ shrink: 1000, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -638,7 +638,7 @@ export function ringSize() {
 }
 
 /** Whether `text` fits a side-edge column's tile at its smallest type, by compactTree's own measure (0.58 em a character, 8 px). */
-const fitsColumn = (text: string) => text.length * 0.58 * 8 <= compactWidth();
+const fitsColumn = (text: string) => latinLength(text) * 0.58 * 8 <= compactWidth();
 /** The minimal tile's value: the first of `forms` (fullest first) that fits the column, else the last. */
 export function columnValue(...forms: string[]) {
   return forms.find(fitsColumn) ?? forms[forms.length - 1]!;

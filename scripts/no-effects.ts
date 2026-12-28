@@ -158,7 +158,7 @@ const base = (path: string) => String(path).replace(/^.*[\\/]/, "");
  * does): they read no file and change nothing, and a clock or a date drawn empty would hide what a
  * layout test looks for. They run for real; every other native function never does.
  */
-const FORMATS = new Set(["GetTimeFormatEx", "GetDateFormatEx", "GetUserDefaultLocaleName", "GetLocaleInfoEx", "GetUserDefaultUILanguage"]);
+const FORMATS = new Set(["GetTimeFormatEx", "GetDateFormatEx", "GetUserDefaultLocaleName", "GetLocaleInfoEx", "GetUserDefaultUILanguage", "LCIDToLocaleName"]);
 
 function library(path: string, symbols: Record<string, { returns?: string; async?: boolean }>) {
   const real = (name: string, sig: unknown) => marked((realFfi.dlopen(path, { [name]: sig }) as { symbols: Record<string, (...args: unknown[]) => unknown> }).symbols[name]!);

@@ -685,7 +685,27 @@
       "johannesburg": "Johannesburg",
       "shanghai": "Shanghai",
       "singapore": "Singapore",
-      "tokyo": "Tokyo"
+      "tokyo": "Tokyo",
+      "saoPaulo": "São Paulo",
+      "manaus": "Manaus",
+      "buenosAires": "Buenos Aires",
+      "santiago": "Santiago",
+      "chicago": "Chicago",
+      "denver": "Denver",
+      "losAngeles": "Los Angeles",
+      "paris": "Paris",
+      "dubai": "Dubai",
+      "mumbai": "Mumbai",
+      "sydney": "Sydney",
+      "auckland": "Auckland"
+    },
+    "duration": {
+      "lessThanMinute": "<1 min",
+      "minutes": "{{m}} min",
+      "hoursMinutes": "{{h}} h {{m}} min",
+      "hours": "{{h}} h",
+      "daysHours": "{{d}} d {{h}} h",
+      "days": "{{d}} d"
     }
   },
   "services": {
@@ -775,10 +795,21 @@
       "rain": "Rain",
       "snow": "Snow",
       "showers": "Showers",
-      "thunderstorm": "Thunderstorm"
+      "thunderstorm": "Thunderstorm",
+      "compass": {
+        "n": "N",
+        "ne": "NE",
+        "e": "E",
+        "se": "SE",
+        "s": "S",
+        "sw": "SW",
+        "w": "W",
+        "nw": "NW"
+      }
     }
   },
   "widgets": {
+    "demo": "demo",
     "actions": {
       "audioOutput": {
         "audioOutput": "Audio output",
@@ -1138,7 +1169,9 @@
         "europeanCentralBank": "European Central Bank: {{error}}",
         "sourceEuropeanCentralBank": "Source: European Central Bank, reference rate for {{p0}} (via Frankfurter)",
         "today": "today",
-        "clickToOpenOnGoogle": "Click to open on Google Finance"
+        "clickToOpenOnGoogle": "Click to open on Google Finance",
+        "daysShort": "{{n}}D",
+        "monthsShort": "{{n}}M"
       },
       "providers": {
         "title": "Title",
@@ -1244,7 +1277,10 @@
         "partial": "partial",
         "partialBefore": "Partial: the provider's history was only read in full from {{p0}}",
         "sampleDataEnterKey": "Sample data: enter the key in the settings ({{source}})",
-        "source": "Source: {{source}}"
+        "source": "Source: {{source}}",
+        "euro": "Euro",
+        "yuan": "Yuan",
+        "zloty": "Złoty"
       },
       "total": {
         "totalRevenue": "Total revenue",
@@ -1373,7 +1409,9 @@
         "n3ProgramsWithMost": "The 3 programs with the most memory (private working set), grouped by executable as in Task Manager. Click opens the memory panel.",
         "onClick": "On click",
         "openPanel": "Open the processor panel",
-        "openTaskManager": "Open Task Manager"
+        "openTaskManager": "Open Task Manager",
+        "cpuName": "Top CPU",
+        "ramName": "Top RAM"
       }
     },
     "launcher": {
@@ -1510,7 +1548,8 @@
         "clickToOpenCalendar": "Click to open Calendar",
         "noEvents": "No events",
         "inNext7Days": "in the next 7 days",
-        "error": " · error"
+        "error": " · error",
+        "name": "Agenda (iCal)"
       },
       "common": {
         "error": "error",
@@ -1696,7 +1735,8 @@
         "paused": "paused",
         "clickToPause": "Click to pause",
         "clickToStart": "Click to start",
-        "ready": "{{p0}} · ready"
+        "ready": "{{p0}} · ready",
+        "name": "Pomodoro"
       },
       "progress": {
         "style": "Style",
@@ -1777,7 +1817,8 @@
         "paused": "Paused",
         "clickToPause": "Click to pause",
         "clickToResume": "Click to resume",
-        "left": "Left"
+        "left": "Left",
+        "name": "Timer"
       },
       "todos": {
         "reviewPullRequest": "Review the pull request",

@@ -22,35 +22,35 @@ export interface ZoneOption {
   windows?: string;
 }
 
-/** IANA zones offered by the widgets, with their CLDR Windows key and a pt-BR city label. */
+/** IANA zones offered by the widgets, with their CLDR Windows key and a city label in the UI language. */
 export const zoneOptions: readonly ZoneOption[] = [
   { value: "windows:0", label: t("native.clocksZones.windowsAdditionalClock1") },
   { value: "windows:1", label: t("native.clocksZones.windowsAdditionalClock2") },
   { value: "UTC", label: "UTC", windows: "UTC" },
-  { value: "America/Sao_Paulo", label: "São Paulo", windows: "E. South America Standard Time" },
-  { value: "America/Manaus", label: "Manaus", windows: "SA Western Standard Time" },
-  { value: "America/Argentina/Buenos_Aires", label: "Buenos Aires", windows: "Argentina Standard Time" },
-  { value: "America/Santiago", label: "Santiago", windows: "Pacific SA Standard Time" },
+  { value: "America/Sao_Paulo", label: t("native.clocksZones.saoPaulo"), windows: "E. South America Standard Time" },
+  { value: "America/Manaus", label: t("native.clocksZones.manaus"), windows: "SA Western Standard Time" },
+  { value: "America/Argentina/Buenos_Aires", label: t("native.clocksZones.buenosAires"), windows: "Argentina Standard Time" },
+  { value: "America/Santiago", label: t("native.clocksZones.santiago"), windows: "Pacific SA Standard Time" },
   { value: "America/Bogota", label: t("native.clocksZones.bogota"), windows: "SA Pacific Standard Time" },
   { value: "America/Mexico_City", label: t("native.clocksZones.mexicoCity"), windows: "Central Standard Time (Mexico)" },
   { value: "America/New_York", label: t("native.clocksZones.newYork"), windows: "Eastern Standard Time" },
-  { value: "America/Chicago", label: "Chicago", windows: "Central Standard Time" },
-  { value: "America/Denver", label: "Denver", windows: "Mountain Standard Time" },
-  { value: "America/Los_Angeles", label: "Los Angeles", windows: "Pacific Standard Time" },
+  { value: "America/Chicago", label: t("native.clocksZones.chicago"), windows: "Central Standard Time" },
+  { value: "America/Denver", label: t("native.clocksZones.denver"), windows: "Mountain Standard Time" },
+  { value: "America/Los_Angeles", label: t("native.clocksZones.losAngeles"), windows: "Pacific Standard Time" },
   { value: "Europe/London", label: t("native.clocksZones.london"), windows: "GMT Standard Time" },
   { value: "Europe/Lisbon", label: t("native.clocksZones.lisbon"), windows: "GMT Standard Time" },
-  { value: "Europe/Paris", label: "Paris", windows: "Romance Standard Time" },
+  { value: "Europe/Paris", label: t("native.clocksZones.paris"), windows: "Romance Standard Time" },
   { value: "Europe/Madrid", label: t("native.clocksZones.madrid"), windows: "Romance Standard Time" },
   { value: "Europe/Berlin", label: t("native.clocksZones.berlin"), windows: "W. Europe Standard Time" },
   { value: "Europe/Moscow", label: t("native.clocksZones.moscow"), windows: "Russian Standard Time" },
   { value: "Africa/Johannesburg", label: t("native.clocksZones.johannesburg"), windows: "South Africa Standard Time" },
-  { value: "Asia/Dubai", label: "Dubai", windows: "Arabian Standard Time" },
-  { value: "Asia/Kolkata", label: "Mumbai", windows: "India Standard Time" },
+  { value: "Asia/Dubai", label: t("native.clocksZones.dubai"), windows: "Arabian Standard Time" },
+  { value: "Asia/Kolkata", label: t("native.clocksZones.mumbai"), windows: "India Standard Time" },
   { value: "Asia/Shanghai", label: t("native.clocksZones.shanghai"), windows: "China Standard Time" },
   { value: "Asia/Singapore", label: t("native.clocksZones.singapore"), windows: "Singapore Standard Time" },
   { value: "Asia/Tokyo", label: t("native.clocksZones.tokyo"), windows: "Tokyo Standard Time" },
-  { value: "Australia/Sydney", label: "Sydney", windows: "AUS Eastern Standard Time" },
-  { value: "Pacific/Auckland", label: "Auckland", windows: "New Zealand Standard Time" },
+  { value: "Australia/Sydney", label: t("native.clocksZones.sydney"), windows: "AUS Eastern Standard Time" },
+  { value: "Pacific/Auckland", label: t("native.clocksZones.auckland"), windows: "New Zealand Standard Time" },
 ];
 
 export interface ZoneTime {

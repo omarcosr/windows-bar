@@ -14,6 +14,7 @@ import { dropsNow } from "./drop-shape";
 import { dockEdge, taskbarPrefs } from "../services/taskbar-prefs";
 import { acrylicTop, barRgb, legibleFloor, lightMaterial, onWhite, setSeeThrough } from "../theme";
 import { setDarkCards, setPaper, type PaperTone } from "../widgets/form";
+import { UI_FONT } from "../i18n";
 
 /**
  * What the dock's popups (panels, menus, flyouts, previews, tips) share: their surface, in the look
@@ -48,8 +49,6 @@ const channelsOf = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at,
 
 /** The style of a popup's <Window>. */
 export const popupFrame: Style = { background: "rgba(0,0,0,0)", padding: MARGIN };
-
-export const POPUP_FONT = "Segoe UI Variable Text, Segoe UI";
 
 /** The same run of tones as the bar's (glass/pearl.tsx), across the popup: its angle and stops (#rrggbb, where). */
 const PEARL = {
@@ -137,7 +136,7 @@ export function popupSurface(style: SurfaceStyle, options: { look?: SurfaceLook;
   const look = options.look ?? lookNow();
   const white = onWhite();
   const { background } = seeThrough(look, white);
-  return { fontFamily: POPUP_FONT, ...style, radius: Math.min(look.radius, options.maxRadius ?? Infinity), borderWidth: 1, background, ...surfaceEdge(white) };
+  return { fontFamily: UI_FONT, ...style, radius: Math.min(look.radius, options.maxRadius ?? Infinity), borderWidth: 1, background, ...surfaceEdge(white) };
 }
 
 /** The bar's edge and shadow on a surface (`white`: on a light bar). */

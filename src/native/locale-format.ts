@@ -1,4 +1,6 @@
+import i18next from "i18next";
 import { dlopen } from "./ffi";
+import type { Language } from "../i18n";
 
 /**
  * Dates and times in the user's Windows regional formats (Settings > Time & language > Language &
@@ -11,11 +13,27 @@ const kernel32 = dlopen("kernel32.dll", {
   GetUserDefaultUILanguage: { args: [], returns: "u16" },
   GetUserDefaultLocaleName: { args: ["ptr", "i32"], returns: "i32" },
   GetLocaleInfoEx: { args: ["ptr", "u32", "ptr", "i32"], returns: "i32" },
+  LCIDToLocaleName: { args: ["u32", "ptr", "i32", "u32"], returns: "i32" },
 });
 
-/** Windows' display language (Settings > Time & language > Language & region) is Portuguese. */
-export function windowsDisplayIsPortuguese(): boolean {
-  return (kernel32.symbols.GetUserDefaultUILanguage() & 0x3ff) === 0x16 /* LANG_PORTUGUESE */;
+/**
+ * The interface language for a Windows display language (Settings > Time & language > Language &
+ * region), a BCP 47 name, by default Windows' own: Portuguese → pt-BR, Japanese → ja-JP, Chinese in
+ * Simplified script or of mainland China or Singapore → zh-CN; Traditional Chinese and any other → en-US.
+ */
+export function windowsDisplayLanguage(name = windowsDisplayName()): Language {
+  const [lang, ...rest] = name.toLowerCase().split(/[-_]/);
+  if (lang === "pt") return "pt-BR";
+  if (lang === "ja") return "ja-JP";
+  if (lang !== "zh") return "en-US";
+  const script = rest.find((part) => part.length === 4);
+  const region = rest.find((part) => part.length === 2);
+  if (script) return script === "hans" ? "zh-CN" : "en-US";
+  return !region || region === "cn" || region === "sg" ? "zh-CN" : "en-US";
+}
+
+function windowsDisplayName(): string {
+  return text(kernel32.symbols.LCIDToLocaleName(kernel32.symbols.GetUserDefaultUILanguage(), new Uint8Array(out.buffer), out.length, 0));
 }
 const advapi32 = dlopen("advapi32.dll", {
   RegGetValueW: { args: ["u64", "ptr", "ptr", "u32", "ptr", "ptr", "ptr"], returns: "i32" },
@@ -92,29 +110,65 @@ const languageOf = (locale: string) => locale.split("-")[0]!.toLowerCase();
  * A date with weekday or month names, in the interface language `ui` (a BCP 47 name). "long" uses
  * the user's own long date picture when their regional format shares the interface's language,
  * else the interface locale's default one; "monthDay" ("December 23", "23 de dezembro"),
- * "shortMonthDay" ("Dec 23", "23 dez") and "weekdayMonthDay" ("Wed, Dec 23", "Qua, 23 dez") follow
- * the interface locale. Dates made only of numbers, and times, stay in the regional format
- * (formatDate, formatTime).
+ * "shortMonthDay" ("Dec 23", "23 dez", "12月23日"), "weekdayMonthDay" ("Wed, Dec 23", "Qua, 23 dez",
+ * "12月23日(水)", "12月23日 周三"), "monthYear" ("December 2026", "2026年12月") and "shortMonthYear"
+ * ("Dec 2026", "dez 2026", "2026年12月") follow the interface locale. Dates made only of numbers, and
+ * times, stay in the regional format (formatDate, formatTime).
  */
-export function formatNamedDate(d: Date, style: "long" | "monthDay" | "shortMonthDay" | "weekdayMonthDay" | "monthYear", ui: string, region?: Region): string {
+export function formatNamedDate(d: Date, style: "long" | "monthDay" | "shortMonthDay" | "weekdayMonthDay" | "monthYear" | "shortMonthYear", ui: string, region?: Region): string {
   if (style === "long") {
     const own = region ?? userRegion();
     return formatDatePicture(d, languageOf(own.locale) === languageOf(ui) ? own.longDate : localePicture(LOCALE_SLONGDATE, ui), ui);
   }
   if (style === "monthYear") return formatDatePicture(d, localePicture(LOCALE_SYEARMONTH, ui), ui);
+  if (style === "shortMonthYear") return formatDatePicture(d, abbreviated(localePicture(LOCALE_SYEARMONTH, ui)), ui);
   const monthDay = localePicture(LOCALE_SMONTHDAY, ui);
   if (style === "monthDay") return formatDatePicture(d, monthDay, ui);
-  // Abbreviated, the quoted connecting words go: "d 'de' MMMM" → "d MMM".
-  const short = monthDay.replace(/\s*'[^']*'\s*/g, " ").replace("MMMM", "MMM").trim();
-  if (style === "shortMonthDay") return formatDatePicture(d, short, ui);
-  const line = formatDatePicture(d, `ddd, ${short}`, ui);
-  return line.charAt(0).toUpperCase() + line.slice(1);
+  const short = formatDatePicture(d, abbreviated(monthDay), ui);
+  return style === "shortMonthDay" ? short : formatWeekdayDate(d, short, ui);
 }
+
+/**
+ * A picture with the month's name abbreviated, its quoted connecting words gone: "d 'de' MMMM" →
+ * "d MMM". One with the month in digits ("yyyy'年'M'月'") has nothing to abbreviate.
+ */
+const abbreviated = (picture: string) => (picture.includes("MMMM") ? picture.replace(/\s*'[^']*'\s*/g, " ").replace("MMMM", "MMM").trim() : picture);
 
 /** The weekday as Windows names it in the interface language `ui`, capitalized, no final dot: "Qua" / "Wed", long "Quarta-feira". */
 export function formatWeekday(d: Date, ui: string, long = false): string {
   const day = formatDatePicture(d, long ? "dddd" : "ddd", ui).replace(/\.$/, "");
   return day.charAt(0).toUpperCase() + day.slice(1);
+}
+
+const LOCALE_SSHORTESTDAYNAME1 = 0x60;
+/** The weekday in one letter, for a calendar's column heads: "Q" / "W" / "水" / "三" (Windows' shortest name's first character). */
+export function formatNarrowWeekday(d: Date, ui: string): string {
+  return localePicture(LOCALE_SSHORTESTDAYNAME1 + ((d.getDay() + 6) % 7), ui).charAt(0).toUpperCase();
+}
+
+/**
+ * The weekday beside a date already written (`date`: "23/12/2026", "23 dez", "12月23日"), in the
+ * order and with the marks of the interface language: "Qua, 23/12/2026", "2026/12/23(水)", "2026/12/23 周三".
+ */
+export function formatWeekdayDate(d: Date, date: string, ui: string): string {
+  const weekday = formatWeekday(d, ui);
+  const lang = languageOf(ui);
+  return lang === "ja" ? `${date}(${weekday})` : lang === "zh" ? `${date} ${weekday}` : `${weekday}, ${date}`;
+}
+
+/** The weekday and the day of the month: "Qua 23", "Wed 23", "23日(水)", "23日 周三". */
+export function formatWeekdayDay(d: Date, ui: string): string {
+  const lang = languageOf(ui);
+  const day = formatNumber(d.getDate());
+  // Japanese and Chinese write the day of the month with 日.
+  return lang === "ja" || lang === "zh" ? formatWeekdayDate(d, `${day}日`, ui) : `${formatWeekday(d, ui)} ${day}`;
+}
+
+/** The month as Windows names it in the interface language `ui`, no final dot: "dez" / "Dec" / "12月", long "dezembro" / "十二月". */
+export function formatMonth(d: Date, ui: string, long = false): string {
+  const name = formatDatePicture(d, long ? "MMMM" : "MMM", ui).replace(/\.$/, "");
+  // Japanese abbreviates the month to its bare number ("12"): its full name ("12月") is as short.
+  return /^\d+$/.test(name) ? formatDatePicture(d, "MMMM", ui) : name;
 }
 
 let region: string | undefined;
@@ -146,15 +200,19 @@ export function currencyDigits(currency: string): number {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: currency.toUpperCase() }).resolvedOptions().maximumFractionDigits ?? 2;
 }
 
-/** Minutes as the panels write a span: "<1 min", "45 min", "2 h 5 min", "2 h", "3 d 4 h". */
-export function formatDuration(minutes: number, locale?: string): string {
+/**
+ * Minutes as the panels write a span, in the interface language (`ui`, by default the running one):
+ * "<1 min", "45 min", "2 h 5 min", "2 h", "3 d 4 h". Through i18next itself, which src/i18n sets up
+ * as it loads: that module imports this one.
+ */
+export function formatDuration(minutes: number, locale?: string, ui?: string): string {
   const m = Math.floor(minutes);
   const n = (v: number) => formatNumber(v, {}, locale);
-  if (m < 1) return "<1 min";
-  if (m < 60) return `${n(m)} min`;
-  if (m < 1440) return m % 60 ? `${n(Math.floor(m / 60))} h ${n(m % 60)} min` : `${n(m / 60)} h`;
-  const hours = Math.floor((m % 1440) / 60);
-  return hours ? `${n(Math.floor(m / 1440))} d ${n(hours)} h` : `${n(Math.floor(m / 1440))} d`;
+  if (m < 1) return i18next.t("native.duration.lessThanMinute", { lng: ui });
+  if (m < 60) return i18next.t("native.duration.minutes", { lng: ui, m: n(m) });
+  if (m < 1440) return m % 60 ? i18next.t("native.duration.hoursMinutes", { lng: ui, h: n(Math.floor(m / 60)), m: n(m % 60) }) : i18next.t("native.duration.hours", { lng: ui, h: n(m / 60) });
+  const [d, h] = [n(Math.floor(m / 1440)), Math.floor((m % 1440) / 60)];
+  return h ? i18next.t("native.duration.daysHours", { lng: ui, d, h: n(h) }) : i18next.t("native.duration.days", { lng: ui, d });
 }
 
 /** A Celsius reading as Windows writes a unit, number then space: "45 °C". */

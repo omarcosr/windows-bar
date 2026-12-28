@@ -1,7 +1,7 @@
 import { asOnBar } from "../widgets/form";
-import { Column, Image, Input, Pressable, Row, Text, View, store, type Child } from "@tarve/core";
+import { Column, Image, Input, Pressable, Row, Select, Text, View, store, type Child } from "@tarve/core";
 import { attentionPresets, config, defaultConfig, followsAppColor, glassBar, glassOwnPicture, glassPresets, lightBar, pearlBar, reservesSpace, saveConfig, waveMotion, type BarMaterial, type BlockHover, type DockConfig, type DockMode } from "../config";
-import { languagePending, restartApp, t } from "../i18n";
+import { languagePending, restartApp, t, UI_FONT } from "../i18n";
 import { formatDate, formatTime } from "../native/locale-format";
 import { readAutostart, setAutostart } from "../services/autostart";
 import { turnInto } from "../glass/cover";
@@ -805,14 +805,19 @@ export function SystemPage() {
         <Setting label={t("settings.language")} description={languagePending() ? t("settings.interfaceLanguageAppliesAfter") : undefined}>
           <Row style={{ gap: 8, align: "center" }}>
             {languagePending() ? <Button label={t("settings.restartNow")} onClick={restartApp} /> : null}
-            <Choice
+            <Select
+              id="language"
               value={config.language}
               options={[
                 { value: "pt-BR", label: "Português" },
                 { value: "en-US", label: "English" },
+                { value: "ja-JP", label: "日本語" },
+                { value: "zh-CN", label: "简体中文" },
                 { value: "system", label: t("settings.asWindows") },
               ]}
-              onChange={(v) => set("language", v)}
+              onValueChange={(v) => set("language", v as DockConfig["language"])}
+              // Each language in its own script: a Windows font without 简 draws a box in its place.
+              style={{ width: 180, fontFamily: `${UI_FONT}, Microsoft YaHei UI` }}
             />
           </Row>
         </Setting>

@@ -11,7 +11,7 @@ import { hideTip } from "./hover-tip";
 import { registerSurface, surfaceOpened } from "./on-screen";
 import { popupTheme, popupSurface } from "./popup";
 import { accent, corner, space, textSize, textWidth, withAlpha } from "./look";
-import { formatDate, formatDayMonth, formatNumber, formatTime, formatWeekday } from "../native/locale-format";
+import { formatDate, formatDayMonth, formatNumber, formatTime, formatWeekdayDate } from "../native/locale-format";
 
 import { t as tr, language, formatDecimal } from "../i18n";
 /**
@@ -108,7 +108,7 @@ let dragged = false;
 function when(ms: number, intraday: boolean, long = false) {
   const d = new Date(ms);
   if (intraday) return `${formatDayMonth(d)} ${formatTime(d)}`;
-  return long ? `${formatWeekday(d, language)}, ${formatDate(d)}` : formatDate(d);
+  return long ? formatWeekdayDate(d, formatDate(d), language) : formatDate(d);
 }
 
 /** An axis label: short, without the currency (the header and the readout carry it). */

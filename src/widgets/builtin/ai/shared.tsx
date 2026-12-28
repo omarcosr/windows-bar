@@ -5,7 +5,7 @@ import type { WidgetContext } from "../../types";
 import { onClock, type ClockSubscription } from "../../../services/clock";
 import { aiUsage, forecast, nextForecastChange, resetLabel, type LimitUsage, type LocalUsage, type UsageWindow } from "../../../services/ai-usage";
 import { oneRow } from "../finance/shared";
-import { formatDayMonth, formatTime, formatWeekday } from "../../../native/locale-format";
+import { formatDayMonth, formatTime, formatWeekdayDate } from "../../../native/locale-format";
 
 import { t, language } from "../../../i18n";
 /**
@@ -131,7 +131,7 @@ export function whenLabel(ms: number) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const diff = Math.round((day.getTime() - today.getTime()) / 86_400_000);
-  const date = diff === 0 ? t("widgets.ai.shared.today") : diff === 1 ? t("widgets.ai.shared.tomorrow") : diff === -1 ? t("widgets.ai.shared.yesterday") : `${formatWeekday(new Date(ms), language)}, ${formatDayMonth(new Date(ms))}`;
+  const date = diff === 0 ? t("widgets.ai.shared.today") : diff === 1 ? t("widgets.ai.shared.tomorrow") : diff === -1 ? t("widgets.ai.shared.yesterday") : formatWeekdayDate(new Date(ms), formatDayMonth(new Date(ms)), language);
   return t("widgets.ai.shared.at", { date, p1: formatTime(new Date(ms)) });
 }
 
