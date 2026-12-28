@@ -84,6 +84,7 @@ const win32 = await import("../src/native/win32");
 mock.module("../src/native/win32", () => ({ ...win32, topWindowAt: () => null, stayOnStrip: () => {} }));
 
 const { Image, Row, Text, View, Window, createApp, store } = await import("@tarve/core");
+const { light: lightOf, shown: valueOf } = await import("../src/dock/blend");
 const { AppLights, litAppPlate } = await import("../src/widgets/lights");
 const { dockMetrics, magnifyRowProps, magnifyStyles } = await import("../src/widgets/magnify");
 const { SlidingPlate } = await import("../src/widgets/ui");
@@ -359,14 +360,23 @@ function grab(r: Rect): Grab {
 /**
  * What goes to the monitor in `r`: desktop duplication, by ffmpeg. A grab reads the screen as Windows
  * composes it for a display without HDR, whatever it shows: see-through windows lie over each other
- * otherwise there (dock/blend.ts). Its values are the screen's, brighter than the sRGB ones with HDR.
+ * otherwise there (dock/blend.ts). Taken as light, 16 bits a channel (the 8-bit picture is cut off at
+ * the display's own white, under a window's with HDR), and given back as the values a window has: its
+ * white is told from the grab of the same px, right wherever a window is opaque.
  */
 async function shown(r: Rect): Promise<Grab> {
   const [w, h] = [r.right - r.left, r.bottom - r.top];
-  const args = ["ffmpeg", "-v", "error", "-filter_complex", `ddagrab=output_idx=0:framerate=30:video_size=${w}x${h}:offset_x=${r.left}:offset_y=${r.top}:draw_mouse=0,hwdownload,format=bgra`, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"];
+  const args = ["ffmpeg", "-v", "error", "-filter_complex", `ddagrab=output_idx=0:framerate=30:video_size=${w}x${h}:offset_x=${r.left}:offset_y=${r.top}:draw_mouse=0:output_fmt=rgbaf16,hwdownload,format=rgbaf16le`, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgbaf16le", "-"];
   const child = Bun.spawn(args, { stdout: "pipe", stderr: "inherit", windowsHide: true });
-  const rgba = new Uint8Array(await new Response(child.stdout).arrayBuffer());
-  if (rgba.length !== w * h * 4) throw new Error(`ffmpeg gave ${rgba.length} bytes of ${w}x${h}`);
+  const read = await new Response(child.stdout).arrayBuffer();
+  if (read.byteLength !== w * h * 8) throw new Error(`ffmpeg gave ${read.byteLength} bytes of ${w}x${h}`);
+  const light = new Float16Array(read);
+  const plain = grab(r).rgba;
+  const ratios: number[] = [];
+  for (let i = 0; i < light.length; i += 4) if (plain[i + 1]! > 60) ratios.push(light[i + 1]! / lightOf(plain[i + 1]!));
+  const white = ratios.length ? ratios.sort((a, b) => a - b)[ratios.length >> 1]! : 1;
+  const rgba = new Uint8Array(w * h * 4);
+  for (let i = 0; i < rgba.length; i++) rgba[i] = i % 4 === 3 ? 255 : Math.round(valueOf(Math.max(0, Math.min(1, light[i]! / white))));
   return { rgba, w, h };
 }
 
@@ -774,12 +784,15 @@ async function fleckCheck(dock: Rect, line: number, barLength: number) {
 /** The crest risen at three places of a bar without tiles near them: the mean colour of its px 1 to 7 over the edge and of the bar's 2 to 8 under it, 16 px along, and the most they differ. */
 async function matches(name: string, dock: Rect, around: Rect, inner: number, offset: number, barLength: number) {
   const line = inner + dock.top - around.top;
-  const edge = config.mode === "full" ? [0.12, 0.3, 0.88] : [0.3, 0.5, 0.7];
+  const edge: (number | "front")[] = config.mode === "full" ? [0.12, 0.3, 0.88] : [0.3, 0.5, 0.7];
+  // Under the light of the app in front too.
+  const front = await frontTile?.measureAsync();
+  if (front) edge.push("front");
   const out: Record<string, unknown> = {};
   let most = 0;
   let drop = 0;
   for (const share of edge) {
-    const along = barLength * share;
+    const along = share === "front" ? front!.x + front!.width / 2 - offset : barLength * share;
     for (let n = 0; n < 12; n++) {
       pointAt(along - 11 + n, false);
       await sleep(12);
@@ -811,7 +824,7 @@ async function matches(name: string, dock: Rect, around: Rect, inner: number, of
     await sleep(500);
   }
   // The pointer's light: the brightest px of the edge's line under the pointer, straight and on the crest, with it and without.
-  const along = barLength * edge[1]!;
+  const along = barLength * (edge[1] as number);
   const middle = px(offset + along) + dock.left - around.left;
   const brightest = async (barEdge: "straight" | "wave", pointerLight: boolean) => {
     Object.assign(config, { barEdge, pointerLight });

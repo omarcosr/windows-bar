@@ -13,8 +13,9 @@ const SHOWN = Float32Array.from({ length: 4096 }, (_, i) => {
   const l = (i / 4095) ** 2;
   return 255 * (l <= 0.0031308 ? 12.92 * l : 1.055 * l ** (1 / 2.4) - 0.055);
 });
-const light = (v: number) => LIN[v <= 0 ? 0 : v >= 255 ? 1020 : (v * 4 + 0.5) | 0]!;
-const shown = (l: number) => SHOWN[l >= 1 ? 4095 : (Math.sqrt(l) * 4095 + 0.5) | 0]!;
+/** The light a value of the screen (0-255) gives, 0-1, and the value that gives it. */
+export const light = (v: number) => LIN[v <= 0 ? 0 : v >= 255 ? 1020 : (v * 4 + 0.5) | 0]!;
+export const shown = (l: number) => SHOWN[l >= 1 ? 4095 : (Math.sqrt(l) * 4095 + 0.5) | 0]!;
 
 /**
  * How much of a colour DWM lays in linear light for its alpha `x`: less than that of a pale one, more of
@@ -24,6 +25,18 @@ const shown = (l: number) => SHOWN[l >= 1 ? 4095 : (Math.sqrt(l) * 4095 + 0.5) |
  */
 const eased = (x: number) => x * x + (0.165 - 0.09 * x) * (x - x * x);
 const laidShare = (x: number, luminance: number) => luminance * eased(x) + (1 - luminance) * (1 - eased(1 - x));
+
+/** The alpha DWM lays `share` of a colour of that luminance for: laidShare turned around. */
+export function alphaFor(share: number, luminance: number) {
+  if (share <= 0 || share >= 1) return Math.max(0, Math.min(1, share));
+  let [lo, hi] = [0, 1];
+  for (let i = 0; i < 11; i++) {
+    const mid = (lo + hi) / 2;
+    if (laidShare(mid, luminance) < share) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
 
 /** Lays premultiplied (r, g, b, a) over `to`, into it (0-255); `linear` only over an opaque one: what else lies under it is not known. */
 export function layOver(to: number[], r: number, g: number, b: number, a: number, linear: boolean) {

@@ -5,7 +5,7 @@
  */
 
 import { raster, type Raster } from "../glass/crystal";
-import { layOver } from "./blend";
+import { alphaFor, layOver, light as lightOf, shown as valueOf } from "./blend";
 
 export type Edge = "bottom" | "top" | "left" | "right";
 
@@ -45,6 +45,8 @@ export interface CrestFrame {
   pools?: Float32Array | null;
   /** The screen lays windows over each other in linear light (blend.ts), and what is under the bar's colours lies in another window than they do. */
   linear?: boolean;
+  /** The screen lays the crest's window over what is behind it in linear light too, whatever lies under the bar's colours. */
+  linearScreen?: boolean;
   /** The glass's grain past the edge line (glass/state.ts edgeDetail), or none. */
   detail?: Detail | null;
   under: Under;
@@ -60,6 +62,19 @@ export interface CrestFrame {
   fade?: number;
 }
 
+/**
+ * How far either side of an outline its edge is spread, device px, where there is room for it: twice
+ * as wide as a px. A line one px wide spread over one px alone goes from one bright row to two dim ones
+ * and back along a slope, which shows as dashes.
+ */
+const SOFT = 1;
+
+/** How much of a px lies inside an edge its middle is `d` px inside of (its signed distance), the edge spread `r` px either side: straight at a half px, as the px's own area, smooth at SOFT. */
+function covered(d: number, r: number) {
+  const t = d <= -r ? 0 : d >= r ? 1 : (d + r) / (2 * r);
+  return t + (t * t * (3 - 2 * t) - t) * Math.min(1, (r - 0.5) / 0.5);
+}
+
 /** Writes `frame` into `pixels` (0xAARRGGBB premultiplied, `stride` px a row): the crest, and what is under it on the ground; nothing elsewhere. */
 export function paintCrest(pixels: Uint32Array, stride: number, frame: CrestFrame) {
   const { edge, width, height, room, inside, heights, top, under, light, line } = frame;
@@ -69,6 +84,8 @@ export function paintCrest(pixels: Uint32Array, stride: number, frame: CrestFram
   const detail = frame.detail ?? null;
   const ground = frame.ground ?? 0;
   const fade = frame.fade ?? 1;
+  const screen = frame.linearScreen ?? false;
+  const [first, last] = [frame.from ?? 0, (frame.to ?? (edge === "bottom" || edge === "top" ? width : height)) - 1];
   const along = edge === "bottom" || edge === "top" ? width : height;
   const across = room + inside;
   // Window px of the k-th px across, counted out from the innermost.
@@ -83,6 +100,11 @@ export function paintCrest(pixels: Uint32Array, stride: number, frame: CrestFram
     const lit = h > 0 && light && light[t + 3]! > 0;
     const s = Math.max(0, Math.min(1, h / fade));
     const taken = s * s * (3 - 2 * s);
+    // Px measured across the outline, not up its column: its distance by how fast that changes from px to px (fwidth).
+    const slope = (heights[Math.min(last, i + 1)]! - heights[Math.max(first, i - 1)]!) / Math.max(1, Math.min(last, i + 1) - Math.max(first, i - 1));
+    const perPx = 1 / Math.sqrt(1 + slope * slope);
+    // All of the line stays past the bar's edge, where the dock draws it.
+    const spread = Math.max(0.5, Math.min(SOFT, h - line));
     for (let k = 0; k < across; k++) {
       // The px spans [k - inside, k - inside + 1] out from the edge line.
       const low = k - inside;
@@ -90,7 +112,8 @@ export function paintCrest(pixels: Uint32Array, stride: number, frame: CrestFram
       const y = rows ? (outward ? across - 1 - k : k) : i;
       const p = y * stride + x;
       const grounded = low >= 0 && low < ground;
-      const cover = h <= 0 ? 0 : low < 0 ? taken : Math.min(1, h - low);
+      const d = (h - low - 0.5) * perPx;
+      const cover = h <= 0 ? 0 : low < 0 ? taken : covered(d, spread);
       if (cover <= 0) {
         if (grounded) {
           underAt(under, frame, x, y, k, c);
@@ -115,8 +138,7 @@ export function paintCrest(pixels: Uint32Array, stride: number, frame: CrestFram
       layOver(shows, r, g, b, a, linear);
       if (over) layOver(shows, over[t]!, over[t + 1]!, over[t + 2]!, over[t + 3]!, linear);
       // The part of this px in the line along the outline, which lies in what the crest covers of it.
-      const on = lit && low >= 0 ? Math.min(low + 1, h) - Math.max(low, h - line) : 0;
-      let share = 0;
+      const on = lit && low >= 0 ? cover - covered(d - line, spread) : 0;
       if (on > 0) {
         // With the line over them: in the window that draws the lights, or the bar's colours too.
         for (let q = 0; q < 4; q++) full[q] = c[q]!;
@@ -125,8 +147,25 @@ export function paintCrest(pixels: Uint32Array, stride: number, frame: CrestFram
         const keep = 1 - light![t + 3]! / 255;
         const [r1, g1, b1, a1] = own ? [own[t]!, own[t + 1]!, own[t + 2]!, own[t + 3]!] : [r, g, b, a];
         layOver(full, light![t]! + r1 * keep, light![t + 1]! + g1 * keep, light![t + 2]! + b1 * keep, light![t + 3]! + a1 * keep, linear);
-        share = seen(on, shows[0]! + shows[1]! + shows[2]!, full[0]! + full[1]! + full[2]!);
       }
+      const solidPx = shows[3]! >= 254.5 && (!grounded || c[3]! >= 254.5);
+      if (solidPx && (on > 0 || cover < 1)) {
+        // What lies in the px each by its share of it, as light: as bright wherever the outline falls between two rows.
+        const rest = grounded ? 1 - cover : 0;
+        const all = cover + rest;
+        const mean = (q: number) => ((cover - on) * lightOf(shows[q]!) + (on > 0 ? on * lightOf(full[q]!) : 0) + (rest > 0 ? rest * lightOf(c[q]!) : 0)) / all;
+        const [mr, mg, mb] = [mean(0), mean(1), mean(2)];
+        if (all >= 0.999) {
+          pixels[p] = pack(valueOf(mr), valueOf(mg), valueOf(mb), 255);
+          continue;
+        }
+        if (screen) {
+          const alpha = alphaFor(all, 0.2126 * mr + 0.7152 * mg + 0.0722 * mb);
+          pixels[p] = pack(valueOf(mr) * alpha, valueOf(mg) * alpha, valueOf(mb) * alpha, 255 * alpha);
+          continue;
+        }
+      }
+      const share = on > 0 ? seen(on, shows[0]! + shows[1]! + shows[2]!, full[0]! + full[1]! + full[2]!) : 0;
       // Where the outline crosses the px, what is under shows in the rest of it on the ground, else nothing.
       const rest = grounded ? 1 - cover : 0;
       const at = (q: number) => Math.max(0, Math.min(255, shows[q]! * cover + (share && (full[q]! - shows[q]!) * share) + c[q]! * rest));

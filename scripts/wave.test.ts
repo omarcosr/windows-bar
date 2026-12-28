@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { layOver, light, shown } from "../src/dock/blend";
 import { Wave, crestTop, overshoot, type WaveSettings, type WaveSpan } from "../src/dock/wave";
 import { outOfBar, paintCrest, type CrestFrame } from "../src/dock/wave-paint";
 import { raster } from "../src/glass/crystal";
@@ -375,18 +376,21 @@ function frame(heights: number[], over: Partial<CrestFrame> = {}): { pixels: Uin
 }
 
 test("the crest's picture is the bar's colours over what it lets through, up to its outline, and nothing else", () => {
-  const { pixels, f } = frame([0, 2.5, 5]);
+  const { pixels, f } = frame([0, 2.5, 2.5, 2.5, 5, 5, 5]);
   const at = (x: number, out: number) => ARGB(pixels[(f.height - 1 - out) * f.width + x]!);
   const bar = [16 + 200 * 0.2, 24 + 100 * 0.2, 72, 255].map(Math.round);
   // Where the crest stands none: nothing.
   for (let out = 0; out < f.room; out++) expect(at(0, out)).toEqual([0, 0, 0, 0]);
-  // Under its outline the bar's colour; the px the outline crosses as much of it as the crest covers.
-  expect(at(1, 0)).toEqual(bar);
-  expect(at(1, 1)).toEqual(bar);
-  expect(at(1, 2)).toEqual(bar.map((v) => Math.round(v * 0.5)));
-  expect(at(1, 3)).toEqual([0, 0, 0, 0]);
-  for (let out = 0; out < 5; out++) expect(at(2, out)).toEqual(bar);
-  expect(at(2, 5)).toEqual([0, 0, 0, 0]);
+  // Under its outline the bar's colour; the px whose middle the outline crosses half of it.
+  expect(at(2, 0)).toEqual(bar);
+  expect(at(2, 1)).toEqual(bar);
+  expect(at(2, 2)).toEqual(bar.map((v) => Math.round(v * 0.5)));
+  expect(at(2, 3)).toEqual([0, 0, 0, 0]);
+  // Between two rows it is spread over both, as much past the outline as is missing inside it.
+  for (let out = 0; out < 4; out++) expect(at(5, out)).toEqual(bar);
+  expect(at(5, 4)[3]).toBe(215);
+  expect(at(5, 5)[3]).toBe(40);
+  expect(at(5, 6)).toEqual([0, 0, 0, 0]);
 });
 
 test("past the edge the crest takes along what lies behind the bar, on every edge: what the edge shows goes on into the strip below it and spreads, in the colours further in, with no hard cut", () => {
@@ -429,15 +433,15 @@ test("inside the bar the crest takes its rim smoothly as it rises, all its px al
   // The pools of light the dock draws over the bar: on the crest past the edge, not again under them inside it.
   const bare = new Float32Array(3 * 4);
   for (let i = 0; i < 3; i++) bare.set([0, 0, 0, 255], i * 4);
-  const pooled = frame([0, 0.5, 3], { inside: 2, bare });
+  const pooled = frame([0, 0.5, 4], { inside: 2, bare });
   const pooledAt = (out: number) => ARGB(pooled.pixels[(pooled.f.height - 1 - (out + 2)) * 3 + 2]!);
   expect(pooledAt(-1)).toEqual([0, 0, 0, 255]);
   expect(pooledAt(0)).toEqual(at(3, 0));
   const light = new Float32Array(3 * 4);
   light.set([255 * 0.25, 255 * 0.25, 255 * 0.25, 255 * 0.25], 2 * 4);
-  const lit = frame([0, 0, 3], { light, line: 1 });
+  const lit = frame([3.5, 3.5, 3.5], { light, line: 1 });
   const litAt = (out: number) => ARGB(lit.pixels[(lit.f.height - 1 - out) * lit.f.width + 2]!);
-  const plain = ARGB(frame([0, 0, 3]).pixels[(lit.f.height - 1) * 3 + 2]!);
+  const plain = ARGB(frame([3.5, 3.5, 3.5]).pixels[(lit.f.height - 1) * 3 + 2]!);
   expect(litAt(0)).toEqual(plain);
   expect(litAt(1)).toEqual(plain);
   expect(litAt(2)[0]).toBeGreaterThan(plain[0]!);
@@ -460,6 +464,31 @@ test("the light along the crest's outline is as bright wherever its height falls
   const added = heights.map((_, x) => [0, 1, 2, 3].reduce((sum, out) => sum + row(pixels, x, out) ** 2 - row(dark.pixels, x, out) ** 2, 0));
   for (const v of added) expect(Math.abs(v / added[0]! - 1)).toBeLessThan(0.2);
   for (let x = 0; x < n; x++) expect(row(pixels, x, -1)).toBe(row(dark.pixels, x, -1));
+});
+
+test("a sloping outline shows as one line, not dashes, over an app on a screen that lays see-through px as they are and on one that lays them in linear light", () => {
+  // Up three px over 60: through every place between two rows.
+  const heights = Array.from({ length: 60 }, (_, i) => 3 + i / 20);
+  const n = heights.length;
+  const top = new Float32Array(n * 4);
+  const line = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    top.set([38, 42, 54, 255], i * 4);
+    line.set([110, 113, 122, 122], i * 4);
+  }
+  for (const linearScreen of [false, true]) {
+    const { pixels, f } = frame(heights, { top, light: line, line: 1, under: { kind: "none" }, linearScreen });
+    const over = (x: number, out: number) => {
+      const [r, g, b, a] = ARGB(pixels[(f.height - 1 - out) * f.width + x]!) as [number, number, number, number];
+      const to = [12, 16, 24, 255];
+      layOver(to, r, g, b, a, linearScreen);
+      return light(to[1]!);
+    };
+    // What the line adds in its brightest row, over the crest: all of it in one row and half in each of two would show as dashes.
+    const body = light(42);
+    const seen = heights.slice(2, -2).map((_, i) => Math.max(...Array.from({ length: f.room }, (_, out) => over(i + 2, out))) - body);
+    expect(Math.min(...seen) / Math.max(...seen)).toBeGreaterThan(0.6);
+  }
 });
 
 test("on the strip the light along the outline leaves no px the app shows through, however little of it the crest covers", () => {
@@ -500,15 +529,16 @@ test("the glass's grain goes on past the edge px by px, and the row inside the e
 });
 
 test("on the ground the strip is left out on, what is under fills the px past the line around the crest and in what it leaves of its outline px; only the px drawn now change", () => {
-  const { pixels, f } = frame([0, 2.5, 0], { ground: 3, from: 0, to: 2 });
+  const { pixels, f } = frame([0, 2.5, 2.5, 2.5, 0], { ground: 3, from: 0, to: 4 });
   const at = (x: number, out: number) => ARGB(pixels[(f.height - 1 - out) * f.width + x]!);
   const under = [200, 100, 0, 255];
   const bar = [16 + 200 * 0.2, 24 + 100 * 0.2, 72, 255].map(Math.round);
   for (let out = 0; out < 3; out++) expect(at(0, out)).toEqual(under);
   for (let out = 3; out < f.room; out++) expect(at(0, out)).toEqual([0, 0, 0, 0]);
-  expect(at(1, 0)).toEqual(bar);
-  expect(at(1, 1)).toEqual(bar);
-  expect(at(1, 2)).toEqual(bar.map((v, c) => Math.round((v + under[c]!) / 2)));
-  expect(at(1, 3)).toEqual([0, 0, 0, 0]);
-  for (let out = 0; out < f.room; out++) expect(pixels[(f.height - 1 - out) * f.width + 2]).toBe(0xdeadbeef);
+  expect(at(2, 0)).toEqual(bar);
+  expect(at(2, 1)).toEqual(bar);
+  // Half of each as light, which no screen value halfway between them gives.
+  expect(at(2, 2)).toEqual(bar.map((v, c) => Math.round(shown((light(v) + light(under[c]!)) / 2))));
+  expect(at(2, 3)).toEqual([0, 0, 0, 0]);
+  for (let out = 0; out < f.room; out++) expect(pixels[(f.height - 1 - out) * f.width + 4]).toBe(0xdeadbeef);
 });

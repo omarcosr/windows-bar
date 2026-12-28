@@ -1,6 +1,7 @@
 import { View, memo, signal, viewport, type AppHandle, type CanvasRenderingContext2D, type Gradient, type Reactive, type Style, type Transform } from "@tarve/core";
 import { config, followsAppColor, glassBar, reservesSpace } from "../config";
-import { barAlong, barHairline, barPools, overBar, waveFront, waveReach } from "../dock/wave-window";
+import { alphaFor, light as lightOf } from "../dock/blend";
+import { barAlong, barHairline, barPools, overBar, screenLinear, waveFront, waveReach } from "../dock/wave-window";
 import { GLASS_BAR, glassOf } from "../glass/state";
 import { DockWindow } from "../native/dock-window";
 import { monitorOf, screenPicture, type Rect } from "../native/win32";
@@ -71,6 +72,9 @@ const LINE_STEP = 8;
 const ROW_AROUND = 16;
 /** Physical px between the points along the bar a drop follows the wave's front at: closer than the wave's outline is drawn through (wave-paint.ts pointsFor). */
 const WAVE_STEP = 4;
+
+/** Physical px either side the drop's edges are spread over as it moves, on top of the px each edge takes itself. */
+const SOFT = 0.25;
 
 const mixed = (a: Rgba, b: Rgba, share: number) => a.map((v, c) => v + (b[c]! - v) * share) as Rgba;
 
@@ -375,14 +379,17 @@ export function createDrop(host: DropHost) {
       c.lineTo(...map(hi, out));
       c.closePath();
     };
+    // Its layers are drawn past the outline and cut to it once, last: each cut by itself, a px the outline
+    // crosses would take a share of every one of them, more than lies inside, and the edge show steps.
+    c.save();
+    c.beginPath();
+    c.rect(next.x, next.y, next.width, next.height);
+    c.clip();
     const fillIn = (part: () => void, style: ReturnType<typeof fillStyle>, alpha: number) => {
       c.save();
       c.globalAlpha = alpha;
       c.beginPath();
       part();
-      c.clip();
-      c.beginPath();
-      trace(c, shape.fill, map);
       c.fillStyle = style;
       c.fill();
       c.restore();
@@ -437,9 +444,6 @@ export function createDrop(host: DropHost) {
         c.save();
         c.globalAlpha = born;
         c.beginPath();
-        trace(c, shape.fill, map);
-        c.clip();
-        c.beginPath();
         under(W + H)();
         c.clip();
         c.translate(...map(x, front));
@@ -480,13 +484,13 @@ export function createDrop(host: DropHost) {
     const hair = hairs[0] && hairs[1] ? (hairs as [Rgba, Rgba]) : null;
     const [lx, ly] = map(0, 1.5 * scale);
     const off = hair ? null : wave ? beyond(1.5 * scale, false) : side(Math.round(across ? ly : lx), false);
-    const border = fillStyle(c, paints.border, bodyBox);
-    const stroke = (part: () => void, style: typeof border, alpha: number) => {
+    type As = (colour: Rgba) => Rgba;
+    const { fill: surfaceFill, border: surfaceBorder } = paints;
+    const border = (as: As) => fillStyle(c, { ...surfaceBorder, stops: surfaceBorder.stops.map((stop) => ({ ...stop, colour: as(stop.colour) })) }, bodyBox);
+    // Its edges spread as the wave's are (wave-paint.ts SOFT), less as it comes to rest on whole px, where the surface draws them.
+    const soft = SOFT * (1 - shown.content);
+    const outline = (part: (() => void) | null, width: number, style: ReturnType<typeof fillStyle>) => {
       c.save();
-      c.globalAlpha = alpha;
-      c.beginPath();
-      trace(c, shape.fill, map);
-      c.clip();
       for (const inside of [off, part]) {
         if (!inside) continue;
         c.beginPath();
@@ -495,23 +499,35 @@ export function createDrop(host: DropHost) {
       }
       c.beginPath();
       trace(c, shape.edge, map);
-      c.lineWidth = 2 * scale;
+      c.lineWidth = width;
       c.lineJoin = "round";
       c.strokeStyle = style;
       c.stroke();
       c.restore();
     };
+    /** The line inside the outline, in the colours `style` makes; the px its inner edge is spread over in half of them. */
+    const past: (() => void)[] = [];
+    const stroke = (part: () => void, style: (as: As) => ReturnType<typeof fillStyle>, alpha: number) => {
+      const whole = () => style(([r, g, b, a]) => [r, g, b, a * alpha]);
+      if (!soft) return outline(part, 2 * scale, whole());
+      outline(part, 2 * (scale + soft), style(([r, g, b, a]) => [r, g, b, (a * alpha) / 2]));
+      outline(part, 2 * (scale - soft), style(([r, g, b, a]) => [r, g, b, (a * alpha) / (2 - a * alpha)]));
+      past.push(() => outline(part, 2 * soft, whole()));
+    };
     stroke(side(cut, false), border, 1);
+    // As it shows over the drop there: from a solid line to a see-through one it would brighten on the way.
+    const [ar, ag, ab, aa] = paintAt(surfaceBorder, bodyBox, sx, sy);
+    const shows = mixed([...paintAt(surfaceFill, bodyBox, sx, sy).slice(0, 3), 1] as Rgba, [ar, ag, ab, 1], aa);
     if (hair) {
       const [nx, ny] = map(shape.neck, 0);
-      // As it shows over the drop there: from a solid line to a see-through one it would brighten on the way.
-      const [ar, ag, ab, aa] = paintAt(paints.border, bodyBox, sx, sy);
-      const shows = mixed([...paintAt(paints.fill, bodyBox, sx, sy).slice(0, 3), 1] as Rgba, [ar, ag, ab, 1], aa);
       for (const [i, colour] of hair.entries()) {
         const [hx, hy] = map(shape.neck, wave?.at(shape.feet[i]!) ?? 0);
-        const line = c.createLinearGradient(hx, hy, sx, sy);
-        line.addColorStop(0, css(colour));
-        line.addColorStop(1, css(mixed(shows, colour, born)));
+        const line = (as: As) => {
+          const up = c.createLinearGradient(hx, hy, sx, sy);
+          up.addColorStop(0, css(as(colour)));
+          up.addColorStop(1, css(as(mixed(shows, colour, born))));
+          return up;
+        };
         // Its half of the outline, on the bar's side of the cut.
         const half = () => {
           const middle = Math.round(across ? nx : ny);
@@ -525,12 +541,31 @@ export function createDrop(host: DropHost) {
       if (born > 0) {
         // The bar's line goes on along all of it with the lights on it (the pointer's, an app's), each where it lies along the bar, as on the wave.
         const ends = [f.left, f.right] as const;
-        const lit = c.createLinearGradient(...map(ends[0], 0), ...map(ends[1], 0));
         const steps = known ? Math.max(1, Math.ceil((ends[1] - ends[0]) / (LINE_STEP * scale))) : 1;
-        for (let i = 0; i <= steps; i++) lit.addColorStop(i / steps, css(known ? told(known.line, ends[0] + ((ends[1] - ends[0]) * i) / steps) : mixed(hair[0], hair[1], 0.5)));
+        const lit = (as: As) => {
+          const along = c.createLinearGradient(...map(ends[0], 0), ...map(ends[1], 0));
+          for (let i = 0; i <= steps; i++) along.addColorStop(i / steps, css(as(known ? told(known.line, ends[0] + ((ends[1] - ends[0]) * i) / steps) : mixed(hair[0], hair[1], 0.5))));
+          return along;
+        };
         stroke(side(0, edge === "bottom" || edge === "right"), lit, born);
       }
     } else stroke(side(cut, true), border, 1);
+    c.globalCompositeOperation = "destination-in";
+    c.beginPath();
+    trace(c, shape.fill, map);
+    c.fillStyle = "#000";
+    c.fill();
+    if (soft > 0) {
+      // The outline spread over as much either side of it: past it goes what lies right inside it, then half of both goes.
+      c.globalCompositeOperation = "destination-over";
+      for (const line of past.reverse()) line();
+      outline(side(cut, false), 2 * soft, fillStyle(c, surfaceFill, bodyBox));
+      outline(side(cut, true), 2 * soft, neck);
+      c.globalCompositeOperation = "destination-out";
+      const [r, g, b] = hair ? mixed(shows, mixed(hair[0], hair[1], 0.5), born) : shows;
+      outline(null, 2 * soft, `rgba(0,0,0,${1 - (screenLinear() ? alphaFor(0.5, 0.2126 * lightOf(r) + 0.7152 * lightOf(g) + 0.0722 * lightOf(b)) : 0.5)})`);
+    }
+    c.restore();
     for (const i of [0, 1] as const) {
       const [foot, end] = [shape.feet[i], shape.ends[i]];
       if (foot === end) continue;

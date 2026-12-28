@@ -729,6 +729,8 @@ let poolColours = new Float32Array(0);
 const poolsApart = () => glassBar() && glassUi.refracting;
 /** Windows lays see-through windows over each other in linear light on the bar's display (native/colour-mode.ts), read anew as the display changes. */
 let linearDisplay: { at: string; linear: boolean } | null = null;
+/** Whether Windows lays the see-through px of a window on the bar's display in linear light, as told by the wave. */
+export const screenLinear = () => !!linearDisplay?.linear;
 /** So does it lay the bar over `under`: not over a colour the dock paints itself, in the same window. */
 const laidLinear = (under: Under) => !!linearDisplay?.linear && (under.kind === "picture" || under.kind === "along");
 
@@ -1005,6 +1007,7 @@ function draw(time: number, dockToo: boolean) {
       under,
       pools: poolsApart() ? poolColours : null,
       linear: laidLinear(under),
+      linearScreen: screenLinear(),
       left: x,
       topEdge: y,
       light: lit ? light : null,
