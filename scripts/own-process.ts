@@ -22,9 +22,11 @@ export type Walls = "walls" | "renderer";
  * own process. `moves`: Windows' animation effects count as on (TARVE_REDUCED_MOTION=0), as Tarve
  * reads them when its window opens; with them off (GitHub's runners) Tarve skips every style
  * transition and the bar holds still. `language`: the interface's, as chosen in Settings
- * (scripts/test-appdata.ts writes it to the process's config.json), not Windows' display language.
+ * (scripts/test-appdata.ts writes it to the process's config.json), not Windows' display language;
+ * one for each variant when given as a function of it (none: Windows' display language).
  */
-export function ownProcess(file: string, options: { walls?: Walls; first?: string; variants?: string[]; timeout?: number; real?: string; moves?: boolean; language?: "pt-BR" } = {}): boolean {
+export type Language = "pt-BR" | "en-US" | "ja-JP" | "zh-CN";
+export function ownProcess(file: string, options: { walls?: Walls; first?: string; variants?: string[]; timeout?: number; real?: string; moves?: boolean; language?: Language | ((variant: string) => Language | undefined) } = {}): boolean {
   const { walls, first, variants = [""], timeout = 180_000, real, moves, language } = options;
   if (process.env.WINDOWSBAR_OWN_PROCESS === file) {
     if (walls && !(globalThis as Record<symbol, unknown>)[Symbol.for("windows-bar.no-effects")]) throw new Error(`${basename(file)} runs only behind scripts/no-effects.ts`);
@@ -38,9 +40,10 @@ export function ownProcess(file: string, options: { walls?: Walls; first?: strin
   for (const variant of variants)
     test(`${basename(file)}${variant ? ` (${variant})` : ""}, in a process of its own`, () => {
       const preload = walls ? ["--preload", "./scripts/no-effects-preload.ts"] : [];
+      const chosen = typeof language === "function" ? language(variant) : language;
       const result = Bun.spawnSync([process.execPath, "test", ...preload, `./${relative(root, file).replace(/\\/g, "/")}`], {
         cwd: root,
-        env: { ...process.env, WINDOWSBAR_OWN_PROCESS: file, WINDOWSBAR_OWN_VARIANT: variant, ...(walls ? { WINDOWSBAR_NO_EFFECTS: walls } : {}), ...(walls && first ? { WINDOWSBAR_NO_EFFECTS_FIRST: join(root, first) } : {}), ...(language ? { WINDOWSBAR_TEST_LANGUAGE: language } : {}) },
+        env: { ...process.env, WINDOWSBAR_OWN_PROCESS: file, WINDOWSBAR_OWN_VARIANT: variant, ...(walls ? { WINDOWSBAR_NO_EFFECTS: walls } : {}), ...(walls && first ? { WINDOWSBAR_NO_EFFECTS_FIRST: join(root, first) } : {}), ...(chosen ? { WINDOWSBAR_TEST_LANGUAGE: chosen } : {}) },
         stdout: "pipe",
         stderr: "pipe",
       });

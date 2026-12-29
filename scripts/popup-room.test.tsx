@@ -25,10 +25,11 @@ const user32 = dlopen("user32.dll", {
   SetWindowPos: { args: [FFIType.u64, FFIType.u64, FFIType.i32, FFIType.i32, FFIType.i32, FFIType.i32, FFIType.u32], returns: FFIType.i32 },
 }).symbols;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const wall = () => performance.timeOrigin + performance.now();
 
 type Edge = "bottom" | "top" | "left" | "right";
-/** `cloaked`: off screen as it was taken (null: that changed meanwhile, so whether it showed is unknown); `shape`: the box of the part the window's shape keeps (null: all of it, or unknown); `kind`: GetWindowRgnBox's answer as it was taken (null: the shape changed meanwhile). */
-type Capture = { t: number; rect: number[]; cloaked: boolean | null; shape: number[] | null; kind: number | null; top: number; bottom: number; left: number; right: number };
+/** `t`: when it was taken, `end` when its picture was done (PrintWindow takes tens of ms under software rendering); `cloaked`: off screen as it was taken (null: that changed meanwhile, so whether it showed is unknown); `shape`: the box of the part the window's shape keeps (null: all of it, or unknown); `kind`: GetWindowRgnBox's answer as it was taken (null: the shape changed meanwhile). */
+type Capture = { t: number; end: number; rect: number[]; cloaked: boolean | null; shape: number[] | null; kind: number | null; top: number; bottom: number; left: number; right: number };
 let m: Awaited<ReturnType<typeof loadPanels>>;
 let app: AppHandle;
 let popup: AppHandle;
@@ -202,6 +203,7 @@ async function stays(name: string, spec: import("../src/menu/panel").PanelSpec, 
   };
   const sampled = sample();
   await sleep(80);
+  const changeAt = wall();
   await change();
   const raw = await seen;
   const all = raw.filter((c) => c.cloaked === false);
@@ -214,8 +216,10 @@ async function stays(name: string, spec: import("../src/menu/panel").PanelSpec, 
   if (!after || after.bottom - after.top <= before.bottom - before.top + 20) return [{ setting, notTaller: [before, after] }];
   const side = edge === "left" || edge === "right";
   const barSide = (c: Capture) => c.rect[1]! + (edge === "bottom" ? c.bottom : c.top);
-  const resting = all.slice(0, 3).map(barSide);
+  // At rest: the pictures done before the change began.
+  const resting = all.filter((c) => c.end < changeAt).slice(0, 3).map(barSide);
   const failed: Record<string, unknown>[] = [];
+  if (!resting.length) failed.push({ setting, noPictureAtRest: all.length });
   // A page change never takes it off screen.
   if (raw.some((c) => c.cloaked === true)) failed.push({ setting, hidden: raw.filter((c) => c.cloaked === true).length });
   const moved = all.filter((c) => c.rect.join() !== rest.join());

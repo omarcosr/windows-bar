@@ -66,7 +66,7 @@ async function rest() {
   }
 }
 const box = async (id: string) => (await r.app.layoutAsync([id]))?.[id];
-const areaHeight = async () => (await box("pn-frame-area"))!.borderHeight;
+const areaHeight = async () => (await box(m.panel.panelAreaId()))!.borderHeight;
 
 function dock(edge: "top" | "bottom" | "left") {
   taskbarPrefs.edge = edge;
@@ -223,7 +223,7 @@ test.if(own)("beside a bottom dock a page that grows by itself glides with the t
   const hidden: number[] = [];
   for (let i = 0; i < 30; i++) {
     const title = (await box("grow-title"))!;
-    const area = (await box("pn-frame-area"))!;
+    const area = (await box(m.panel.panelAreaId()))!;
     ys.push(+title.y.toFixed(1));
     if (title.y < area.y - 0.5) hidden.push(i);
     await frame();

@@ -133,6 +133,8 @@ export async function loadPanels(options: { running?: boolean } = {}) {
   await mocked("../src/widgets/builtin/tray", { leftClickTrayIcon: note("leftClickTrayIcon"), rightClickTrayIcon: note("rightClickTrayIcon") });
   await mocked("../src/menu/color-picker", { pickColor: note("pickColor", Promise.resolve(null)) });
   await mocked("../src/dock/widget-menu", { openBarSettings: note("openBarSettings") });
+  // The system's uptime (the processor panel's): fixed, so a minute turning between two looks at a page changes nothing.
+  await mocked("node:os", { uptime: () => 5 * 86_400 + 3 * 3_600 });
   const hoverTip = await import("../src/menu/hover-tip");
   mock.module("../src/menu/hover-tip", () => ({ ...hoverTip, hoverTipAt: () => {} }));
   const notifications = await import("../src/services/notifications");

@@ -21,7 +21,6 @@ const variant = process.env.WINDOWSBAR_OWN_VARIANT as Variant;
 const user32 = dlopen("user32.dll", { IsWindowVisible: { args: [FFIType.u64], returns: FFIType.i32 }, GetSystemMetrics: { args: [FFIType.i32], returns: FFIType.i32 } }).symbols;
 const dwm = dlopen("dwmapi.dll", { DwmGetWindowAttribute: { args: [FFIType.u64, FFIType.u32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 } }).symbols;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
-const AREA = "pn-frame-area";
 
 const entry = (ssid: string, signal: number, connected = false): WifiEntry => ({
   ssid,
@@ -114,7 +113,10 @@ function shown() {
   dwm.DwmGetWindowAttribute(hwnd(), 14 /* DWMWA_CLOAKED */, ptr(cloaked), 4);
   return cloaked[0] === 0;
 }
-const areaHeight = () => popup.layout([AREA])?.[AREA]?.borderHeight ?? NaN;
+const areaHeight = () => {
+  const area = m.panel.panelAreaId();
+  return popup.layout([area])?.[area]?.borderHeight ?? NaN;
+};
 /** The network rows drawn now. */
 function rows() {
   const boxes = popup.layout(ROWS);

@@ -38,7 +38,7 @@ let size = "";
 self.onmessage = (e: MessageEvent<{ hwnd: number; ms: number }>) => {
   const hwnd = BigInt(e.data.hwnd);
   const r = new Int32Array(4);
-  const out: { t: number; rect: number[]; shown: boolean; alpha: number; cloaked: boolean | null; shape: number[] | null; kind: number | null; top: number; bottom: number; left: number; right: number }[] = [];
+  const out: { t: number; end: number; rect: number[]; shown: boolean; alpha: number; cloaked: boolean | null; shape: number[] | null; kind: number | null; top: number; bottom: number; left: number; right: number }[] = [];
   const kept = new Int32Array(4);
   const [key, alpha, flags] = [new Uint32Array(1), new Uint8Array(1), new Uint32Array(1)];
   const opacity = () => ((BigInt(user32.GetWindowLongPtrW(hwnd, -20 /* GWL_EXSTYLE */)) & 0x80000n) !== 0n && user32.GetLayeredWindowAttributes(hwnd, ptr(key), ptr(alpha), ptr(flags)) && flags[0]! & 2 ? alpha[0]! / 255 : 1);
@@ -68,6 +68,7 @@ self.onmessage = (e: MessageEvent<{ hwnd: number; ms: number }>) => {
     const was = cloaked();
     const shaped = region();
     user32.PrintWindow(hwnd, dc, 2 /* PW_RENDERFULLCONTENT */);
+    const end = now();
     const off = was === cloaked() ? was : null;
     const kind = shaped === region() ? Number(shaped.split(":")[0]) : null;
     const shape = kind !== null && kind > 1 /* SIMPLEREGION, COMPLEXREGION */ ? [...kept] : null;
@@ -81,7 +82,7 @@ self.onmessage = (e: MessageEvent<{ hwnd: number; ms: number }>) => {
         if (x > right) right = x;
       }
     }
-    out.push({ t, rect: [...r], shown: !!user32.IsWindowVisible(hwnd), alpha: opacity(), cloaked: off, shape, kind, top, bottom, left, right });
+    out.push({ t, end, rect: [...r], shown: !!user32.IsWindowVisible(hwnd), alpha: opacity(), cloaked: off, shape, kind, top, bottom, left, right });
   }
   self.postMessage(out);
 };

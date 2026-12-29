@@ -155,7 +155,7 @@ type Frame = { t: number; page: string; area: number; lead?: number };
 function frames(lead: string) {
   const out: Frame[] = [];
   let on = true;
-  const area = "pn-frame-area";
+  const area = m.panel.panelAreaId();
   let last = -Infinity;
   const tick = (t: number) => {
     if (on) popup.requestAnimationFrame(tick);

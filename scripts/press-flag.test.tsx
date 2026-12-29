@@ -90,6 +90,8 @@ test.if(own)("every control of every page, pressed where the press that changed 
         // As the clock's click opens Home (toggleHome): its first page known, the calendar's way back is a page back.
         if (walk.id === "home") m.homeHarness.state.start = walk.first as "home" | "calendar";
         m.panel.previewPanel(coverPage(m.panel, m.specs[walk.id]), 1250, { page: walk.first });
+        // The last opening's pages go first: the Wi-Fi page's going resets what is picked.
+        await drawn();
         walk.setup?.();
         for (const page of walk.path.slice(0, depth)) m.panel.showPage(page);
         await drawn();
@@ -254,6 +256,8 @@ test.if(own)("Wi-Fi: clicks repeated on a network's row, which opens it and slid
   for (const gap of [50, 1200]) {
     send({ action: "move", ...FAR });
     m.panel.previewPanel(m.specs.quick, 1250);
+    // The last opening's pages go first: the Wi-Fi page's going resets what is picked.
+    await drawn();
     m.panel.showPage("wifi");
     m.quick.picked = "Casa 5G";
     await drawn();

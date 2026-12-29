@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import * as tarve from "@tarve/core";
 import { Column, Row, View, Window, createTestRenderer, store, type TestRenderer } from "@tarve/core";
 import type { NodeSnapshot } from "@tarve/core/protocol";
-import { ownProcess } from "./own-process";
+import { ownProcess, type Language } from "./own-process";
 import { DAY, json, liveFeed, wave } from "./sample-feeds";
 
 /**
@@ -19,18 +19,25 @@ import { DAY, json, liveFeed, wave } from "./sample-feeds";
  * icons, no sensor; signed-in services answering nothing), "loading" (their answers never come) and
  * "error" (they fail). The gallery's row of previews is checked with "live".
  *
- * The clocks follow this PC's regional format there; three more processes (live) hold the clock at
- * a set minute in a region's own format, whatever this PC's: a 12-hour time with its day period after
- * it ("12:59 AM") and before it ("오후 12:59"), and a 24-hour one ("23:59"). In the column every tile
- * that draws a time draws a 12-hour one at 40 px with its day period on a line of its own, and a
- * 24-hour one whole on one line.
+ * The clocks follow this PC's regional format there, and its interface language. More processes
+ * (live) hold the clock at a set minute in a region's own format, whatever this PC's: a 12-hour time
+ * with its day period after it ("12:59 AM") and before it ("오후 12:59"), and a 24-hour one ("23:59",
+ * another city's "tomorrow"), each in every interface language; there the tiles that draw a time are
+ * judged. In the column each draws a 12-hour time at 40 px with its day period on a line of its own,
+ * and a 24-hour one whole on one line.
  */
 const STATES = ["live", "empty", "loading", "error"] as const;
 type State = (typeof STATES)[number];
 const CLOCKS = { "12h": { locale: "en-US", hour: 0 }, "12h-first": { locale: "ko-KR", hour: 12 }, "24h": { locale: "en-GB", hour: 23 } } as const;
-const own = ownProcess(import.meta.path, { walls: "renderer", variants: [...STATES, ...Object.keys(CLOCKS)], timeout: 600_000 });
+const LANGUAGES: Language[] = ["pt-BR", "en-US", "ja-JP", "zh-CN"];
+const own = ownProcess(import.meta.path, {
+  walls: "renderer",
+  variants: [...STATES, ...Object.keys(CLOCKS).flatMap((c) => LANGUAGES.map((l) => `${c} ${l}`))],
+  language: (v) => LANGUAGES.find((l) => v.endsWith(` ${l}`)),
+  timeout: 600_000,
+});
 const variant = process.env.WINDOWSBAR_OWN_VARIANT || "live";
-const clock = CLOCKS[variant as keyof typeof CLOCKS] as (typeof CLOCKS)[keyof typeof CLOCKS] | undefined;
+const clock = CLOCKS[variant.split(" ")[0] as keyof typeof CLOCKS] as (typeof CLOCKS)[keyof typeof CLOCKS] | undefined;
 const state = (clock ? "live" : variant) as State;
 /** The tiles that draw a time in the column: the clocks', and the sun's sunrise or sunset. */
 const TIMES = ["tray-clock", "clocks-clock", "clock-weather", "clocks-world-time", "weather-media-sun"];
@@ -286,7 +293,8 @@ async function problems(vertical: boolean, height: number) {
   const where = `${variant}${view.form === "gallery" ? " gallery" : ""} ${vertical ? "column" : "row"} ${height}`;
   if (process.env.FIT_DEBUG) for (const [id, n] of shown) if (n.cell === process.env.FIT_DEBUG) console.log(where, n.kind, id, n.x, n.y, n.width, n.height, natural.get(id)?.width, JSON.stringify(n.text));
   const out: string[] = [];
-  const texts = [...shown.values()].filter((n) => n.kind === "text" && n.text.trim() && !n.text.startsWith(HIDDEN));
+  // A held clock is judged on the tiles that draw a time; every tile is, as this PC has it, in the states.
+  const texts = [...shown.values()].filter((n) => n.kind === "text" && n.text.trim() && !n.text.startsWith(HIDDEN) && (!clock || TIMES.includes(n.cell)));
   for (const t of texts) {
     const free = natural.get(t.id);
     const ellipsized = pass.ellipsis.has(t.text) && !(vertical && /\d/.test(t.text));
@@ -302,7 +310,7 @@ async function problems(vertical: boolean, height: number) {
     for (let j = i + 1; j < words.length; j++)
       if (words[i]!.cell === words[j]!.cell && crosses(words[i]!, words[j]!)) out.push(`${where} ${words[i]!.cell}: "${words[i]!.text}" overlaps "${words[j]!.text}"`);
   // A value to show is there once the readings are: while loading, failing or empty the tile may show none.
-  if (vertical && state === "live")
+  if (vertical && state === "live" && !clock)
     for (const d of defs) {
       // Clocks and calendars: the time or the day is the tile (the calendar's icon is the day's page).
       if (NO_VALUE.has(d.type) || d.sideForm === "full" || d.type.startsWith("clocks-") || d.type === "clock-weather" || d.type === "online-calendar") continue;

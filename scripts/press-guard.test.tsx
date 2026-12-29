@@ -144,10 +144,10 @@ let runs = 0;
  * pointer stirred within the place) reach no destructive action nor page. Then, opened again and led
  * on, the pointer off the point and onto one of `dangers` (the one under the point if any): one click acts.
  */
-async function repeated(setting: string, lead: string, open: () => void, dangers: string[]) {
+async function repeated(setting: string, lead: string, open: () => Promise<void> | void, dangers: string[]) {
   const reach = async () => {
     send({ action: "move", ...FAR });
-    open();
+    await open();
     await drawn();
     // Rows that slide come to rest before the user aims at one.
     if ((await r.inspect()).activeMotions) await wait(1000), await drawn();
@@ -266,7 +266,14 @@ test.if(own)("Quick Settings: clicks repeated where the power button, Restart, S
   }
   await apply(DEFAULT, { quick: {} });
   for (room of [1300, 380]) {
-    await repeated(`room ${room}`, "qs-forget", () => (m.panel.previewPanel(m.specs.quick, room), (m.quick.picked = "Casa 2.4G"), m.panel.showPage("wifi")), ["qs-forget-confirm"]);
+    const wifi = async () => {
+      m.panel.previewPanel(m.specs.quick, room);
+      // The last opening's pages go first: the Wi-Fi page's going resets what is picked.
+      await drawn();
+      m.quick.picked = "Casa 2.4G";
+      m.panel.showPage("wifi");
+    };
+    await repeated(`room ${room}`, "qs-forget", wifi, ["qs-forget-confirm"]);
     expected++;
   }
   m.quick.picked = "";

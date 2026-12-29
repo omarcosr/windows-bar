@@ -51,9 +51,12 @@ const coverable = (spec: PanelSpec) => coverPage(m.panel, spec);
 /** Every page of the four panels as the user reaches it (a path from its first page), with what it shows set up. */
 let WALKS: PanelWalk[] = [];
 
+/** A node's id without its surface's opening (panel.tsx openedId): the same node in every opening. */
+const unopened = (id: string) => id.replace(/^pn-frame-\d+-/, "pn-frame-");
+
 /** The surface's nodes as the user sees them (their ids and texts), its page and depth, and what reached a service. */
 async function state() {
-  const nodes = (await r.inspect()).nodes.map((n) => `${n.id} ${JSON.stringify(n.text)}`);
+  const nodes = (await r.inspect()).nodes.map((n) => `${unopened(n.id)} ${JSON.stringify(n.text)}`);
   return { page: m.panel.panelPage(), depth: m.panel.panelDepth(), nodes, acted: [...acted], errors: [...errors] };
 }
 
@@ -61,7 +64,7 @@ type Targets = { points: Point[]; pressables: string[]; nodes: string[] };
 
 /**
  * What a user can press, touch or type into (by where it is) and what assistive technology can act on
- * (by id, but those of `skip`): every control drawn, the page's and those of the pages under it.
+ * (by id, but those of `skip`, without their opening): every control drawn, the page's and those of the pages under it.
  */
 async function controls(skip = new Set<string>()): Promise<Targets> {
   const nodes = (await r.inspect()).nodes;
@@ -70,7 +73,7 @@ async function controls(skip = new Set<string>()): Promise<Targets> {
     if ((n.kind !== "pressable" && n.kind !== "input") || !n.width || !n.height || n.y + n.height / 2 >= 1100) continue;
     points.set(`${Math.round(n.x + n.width / 2)},${Math.round(n.y + n.height / 2)}`, { x: n.x + n.width / 2, y: n.y + n.height / 2 });
   }
-  const ids = nodes.filter((n) => !skip.has(n.id));
+  const ids = nodes.filter((n) => !skip.has(unopened(n.id)));
   return { points: [...points.values()], pressables: ids.filter((n) => n.kind === "pressable").map((n) => n.id), nodes: ids.map((n) => n.id) };
 }
 
@@ -106,6 +109,8 @@ function input(t: Targets) {
 async function leave(walk: (typeof WALKS)[number], depth: number, how: "back" | "cover", quiet = false) {
   const reach = async (depth: number) => {
     m.panel.previewPanel(coverable(m.specs[walk.id]), 1100, { page: walk.first });
+    // The last opening's pages go first: the Wi-Fi page's going resets what is picked.
+    await settle();
     walk.setup?.();
     for (const page of walk.path.slice(0, depth)) m.panel.showPage(page);
     await settle();
@@ -114,7 +119,7 @@ async function leave(walk: (typeof WALKS)[number], depth: number, how: "back" | 
   const under = new Set<string>();
   if (how === "back" && !quiet) {
     await reach(depth - 1);
-    for (const n of (await r.inspect()).nodes) under.add(n.id);
+    for (const n of (await r.inspect()).nodes) under.add(unopened(n.id));
   }
   await reach(depth);
   acted.length = 0;
@@ -293,9 +298,10 @@ test.if(own)("a press on what the page now shown shows counts during its slide: 
     m.panel.backPage();
     await wait(ms);
     // Where the date is drawn now, mid-slide: the second click of a double click by the system's clock.
-    const boxes = (await r.app.layoutAsync(["hp-date", "pn-frame-area"]))!;
+    const areaId = m.panel.panelAreaId();
+    const boxes = (await r.app.layoutAsync(["hp-date", areaId]))!;
     const b = boxes["hp-date"]!;
-    const area = boxes["pn-frame-area"]!;
+    const area = boxes[areaId]!;
     const at = { x: b.x + b.borderWidth / 2, y: b.y + b.borderHeight / 2 };
     // The page that came back lies where it rests; the area's edge, still moving, may not show the date yet.
     const shown = at.y > area.y && at.y < area.y + area.borderHeight;

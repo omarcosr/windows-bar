@@ -21,7 +21,6 @@ const user32 = dlopen("user32.dll", {
 }).symbols;
 const dwm = dlopen("dwmapi.dll", { DwmGetWindowAttribute: { args: [FFIType.u64, FFIType.u32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 } }).symbols;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
-const AREA = "pn-frame-area";
 /** How long the test's brightness device takes to answer: well past a panel's first frame (~30 ms after the click). */
 const BRIGHTNESS_MS = 150;
 
@@ -192,7 +191,10 @@ function shown() {
   dwm.DwmGetWindowAttribute(hwnd(), 14 /* DWMWA_CLOAKED */, ptr(cloaked), 4);
   return cloaked[0] === 0;
 }
-const areaHeight = () => popup.layout([AREA])?.[AREA]?.borderHeight ?? NaN;
+const areaHeight = () => {
+  const area = m.panel.panelAreaId();
+  return popup.layout([area])?.[area]?.borderHeight ?? NaN;
+};
 
 type Frame = { t: number; shown: boolean; area: number };
 /** Every frame the popup draws from now on: whether it is on screen, and the page area's height. */
