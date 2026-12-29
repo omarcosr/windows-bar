@@ -315,6 +315,8 @@ if (mainBar) {
     quit();
   });
   primary?.onSecondInstance(({ args }) => {
+    // A bar whose pack failed as it started runs the exe's own code, which may be older than the bars and come here.
+    if (args.includes("--bar")) return;
     if (args.includes("--quit")) quit();
     else if (closing) relaunchArgs ??= args;
     else if (args.includes("--settings")) openSettings();

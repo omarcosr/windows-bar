@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
+import { launchEnv } from "./bar";
 
 /** Starts a hidden process without keeping the dock alive. */
 export function run(args: readonly string[]): void {
   if (!args.length) throw new Error("Missing executable");
-  const child = spawn(args[0]!, args.slice(1), { windowsHide: true, detached: true, stdio: "ignore" });
+  const child = spawn(args[0]!, args.slice(1), { windowsHide: true, detached: true, stdio: "ignore", env: launchEnv() });
   child.on("error", (error) => console.error("[process]", error));
   child.unref();
 }
@@ -17,7 +18,7 @@ export function ownCommand(): string[] {
 /** Runs a console program with no console window and returns its stdout. */
 export async function output(args: readonly string[]): Promise<{ code: number; stdout: string }> {
     if (!args.length) throw new Error("Missing executable");
-    const child = spawn(args[0]!, args.slice(1), { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn(args[0]!, args.slice(1), { windowsHide: true, stdio: ["ignore", "pipe", "ignore"], env: launchEnv() });
     const chunks: Uint8Array[] = [];
     child.stdout!.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
     const code = await new Promise<number>((resolve, reject) => {

@@ -20,6 +20,19 @@ export const barDisplay: BarDisplay | null = origin ? { x: Number(origin[1]), y:
 
 export const mainBar = barDisplay === null;
 
+/**
+ * Where Tarve boots a bar's pack from: the main bar, running from a pack, starts each bar from a copy of
+ * it of that bar's own (bar-processes.ts). Only that bar's Tarve is to read it (bar-channel.ts).
+ */
+export const PACK_FOLDER = "TARVE_PACK_DIRECTORY";
+
+/** The environment of a program this process starts: a bar's PACK_FOLDER stays with it. */
+export function launchEnv(): NodeJS.ProcessEnv {
+  if (mainBar || process.env[PACK_FOLDER] === undefined) return process.env;
+  const { [PACK_FOLDER]: _, ...env } = process.env;
+  return env;
+}
+
 /** This bar's display among `screens`: undefined while it is unplugged. */
 export function barScreen<S extends BarDisplay & { primary: boolean }>(screens: readonly S[]): S | undefined {
   return barDisplay ? screens.find((s) => s.x === barDisplay.x && s.y === barDisplay.y) : screens.find((s) => s.primary);

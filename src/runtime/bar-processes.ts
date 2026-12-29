@@ -1,7 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { toRaw } from "@tarve/core";
 import { config, mergeBarConfig, onConfigSaved, saveConfig, secondaryDefaults } from "../config";
-import type { BarDisplay, FromMain, ToMain } from "./bar";
+import { PACK_FOLDER, type BarDisplay, type FromMain, type ToMain } from "./bar";
 import { MARK, lines } from "./bar-channel";
 import { ownCommand } from "./proc";
 
@@ -63,6 +65,8 @@ interface Bar {
   seq: number;
   killTimer?: ReturnType<typeof setTimeout>;
   ended: Promise<void>;
+  /** The folder of its copy of this process's pack (packCopy), removed once it has ended. */
+  folder?: string;
 }
 
 const bars = new Map<string, Bar>();
@@ -181,6 +185,48 @@ function receive(bar: Bar, text: string) {
   emit(messageListeners, message, bar.display);
 }
 
+/** What Tarve publishes of the pack this process runs from (pack-host.js bootPack). */
+interface PackHost {
+  directory: string;
+  active?: string;
+}
+let copiesCleared = false;
+
+function removeFolder(folder: string) {
+  try {
+    rmSync(folder, { recursive: true, force: true });
+  } catch {
+    // Still held: it goes with the others at the next start (packCopy).
+  }
+}
+
+/**
+ * With this process running from a pack: a new folder holding a copy of that pack alone, for a bar's
+ * Tarve to boot from (PACK_FOLDER). Tarve marks a pack in its folder as starting while it starts it
+ * (3 s, or until an exit with 0) and rejects one it finds so marked: a process killed or crashing then
+ * leaves the mark, and one starting meanwhile from the same folder rejects, deletes and marks the pack.
+ */
+function packCopy(): string | undefined {
+  const host = (globalThis as Record<symbol, PackHost | undefined>)[Symbol.for("tarve.packHost")];
+  if (!host?.active) return undefined;
+  const root = join(dirname(host.directory), "bars");
+  if (!copiesCleared) {
+    copiesCleared = true;
+    // Left by bars of an earlier main bar that ended first.
+    removeFolder(root);
+  }
+  mkdirSync(root, { recursive: true });
+  const folder = mkdtempSync(join(root, "bar-"));
+  const pack = `${host.active}.tarve`;
+  try {
+    copyFileSync(join(host.directory, pack), join(folder, pack));
+  } catch (error) {
+    removeFolder(folder);
+    throw error;
+  }
+  return folder;
+}
+
 function startBar(display: BarDisplay) {
   // Filled here, not as a bar draws it: the first bar gets it with its first configuration.
   if (config.secondaryWidgets === null) {
@@ -191,13 +237,17 @@ function startBar(display: BarDisplay) {
   const [exe, ...args] = options?.command ?? ownCommand();
   const dev = /\\bun(\.exe)?$/i.test(process.execPath);
   let child: ChildProcess;
+  let folder: string | undefined;
   try {
-    child = spawn(exe!, [...args, "--bar", key], { stdio: ["pipe", "pipe", dev ? "inherit" : "ignore"], windowsHide: true });
+    folder = packCopy();
+    const env = folder === undefined ? undefined : { ...process.env, [PACK_FOLDER]: folder };
+    child = spawn(exe!, [...args, "--bar", key], { stdio: ["pipe", "pipe", dev ? "inherit" : "ignore"], windowsHide: true, env });
   } catch (error) {
+    if (folder !== undefined) removeFolder(folder);
     return failed(key, Date.now(), String(error));
   }
   let settled: () => void = () => {};
-  const bar: Bar = { key, display, child, started: Date.now(), asked: false, exited: false, placed: false, window: 0, seq: 0, ended: new Promise((resolve) => (settled = resolve)) };
+  const bar: Bar = { key, display, child, started: Date.now(), asked: false, exited: false, placed: false, window: 0, seq: 0, ended: new Promise((resolve) => (settled = resolve)), folder };
   bars.set(key, bar);
   let done = false;
   const end = (code: string) => {
@@ -234,6 +284,7 @@ function endBar(bar: Bar) {
 
 function ended(bar: Bar, code: string) {
   bar.exited = true;
+  if (bar.folder !== undefined) removeFolder(bar.folder);
   clearTimeout(bar.killTimer);
   if (bars.get(bar.key) === bar) bars.delete(bar.key);
   if (bar.placed) {

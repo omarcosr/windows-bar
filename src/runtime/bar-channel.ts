@@ -1,8 +1,11 @@
 import { dlopen } from "../native/ffi";
 import { exitApp } from "../services/exit";
-import { mainBar, type FromMain, type ToMain } from "./bar";
+import { mainBar, PACK_FOLDER, type FromMain, type ToMain } from "./bar";
 
 const user32 = dlopen("user32.dll", { AllowSetForegroundWindow: { args: ["u32"], returns: "i32" } });
+
+/** Tarve confirms the pack it booted this long after its start (pack-host.js CONFIRM_MS); until then a failure starts the process again. */
+const PACK_CONFIRM_MS = 3000;
 
 /**
  * The bars' private channel. A bar that is not the main one is a child process of the main one
@@ -100,4 +103,10 @@ if (!mainBar) {
   process.stdin.on("error", gone);
   // The main one gone, its end of the output is closed: what is still written is lost.
   process.stdout.on("error", () => {});
+  if (process.env[PACK_FOLDER] !== undefined) {
+    // What ShellExecute and CreateProcess start gets the native environment, what child_process starts process.env (launchEnv until then).
+    dlopen("kernel32.dll", { SetEnvironmentVariableW: { args: ["ptr", "ptr"], returns: "i32" } }).symbols.SetEnvironmentVariableW(Buffer.from(`${PACK_FOLDER}\0`, "utf16le"), null);
+    // Tarve starts a bar that fails before it confirmed its pack again with process.env (pack-host.js restart()): that one boots from this copy too, not from the main one's pack.
+    setTimeout(() => delete process.env[PACK_FOLDER], PACK_CONFIRM_MS).unref?.();
+  }
 }
