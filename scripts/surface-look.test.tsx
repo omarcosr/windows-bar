@@ -14,7 +14,7 @@ import { ownProcess } from "./own-process";
  * is open. A surface on-screen.ts registers that this file has no way to open fails it.
  */
 // Behind scripts/no-effects.ts: it opens every surface of the bar, widgets' charts and calendar among them.
-const own = ownProcess(import.meta.path, { walls: "renderer", first: "scripts/surface-look-first.ts" });
+const own = ownProcess(import.meta.path, { walls: "renderer", first: "scripts/surface-look-first.ts", moves: true });
 
 /** An own opacity ("transparency" stored: a look of this build, options.ts upgradeLook), without motion. */
 const OWN = { transparency: "custom", animation: "none" };

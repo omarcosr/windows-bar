@@ -14,7 +14,7 @@ import { acted, errors, loadPanels } from "./panel-harness";
  * Esc, and the same point clicked again 0 to 200 ms after Esc's release opens the page again; the
  * page going away takes nothing meanwhile. Every service is the test's own (panel-harness).
  */
-const own = ownProcess(import.meta.path);
+const own = ownProcess(import.meta.path, { moves: true });
 const user32 = dlopen("user32.dll", {
   PostMessageW: { args: [FFIType.u64, FFIType.u32, FFIType.u64, FFIType.i64], returns: FFIType.i32 },
   GetSystemMetrics: { args: [FFIType.i32], returns: FFIType.i32 },

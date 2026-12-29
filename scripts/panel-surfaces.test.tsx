@@ -10,7 +10,7 @@ import { ownProcess } from "./own-process";
  * panels as they move.
  */
 // Behind scripts/no-effects.ts: it draws the settings' Panels page.
-const own = ownProcess(import.meta.path, { walls: "renderer" });
+const own = ownProcess(import.meta.path, { walls: "renderer", moves: true });
 
 const errors: string[] = [];
 /** The tips asked for (menu/hover-tip.tsx hoverTipAt), by node id. */

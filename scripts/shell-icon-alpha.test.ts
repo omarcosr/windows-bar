@@ -4,6 +4,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as core from "../src/native/shell-core";
+import { ownProcess } from "./own-process";
+
+// The shell keeps the first drawing of an icon it had not drawn yet in the process that drew it, and
+// lays a copy in its icon cache, a step of rounding apart here and there, which every other process
+// draws from. The bar's reads, compared with the shell's in processes of their own, run in a process
+// of their own too, where no other test file drew an icon first.
+const own = ownProcess(import.meta.path);
 
 /** The shell's own icon for `path` at `size` px through IShellItemImageFactory, read by .NET as RGBA hex. */
 function shellReference(path: string, size: number): string {
@@ -42,7 +49,7 @@ const shellIconPixels = (path: string, size: number) => {
 };
 
 // 24 px: 100 % scale; 30 px: 125 %, a size between the icon's own frames.
-test.each([24, 30])("an app icon at %i px is the shell's own rendering at that size", (size) => {
+test.if(own).each([24, 30])("an app icon at %i px is the shell's own rendering at that size", (size) => {
   const path = `${process.env.SystemRoot}\\System32\\notepad.exe`;
   const reference = shellReference(path, size);
   expect(reference.length).toBe(size * size * 8);
@@ -52,11 +59,13 @@ test.each([24, 30])("an app icon at %i px is the shell's own rendering at that s
 }, 60_000);
 
 // 20 px: a jump list's 16 px icon at 125 %.
-test("a document that no longer exists gets the icon the shell draws for its file type", () => {
+test.if(own)("a document that no longer exists gets the icon the shell draws for its file type", () => {
   const dir = mkdtempSync(join(tmpdir(), "shell-icon-missing-"));
   try {
     const present = join(dir, "present.json");
     writeFileSync(present, "{}");
+    // Drawn first apart, as on a machine that never drew it (GitHub's runner): what follows is the cache's.
+    shellReference(present, 20);
     const reference = shellReference(present, 20);
     expect(reference.length).toBe(20 * 20 * 8);
     const pixels = shellIconPixels(join(dir, "gone", "package.json"), 20);

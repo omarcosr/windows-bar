@@ -262,6 +262,9 @@ test("the crest's width, speed and motion are as set", () => {
 
 test("once the crest stands still nothing runs, also after the app's colour changed and the bar no longer paints it; the light of the app in front comes onto it with its plate and goes with it", () => {
   const appData = mkdtempSync(join(tmpdir(), "windowsbar-wave-window-"));
+  // A dark bar, as chosen in Settings, whatever Windows' mode: the light raises its red over a dark ground.
+  mkdirSync(join(appData, "windows-bar"));
+  writeFileSync(join(appData, "windows-bar", "config.json"), JSON.stringify({ version: 3, colorMode: "dark" }));
   // The crest's window and the dock's are made up: nothing is shown, nothing of the bar's touched.
   const code = `
     import { mock } from "bun:test";

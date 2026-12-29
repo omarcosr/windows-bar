@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as tarve from "@tarve/core";
 import * as ffi from "../src/native/ffi";
+import { buildWatchdog } from "./build-watchdog";
 
 // A bar that is not the main one (--bar -1920,200): the display left of the primary one and lower,
 // at negative coordinates. Stand-in windows only: no window has these handles.
@@ -85,6 +86,8 @@ mock.module("../src/runtime/bar", () => ({
   mainBar: false,
   barScreen: <S extends { x: number; y: number; primary: boolean }>(screens: readonly S[]) => screens.find((s) => s.x === barDisplay.x && s.y === barDisplay.y),
 }));
+// The dock embeds the watchdog's exe, which a clean checkout has not built yet; the watchdog is faked here.
+buildWatchdog(true);
 const realWatchdog = { ...(await import("../src/native/watchdog")) };
 mock.module("../src/native/watchdog", () => ({
   ...realWatchdog,

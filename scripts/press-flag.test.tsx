@@ -14,7 +14,8 @@ import { LEFT, acted, answer, assistive, bridge, coverPage, errors, loadPanels, 
  * assistive technology act as ever, and a double click on Home's date opens the calendar without
  * picking a day. Every service is the test's own.
  */
-const own = ownProcess(import.meta.path);
+// In Portuguese, whose Wi-Fi buttons are wide enough that a network's Forget slides under the middle of its row.
+const own = ownProcess(import.meta.path, { language: "pt-BR" });
 
 let m: Awaited<ReturnType<typeof loadPanels>>;
 let r: TestRenderer;

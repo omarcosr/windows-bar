@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as tarve from "@tarve/core";
 import * as ffi from "../src/native/ffi";
+import { buildWatchdog } from "./build-watchdog";
 
 // The main bar (no --bar argument) hiding Windows' taskbars on the displays other bars lie on
 // (DockWindow.setDisplayBar), on stand-in windows: no window has these handles, so a call that got
@@ -101,6 +102,8 @@ mock.module("@tarve/core", () => ({
 }));
 /** What the dock told the watchdog: the taskbar hidden, the other displays' taskbars hidden, the bars' windows. */
 const keeper = { secondaries: false, bars: [] as number[], restored: 0 };
+// The dock embeds the watchdog's exe, which a clean checkout has not built yet; the watchdog is faked here.
+buildWatchdog(true);
 const realWatchdog = { ...(await import("../src/native/watchdog")) };
 mock.module("../src/native/watchdog", () => ({
   ...realWatchdog,

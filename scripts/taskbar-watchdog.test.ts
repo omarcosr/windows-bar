@@ -33,6 +33,12 @@ const u = dlopen("user32.dll", {
   IsWindowVisible: { args: ["u64"], returns: "i32" },
   SendMessageTimeoutW: { args: ["u64", "u32", "u64", "i64", "u32", "u32", "ptr"], returns: "i64" },
 }).symbols;
+const a = dlopen("advapi32.dll", {
+  OpenProcessToken: { args: ["i64", "u32", "ptr"], returns: "i32" },
+  GetTokenInformation: { args: ["u64", "i32", "ptr", "u32", "ptr"], returns: "i32" },
+  LookupPrivilegeValueW: { args: ["ptr", "ptr", "ptr"], returns: "i32" },
+  AdjustTokenPrivileges: { args: ["u64", "i32", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
+}).symbols;
 
 type Handle = NonNullable<ReturnType<typeof k.OpenProcess>>;
 
@@ -44,8 +50,8 @@ function image(process: Handle): string | null {
   return String.fromCharCode(...name.subarray(0, size[0]));
 }
 
-/** Whether Explorer's taskbar runs in this session (not in Session 0), found as the launcher finds it. */
-function explorerTaskbar(): boolean {
+/** The process of Explorer's taskbar in this session (not in Session 0), found as the launcher finds it; 0 without one. */
+function explorerTaskbar(): number {
   const tray = Buffer.from("Shell_TrayWnd\0", "utf16le");
   for (let window = u.FindWindowExW(null, null, tray, null); window; window = u.FindWindowExW(null, window, tray, null)) {
     const pid = new Uint32Array(1);
@@ -54,9 +60,49 @@ function explorerTaskbar(): boolean {
     if (!process) continue;
     const name = image(process);
     k.CloseHandle(process);
-    if (name?.toLowerCase().endsWith("\\explorer.exe")) return true;
+    if (name?.toLowerCase().endsWith("\\explorer.exe")) return pid[0]!;
   }
-  return false;
+  return 0;
+}
+
+/** Whether process `pid`'s token is elevated (TokenElevation): 1 or 0. */
+function elevated(pid: number): number {
+  const process = open(pid, 0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */);
+  const token = new BigUint64Array(1);
+  const elevation = new Uint32Array(1);
+  if (a.OpenProcessToken(BigInt(process as unknown as number), 0x8 /* TOKEN_QUERY */, ptr(token))) {
+    a.GetTokenInformation(token[0]!, 20 /* TokenElevation */, ptr(elevation), 4, ptr(new Uint32Array(1)));
+    k.CloseHandle(Number(token[0]) as never);
+  }
+  k.CloseHandle(process);
+  return elevation[0]!;
+}
+
+/**
+ * `check`, run with this process's debug privilege laid aside, then as it was. An elevated
+ * administrator's PowerShell turns it on (its .NET does), and a step of GitHub's runners runs as one
+ * under pwsh: so enabled, it opens any process whatever its DACL, which Explorer's token, the
+ * watchdog's, does not.
+ */
+function withoutDebugPrivilege<T>(check: () => T): T {
+  const token = new BigUint64Array(1);
+  if (!a.OpenProcessToken(-1n, 0x28 /* TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY */, ptr(token))) throw new Error("OpenProcessToken failed");
+  // TOKEN_PRIVILEGES with one LUID_AND_ATTRIBUTES: the count, the LUID, its attributes (0: disabled).
+  const off = new Uint32Array(4);
+  off[0] = 1;
+  if (!a.LookupPrivilegeValueW(null, ptr(Buffer.from("SeDebugPrivilege\0", "utf16le")), ptr(off, 4))) throw new Error("LookupPrivilegeValueW failed");
+  // What it changed (nothing where the privilege is not held, or not enabled).
+  const before = new Uint32Array(4);
+  try {
+    if (!a.AdjustTokenPrivileges(token[0]!, 0, ptr(off), off.byteLength, ptr(before), ptr(new Uint32Array(1)))) throw new Error("AdjustTokenPrivileges failed");
+    try {
+      return check();
+    } finally {
+      if (before[0]) a.AdjustTokenPrivileges(token[0]!, 0, ptr(before), before.byteLength, null, null);
+    }
+  } finally {
+    k.CloseHandle(Number(token[0]) as never);
+  }
 }
 
 // The watchdog starts as a child of Explorer's taskbar process: without it there is none to start.
@@ -688,14 +734,16 @@ withTaskbar("it starts a dock that crashed after its time again, once, as the us
   end(standIn.process, 0xc000_0005 /* access violation */);
   expect(exitCode(watching, 3000)).toBe(0);
   const [relaunch] = await relaunched(exe, 5000);
-  // Its exe alone, from its folder, with the user's environment rather than the dock's, not elevated.
+  // Its exe alone, from its folder, with the user's environment rather than the dock's, and Explorer's
+  // token, not an elevated dock's: elevated only where Explorer is (an administrator without a split
+  // token, as on GitHub's runners).
   expect({ ...relaunch!, cwd: relaunch!.cwd.toLowerCase() }).toEqual({
     pid: expect.any(Number),
     args: [],
     cwd: dirname(exe).toLowerCase(),
     marker: null,
     user: process.env.USERNAME ?? null,
-    elevated: 0,
+    elevated: elevated(explorerTaskbar()),
   });
   // It outlives the watchdog, outside the dock's job.
   const again = open(relaunch!.pid);
@@ -793,7 +841,7 @@ withTaskbar("no start again after an exit, a kill, a crash before its time, whil
 // Stands in for an elevated dock, which a watchdog with Explorer's token cannot open either.
 withTaskbar("it watches a dock that it may not open itself", async () => {
   const { dock, watching } = await watched(snapshot(), { deny: true });
-  expect(k.OpenProcess(0x0010_1000 /* SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION */, 0, dock.pid)).toBeNull();
+  expect(withoutDebugPrivilege(() => k.OpenProcess(0x0010_1000 /* SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION */, 0, dock.pid))).toBeNull();
   expect(exitCode(watching, 300)).toBeNull();
   dock.kill();
   expect(exitCode(watching, 3000)).toBe(0);

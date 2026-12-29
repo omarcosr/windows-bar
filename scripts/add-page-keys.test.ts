@@ -14,8 +14,9 @@ type NodeSnapshot = Snapshot["nodes"][number];
  * category, and no card in view is left without its preview (the page draws previews only for the
  * rows in view, and a scroll that focus makes reports no onScroll).
  */
-// Behind scripts/no-effects.ts: the settings' Add page mounts every widget's preview.
-const own = ownProcess(import.meta.path, { walls: "renderer" });
+// Behind scripts/no-effects.ts: the settings' Add page mounts every widget's preview. In Portuguese,
+// which its searches are words of, whatever Windows' display language.
+const own = ownProcess(import.meta.path, { walls: "renderer", language: "pt-BR" });
 let r: TestRenderer;
 let appData = "";
 let types: string[] = [];

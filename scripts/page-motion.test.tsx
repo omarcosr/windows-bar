@@ -15,7 +15,7 @@ import { assistive, bridge, errors, loadPanels, readPng } from "./panel-harness"
  * glides with the moving edge; with reduced motion a page change is immediate. The surface keeps its
  * window's side by the bar, as the popup does (PanelWindow).
  */
-const own = ownProcess(import.meta.path);
+const own = ownProcess(import.meta.path, { moves: true });
 
 let m: Awaited<ReturnType<typeof loadPanels>>;
 let r: TestRenderer;

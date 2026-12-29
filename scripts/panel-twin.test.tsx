@@ -14,7 +14,7 @@ import type { Sample, Shot, WindowState } from "./panel-twin-worker";
  * service is the test's own (panel-harness); no real mouse: keys are posted to the windows, and what
  * Windows says of a focus change is handed to the panel's own listener.
  */
-const own = ownProcess(import.meta.path);
+const own = ownProcess(import.meta.path, { moves: true });
 const user32 = dlopen("user32.dll", {
   PostMessageW: { args: [FFIType.u64, FFIType.u32, FFIType.u64, FFIType.i64], returns: FFIType.i32 },
   GetSystemMetrics: { args: [FFIType.i32], returns: FFIType.i32 },

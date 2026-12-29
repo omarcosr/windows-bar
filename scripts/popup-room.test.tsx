@@ -14,7 +14,7 @@ import { virtualCursor } from "./virtual-cursor";
  * is not on: off every screen Tarve draws no frames (nobody sees them), and the page change would
  * not run as on the bar. Every service is the test's own (panel-harness).
  */
-const own = ownProcess(import.meta.path);
+const own = ownProcess(import.meta.path, { moves: true });
 const user32 = dlopen("user32.dll", {
   PostMessageW: { args: [FFIType.u64, FFIType.u32, FFIType.u64, FFIType.i64], returns: FFIType.i32 },
   GetSystemMetrics: { args: [FFIType.i32], returns: FFIType.i32 },
@@ -457,16 +457,18 @@ test.if(own)("switching panels, every way, crossfades the first one into the nex
 
 /**
  * Beside a side dock, its tile near the screen's top, where the surface lies against the room's
- * end: a page change to a shorter page, with smooth and with elastic movement (the look really
- * applies it). In every capture the surface lies inside the window and the part its shape keeps, and
- * one of its edges or its middle stays still as it shrinks (also while a spring overshoots): its top,
- * against the room's end, where it rests.
+ * end: a page change to a shorter page, with smooth, elastic and no movement (the look really
+ * applies it; none is how it changes with Windows' animations off). In every capture the surface
+ * lies inside the window and the part its shape keeps, and one of its edges or its middle stays
+ * still as it shrinks (also while a spring overshoots): its top, against the room's end, where it
+ * rests.
  */
-test.if(own)("beside a side dock near a screen's end, a shorter page neither cuts the surface nor shifts it, smooth or elastic", async () => {
+test.if(own)("beside a side dock near a screen's end, a shorter page neither cuts the surface nor shifts it, smooth, elastic or without motion", async () => {
   const failed: Record<string, unknown>[] = [];
   taskbarPrefs.edge = "left";
-  for (const motion of ["smooth", "elastic"] as const) {
-    config.motion = motion;
+  for (const motion of ["smooth", "elastic", "none"] as const) {
+    config.motion = motion === "none" ? "smooth" : motion;
+    config.panels = (motion === "none" ? { "@look": { animation: "none" } } : {}) as typeof config.panels;
     cursor.set(away.x, 60);
     await m.panel.openPanel(m.specs.home, "");
     await sleep(1000);
@@ -495,6 +497,7 @@ test.if(own)("beside a side dock near a screen's end, a shorter page neither cut
     if (Math.abs(after.top - before.top) > 1.5) failed.push({ motion, restsElsewhere: after.top - before.top });
   }
   config.motion = "smooth";
+  config.panels = {} as typeof config.panels;
   expect(failed).toEqual([]);
   expect(errors).toEqual([]);
 }, 60_000);

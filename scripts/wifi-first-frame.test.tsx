@@ -15,7 +15,7 @@ import { errors, loadPanels } from "./panel-harness";
  */
 const VARIANTS = ["on", "off", "noAdapter", "unknown"] as const;
 type Variant = (typeof VARIANTS)[number];
-const own = ownProcess(import.meta.path, { variants: [...VARIANTS] });
+const own = ownProcess(import.meta.path, { variants: [...VARIANTS], moves: true });
 const variant = process.env.WINDOWSBAR_OWN_VARIANT as Variant;
 
 const user32 = dlopen("user32.dll", { IsWindowVisible: { args: [FFIType.u64], returns: FFIType.i32 }, GetSystemMetrics: { args: [FFIType.i32], returns: FFIType.i32 } }).symbols;
