@@ -4,7 +4,7 @@ import { weatherLabel } from "../../../services/weather";
 import { launch } from "../../../services/windows";
 import { formatTime } from "../../../native/locale-format";
 import { lineBox, numeric, ui, onWhite } from "../../../theme";
-import { Tile } from "../../ui";
+import { Tile, timeValue } from "../../ui";
 import { defineWidget, type WidgetContext } from "../../types";
 import { every, onClock, type ClockUnit } from "../../../services/clock";
 import type { DockMenuItem } from "../../../menu/dock-menu";
@@ -301,7 +301,7 @@ const weatherSun = defineWidget({
       >
       <Tile
         icon={<WeatherIcon code={0} isDay size={ui.app.icon - 4} />}
-        value={today ? formatTime(new Date(state.now < today.sunrise || state.now > today.sunset ? today.sunrise : today.sunset)) : "—"}
+        value={today ? timeValue(new Date(state.now < today.sunrise || state.now > today.sunset ? today.sunrise : today.sunset)) : "—"}
         onClick={preview ? undefined : openWeather}
         gap={8}
         padding={{ left: 10, right: 12 }}

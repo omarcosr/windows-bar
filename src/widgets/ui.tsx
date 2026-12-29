@@ -1,4 +1,4 @@
-import { Circle, Image, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, component, signal, type Child, type DraggableProps, type DropTargetProps, type Style } from "@tarve/core";
+import { Circle, Image, Path, Polyline, Pressable, Row, Svg, SvgRect, Text, View, component, layoutText, signal, type Child, type DraggableProps, type DropTargetProps, type Style } from "@tarve/core";
 import { Fragment } from "@tarve/core/jsx-runtime";
 import { COMPACT_PAD, devicePx, lightMode, litPlate, numeric, ui, veil, onWhite } from "../theme";
 import { elastic, motionMs, move } from "../motion";
@@ -8,13 +8,13 @@ import { HoverTip, hideTip, hoverTip, tipName } from "../menu/hover-tip";
 import { hidePeek } from "../menu/widget-peek";
 import { toggleDockMenu, type DockMenuSpec } from "../menu/dock-menu";
 import { fullForm } from "./form";
-import { formatDatePicture } from "../native/locale-format";
+import { formatDatePicture, formatTime } from "../native/locale-format";
 import { tileDragProps } from "../dock/state";
 import { glassUi } from "../glass/state";
 import { systemScale } from "../native/shell-icon";
 import { litPicture, litSlices, type Lit, type Paint } from "./lit-picture";
 
-import { t, language, latinLength } from "../i18n";
+import { t, language, latinLength, UI_FONT } from "../i18n";
 /**
  * The graphite card every dock widget sits on. Its content is one row, centred vertically, padded
  * 10 px on both sides (8 px on the left when it starts with a round icon or ring: `lead="round"`).
@@ -47,8 +47,8 @@ export function Tile(props: {
   side?: "full";
   /** The minimal tile's icon (a tool's mark, see brand-icons.tsx) instead of the tile's first element. */
   icon?: Child;
-  /** The data under the minimal tile's icon: the percentage, the count, the balance. */
-  value?: string;
+  /** The data under the minimal tile's icon: the percentage, the count, the balance; or lines of it (timeValue). */
+  value?: string | ColumnLines;
   valueColor?: string;
   style?: Style;
   children?: Child;
@@ -65,7 +65,9 @@ export function Tile(props: {
   const tip = props.preview || minimal || fullForm() ? undefined : props.tip;
   // A minimal tile with its own icon sits on the dock's tile colour (a white calendar page would hide it).
   const own_bg = minimal && props.icon ? undefined : props.background;
-  const style: Style = compact ? compactTile(own_bg ?? (joined ? "rgba(0,0,0,0)" : ui.tile.background), joined, minimal) : {
+  const value = typeof props.value === "string" ? { lines: [props.value], size: VALUE.size } : props.value;
+  // A value in two lines under its icon (a 12-hour time too wide for the column) takes more than the square.
+  const style: Style = compact ? compactTile(own_bg ?? (joined ? "rgba(0,0,0,0)" : ui.tile.background), joined, minimal, !!props.icon && (value?.lines.length ?? 0) > 1) : {
     width: props.width,
     height: ui.tile.height,
     radius: ui.tile.radius,
@@ -84,16 +86,19 @@ export function Tile(props: {
   };
   // A widget's own sizes and padding are made for the row; the compact tile keeps its own.
   const own = compact ? withoutBox(props.style) : props.style;
+  const valueLine = (line: string | undefined) =>
+    line ? (
+      <Text size={value!.size} weight={VALUE.weight} color={props.valueColor ?? ui.text} style={{ ...numeric, lineHeight: 1 }}>
+        {line}
+      </Text>
+    ) : null;
   const children = minimal
     ? props.icon
       ? compactTree(
           <View style={{ align: "center", gap: 3 }}>
             {props.icon}
-            {props.value ? (
-              <Text size={11} weight={700} color={props.valueColor ?? ui.text} style={{ ...numeric, lineHeight: 1 }}>
-                {props.value}
-              </Text>
-            ) : null}
+            {valueLine(value?.lines[0])}
+            {valueLine(value?.lines[1])}
           </View>,
         )
       : minimalTree(props.children)
@@ -205,11 +210,11 @@ export function menuClick(anchor: string, spec: () => DockMenuSpec & { id: strin
  * as the bar's tiles, its content (icon, ring, the number) stacked and centred, as tall as it needs.
  * Text that is still wider is cut at the tile's edge.
  */
-function compactTile(background: string, joined: boolean, minimal: boolean): Style {
+function compactTile(background: string, joined: boolean, minimal: boolean, tall = false): Style {
   return {
     width: compactTileWidth(),
-    // Minimal: a square, like the app icons' slots around it.
-    ...(minimal ? { height: compactTileWidth() } : { minHeight: ui.tile.height }),
+    // Minimal: a square, like the app icons' slots around it; `tall`, at least one.
+    ...(minimal ? (tall ? { minHeight: compactTileWidth() } : { height: compactTileWidth() }) : { minHeight: ui.tile.height }),
     radius: ui.tile.radius,
     background,
     borderWidth: joined ? 0 : 1,
@@ -245,13 +250,10 @@ function compactTree(node: Child): Child {
   if (type === Lines || type === Meter || type === Sparkline) next.compact = true;
   else if (type === Text) {
     next.style = { ...style, maxWidth: room, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textAlign: "center" };
-    // Smaller type where the text would not fit the tile (about 0.58 em per character), down
-    // to 8 px; past that it ends in an ellipsis.
     const text = typeof props.children === "string" || typeof props.children === "number" ? String(props.children) : null;
     const size = typeof props.size === "number" ? props.size : 13;
-    const fit = text ? Math.floor(room / (Math.max(1, latinLength(text)) * 0.58)) : size;
-    const capped = size > 13 ? Math.max(13, Math.min(size, Math.round(room * 0.4))) : size;
-    if (Math.min(capped, fit) !== size) next.size = Math.max(8, Math.min(capped, fit));
+    const sized = columnSize(text, size);
+    if (sized !== size) next.size = sized;
   } else if (type === Row || type === View || type === Pressable) {
     const row = type === Row || style.direction === "row";
     const wide = typeof style.width === "number" && style.width > room;
@@ -265,6 +267,48 @@ function compactTree(node: Child): Child {
     }
   }
   return { ...vnode, type, props: next } as unknown as Child;
+}
+
+/**
+ * The type compactTree gives a text of `size` px in the compact tile: smaller where it would not fit
+ * the tile (about 0.58 em a character), down to 8 px; past that it ends in an ellipsis.
+ */
+function columnSize(text: string | null, size: number) {
+  const room = compactWidth();
+  const fit = text ? Math.floor(room / (Math.max(1, latinLength(text)) * 0.58)) : size;
+  const capped = size > 13 ? Math.max(13, Math.min(size, Math.round(room * 0.4))) : size;
+  return Math.min(capped, fit) !== size ? Math.max(8, Math.min(capped, fit)) : size;
+}
+
+/** The type of the data under a minimal tile's icon (Tile `value`). */
+const VALUE = { size: 11, weight: 700 } as const;
+
+/** Lines one under another in a compact tile, each in the type the longest of them gets there. */
+export type ColumnLines = { lines: string[]; size: number };
+
+/**
+ * A time as a side-edge column's tile draws it: whole where it fits the tile in the type compactTree
+ * gives it, as the renderer lays it out; else its digits and its day period ("1:31" over "AM", "오후"
+ * over "1:31"), in the order they are read, as Windows' narrow vertical taskbar wraps its clock.
+ * `bare` is the time without its day period: the same for a 24-hour time, which stays whole. `size`
+ * and `weight` as the time is drawn, in tabular figures.
+ */
+export function columnTime(time: string, bare: string, size: number, weight: number): ColumnLines {
+  const at = bare === time ? -1 : time.indexOf(bare);
+  if (at < 0) return { lines: [time], size };
+  const layout = layoutText(time, { style: { fontFamily: UI_FONT, fontSize: columnSize(time, size), fontWeight: weight, ...numeric, whiteSpace: "nowrap" } });
+  const width = layout.width;
+  layout.free();
+  if (width <= compactWidth()) return { lines: [time], size };
+  const before = time.slice(0, at).trim();
+  const lines = before ? [before, bare] : [bare, time.slice(at + bare.length).trim()];
+  return { lines, size: Math.min(...lines.map((line) => columnSize(line, size))) };
+}
+
+/** Windows' short time of `d` as a Tile's `value`: in a minimal tile, in the lines columnTime gives it. */
+export function timeValue(d: Date): string | ColumnLines {
+  const time = formatTime(d);
+  return compactView(false) ? columnTime(time, formatTime(d, { marker: false }), VALUE.size, VALUE.weight) : time;
 }
 
 /**

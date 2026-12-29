@@ -2,7 +2,7 @@ import { Column, Row, Text, View } from "@tarve/core";
 import { HoverTip } from "../../../menu/hover-tip";
 import { formatDate, formatDayMonth, formatNamedDate, formatWeekdayDate } from "../../../native/locale-format";
 import { lineBox, numeric, ui, risen, onWhite, LIGHT_TEXT } from "../../../theme";
-import { Tile, compactView } from "../../ui";
+import { Tile, columnTime, compactView } from "../../ui";
 import { dockVertical } from "../../../services/taskbar-prefs";
 import { defineWidget } from "../../types";
 import { Colon, SegmentDigit, clickSetting, clockClick, clockMenu, clockParts, clockState, hourFormatSetting, timeText, weekdayName, type HourFormat } from "./shared";
@@ -55,20 +55,31 @@ export const clock = defineWidget({
   menu: clockMenu,
   View({ state, ctx, preview }) {
     const now = state.now;
-    // Compact (side-edge column): the time over day and month, as Windows' vertical taskbar clock.
+    // Compact (side-edge column): the time over day and month, as Windows' vertical taskbar clock. A 12-hour time
+    // too wide for the column takes two lines there, and the date gives way (the peek shows it).
     const compact = compactView(preview);
     // Over the date it is a line like its neighbours', so their baselines meet; alone it is larger.
     const lines = ui.tile.lines;
     const big = compact || ctx.config.showDate ? lines.primary : Math.round(ui.tile.height * 0.5);
+    const format = ctx.config.hourFormat as HourFormat;
+    const seconds = ctx.config.showSeconds && !compact;
+    const time = timeText(now, format, { seconds });
+    const shown = compact ? columnTime(time, timeText(now, format, { seconds, marker: false }), big, 600) : { lines: [time], size: big };
+    const dated = ctx.config.showDate && shown.lines.length === 1;
+    const line = (text: string | undefined) =>
+      text ? (
+        <Text size={shown.size} weight={600} color={ui.text} style={{ ...numeric, lineHeight: lines.lineHeight }}>
+          {text}
+        </Text>
+      ) : null;
     const click = clockClick(ctx);
     return (
       <HoverTip id={click.id} tip={click.tip} panelHover={click.panelHover} disabled={preview}>
         <Tile padding={{ left: 12, right: 12 }} onClick={click.onClick}>
-          <Column style={{ align: "center", gap: lines.gap, ...(ctx.config.showDate ? risen() : {}) }}>
-            <Text size={big} weight={600} color={ui.text} style={{ ...numeric, lineHeight: lines.lineHeight }}>
-              {timeText(now, ctx.config.hourFormat as HourFormat, { seconds: ctx.config.showSeconds && !compact })}
-            </Text>
-            {ctx.config.showDate ? (
+          <Column style={{ align: "center", gap: lines.gap, ...(dated ? risen() : {}) }}>
+            {line(shown.lines[0])}
+            {line(shown.lines[1])}
+            {dated ? (
               <Text size={lines.secondary} color={ui.muted} style={{ ...numeric, lineHeight: lines.lineHeight }}>
                 {compact ? formatDayMonth(now) : dateText(now, String(ctx.config.dateStyle))}
               </Text>

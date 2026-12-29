@@ -18,11 +18,50 @@ import { DAY, json, liveFeed, wave } from "./sample-feeds";
  * remote tiles without an account show their sample, as the bar does), "empty" (nothing playing, no
  * icons, no sensor; signed-in services answering nothing), "loading" (their answers never come) and
  * "error" (they fail). The gallery's row of previews is checked with "live".
+ *
+ * The clocks follow this PC's regional format there; three more processes (live) hold the clock at
+ * a set minute in a region's own format, whatever this PC's: a 12-hour time with its day period after
+ * it ("12:59 AM") and before it ("오후 12:59"), and a 24-hour one ("23:59"). In the column every tile
+ * that draws a time draws a 12-hour one at 40 px with its day period on a line of its own, and a
+ * 24-hour one whole on one line.
  */
 const STATES = ["live", "empty", "loading", "error"] as const;
 type State = (typeof STATES)[number];
-const own = ownProcess(import.meta.path, { walls: "renderer", variants: [...STATES], timeout: 600_000 });
-const state = (process.env.WINDOWSBAR_OWN_VARIANT || "live") as State;
+const CLOCKS = { "12h": { locale: "en-US", hour: 0 }, "12h-first": { locale: "ko-KR", hour: 12 }, "24h": { locale: "en-GB", hour: 23 } } as const;
+const own = ownProcess(import.meta.path, { walls: "renderer", variants: [...STATES, ...Object.keys(CLOCKS)], timeout: 600_000 });
+const variant = process.env.WINDOWSBAR_OWN_VARIANT || "live";
+const clock = CLOCKS[variant as keyof typeof CLOCKS] as (typeof CLOCKS)[keyof typeof CLOCKS] | undefined;
+const state = (clock ? "live" : variant) as State;
+/** The tiles that draw a time in the column: the clocks', and the sun's sunrise or sunset. */
+const TIMES = ["tray-clock", "clocks-clock", "clock-weather", "clocks-world-time", "weather-media-sun"];
+
+// The clock held at the minute's middle (time stands still, timers run), its times in the region's format.
+const locale = own && clock ? { ...(await import("../src/native/locale-format")) } : null;
+if (locale && clock) {
+  const RealDate = Date;
+  const at = new RealDate();
+  at.setHours(clock.hour, 59, 30, 0);
+  const fixed = at.getTime();
+  globalThis.Date = class extends RealDate {
+    constructor(...args: unknown[]) {
+      if (args.length) super(...(args as [number]));
+      else super(fixed);
+    }
+    static override now() {
+      return fixed;
+    }
+  } as unknown as DateConstructor;
+  mock.module("../src/native/locale-format", () => ({ ...locale, formatTime: (d: Date, o: Parameters<typeof locale.formatTime>[1] = {}) => locale.formatTime(d, { ...o, locale: o.locale ?? clock.locale }) }));
+}
+/** The region's day periods ("AM", "PM"; "오전", "오후"); none in 24 hours. */
+const periods = new Set(
+  locale && clock
+    ? [6, 18].map((h) => {
+        const d = new Date(2000, 0, 1, h);
+        return locale.formatTime(d, { locale: clock.locale }).replace(locale.formatTime(d, { locale: clock.locale, marker: false }), "").trim();
+      }).filter(Boolean)
+    : [],
+);
 
 const RealText = tarve.Text;
 const pass = { natural: false, ellipsis: new Set<string>() };
@@ -45,6 +84,9 @@ function FitText(props: Parameters<typeof RealText>[0]) {
 }
 // Only in its own process (behind the walls): `bun test scripts` shares one module registry between files.
 if (own) mock.module("@tarve/core", () => ({ ...tarve, Text: FitText }));
+// Windows has an additional clock (the world time shows it, hidden without one), whatever this PC has set.
+const clocks = own ? { ...(await import("../src/native/clocks")) } : null;
+if (clocks) mock.module("../src/native/clocks", () => ({ ...clocks, additionalClocks: () => [{ name: "Tokyo", offset: 540 }] }));
 
 /** The bar's modules, loaded only behind the walls. */
 async function loadBar() {
@@ -145,7 +187,7 @@ async function prepare() {
   for (const d of defs) {
     const w = b.mountWidget({ id: `fit:${d.type}`, type: d.type, config: configFor(d) });
     if (w) mounts.dock.set(d.type, w);
-    if (state === "live") {
+    if (variant === "live") {
       const g = b.mountWidget({ id: `preview:${d.type}`, type: d.type, config: structuredClone(d.defaultConfig) as Record<string, unknown> });
       if (g) mounts.gallery.set(d.type, g);
     }
@@ -241,7 +283,7 @@ async function problems(vertical: boolean, height: number) {
   const shown = await nodes(false);
   const natural = await nodes(true);
   pass.natural = false;
-  const where = `${state}${view.form === "gallery" ? " gallery" : ""} ${vertical ? "column" : "row"} ${height}`;
+  const where = `${variant}${view.form === "gallery" ? " gallery" : ""} ${vertical ? "column" : "row"} ${height}`;
   if (process.env.FIT_DEBUG) for (const [id, n] of shown) if (n.cell === process.env.FIT_DEBUG) console.log(where, n.kind, id, n.x, n.y, n.width, n.height, natural.get(id)?.width, JSON.stringify(n.text));
   const out: string[] = [];
   const texts = [...shown.values()].filter((n) => n.kind === "text" && n.text.trim() && !n.text.startsWith(HIDDEN));
@@ -270,12 +312,19 @@ async function problems(vertical: boolean, height: number) {
       const icon = DRAWN_ICON.has(d.type) || cell.some((n) => n.kind === "svg" || n.kind === "image" || (n.kind === "text" && /^([\ue000-\uf8ff]|[A-Z$◎])$/.test(n.text)));
       if (!value || !icon) out.push(`${where} ${d.type}: column tile without ${value ? "an icon" : "a value"}`);
     }
+  if (vertical && clock)
+    for (const type of TIMES) {
+      const lines = texts.filter((n) => n.cell === type).map((n) => n.text.trim());
+      const twelve = periods.size > 0;
+      if (twelve ? height === 40 && !lines.some((line) => periods.has(line)) : !lines.some((line) => /^\d{1,2}:\d\d$/.test(line)))
+        out.push(`${where} ${type}: ${twelve ? "the day period not on a line of its own" : "the time not whole on one line"} (${lines.join(" | ")})`);
+    }
   return out;
 }
 
-test.if(own)(`every widget's text fits its tile and the column shows an icon and a value, at 40, 48 and 80 px (${state})`, async () => {
+test.if(own)(`every widget's text fits its tile and the column shows an icon and a value, at 40, 48 and 80 px (${variant})`, async () => {
   const found: string[] = [];
-  if (state === "live") {
+  if (variant === "live") {
     view.form = "gallery";
     for (const h of HEIGHTS) found.push(...(await problems(false, h)));
     view.form = "dock";

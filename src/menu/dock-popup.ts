@@ -130,13 +130,15 @@ export function createDockPopup(
    * the surface lies against. Told its height, the surface lies centred on its tile as far as the
    * room allows. As its height at rest changes, of its top, middle and bottom the one that stays
    * still is the one that brings it nearest that place with the frame inside the room: it is never
-   * cut or shifted on its way, and rests there or near.
+   * cut or shifted on its way, and rests there or near. On whole pixels: content laid out half a
+   * pixel off takes a pixel more or less, and its height would change on the way.
    */
   const beside = (span: number): { top: number; lean: Lean } => {
     const room = bounds!.height;
     const tile = along - bounds!.y;
     const ideal = (height: number) => clamp(tile - height / 2, 0, Math.max(0, room - height));
-    if (!taken) return { top: ideal(span), lean: "center" };
+    const whole = (top: number) => clamp(Math.round(top), 0, Math.max(0, Math.floor(room - span)));
+    if (!taken) return { top: whole(ideal(span)), lean: "center" };
     const rest = taken.rest * scale;
     if (!lie) lie = { lean: 0.5, at: ideal(rest) + rest / 2, rest };
     else if (lie.rest !== rest) {
@@ -148,7 +150,7 @@ export function createDockPopup(
       lie = { lean, at: top + now * lean, rest };
     }
     const { lean, at } = lie;
-    return { top: clamp(at - span * lean, 0, Math.max(0, room - span)), lean: LEANS.find(([, k]) => k === lean)![0] };
+    return { top: whole(at - span * lean), lean: LEANS.find(([, k]) => k === lean)![0] };
   };
 
   /**

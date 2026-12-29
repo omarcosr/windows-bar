@@ -1,6 +1,6 @@
 import { Column, Row, Text, View, store } from "@tarve/core";
 import { weather, weatherLabel, weatherPoller } from "../../services/weather";
-import { Tile } from "../ui";
+import { Tile, columnTime, compactView } from "../ui";
 import { homeClick, homeClickSetting, homeClickTip, homeHover } from "../../panels/home";
 import { clockTip } from "../../services/clock-tooltip";
 import { launch } from "../../services/windows";
@@ -54,6 +54,16 @@ export default defineWidget({
     ];
     // The gallery's sample until the dock's own fetch has a reading.
     const temperature = weather.ready ? `${weather.temperature}°` : preview ? "24°" : "–";
+    const time = formatTime(now);
+    const size = compact ? 12 : 16;
+    // In a side-edge column the time is the tile: a 12-hour time too wide for it on two lines (columnTime).
+    const shown = compactView(preview) ? columnTime(time, formatTime(now, { marker: false }), size, 700) : { lines: [time], size };
+    const line = (text: string | undefined) =>
+      text ? (
+        <Text size={shown.size} weight={700} color="#fff" style={numeric}>
+          {text}
+        </Text>
+      ) : null;
     return (
       // A clock: a click opens the Home panel (or the notification center), as the taskbar clock opens its flyout.
       <Tile
@@ -68,9 +78,11 @@ export default defineWidget({
         style={{ direction: "column", align: "stretch", minWidth: 66 }}
       >
         <Row style={{ height: head, background: ui.red, align: "center", justify: "center", padding: { left: 6, right: 6 } }}>
-          <Text size={compact ? 12 : 16} weight={700} color="#fff" style={numeric}>
-            {formatTime(now)}
-          </Text>
+          {/* One element: the side-edge column's minimal tile keeps the band's first. */}
+          <Column style={{ align: "center", gap: 0 }}>
+            {line(shown.lines[0])}
+            {line(shown.lines[1])}
+          </Column>
         </Row>
         <Row style={{ flex: 1, align: "center", justify: "between", gap: 4, padding: { left: 6, right: 5 } }}>
           {compact ? (

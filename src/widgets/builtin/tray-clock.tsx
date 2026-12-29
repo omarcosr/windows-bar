@@ -3,7 +3,7 @@ import { openNotificationCenter } from "../../native/desktop";
 import { homeClick, homeClickSetting, homeClickTip, homeHover } from "../../panels/home";
 import { launch } from "../../services/windows";
 import { numeric, ui } from "../../theme";
-import { Tile } from "../ui";
+import { Tile, columnTime } from "../ui";
 import { dockVertical } from "../../services/taskbar-prefs";
 import { clockTip } from "../../services/clock-tooltip";
 import { defineWidget } from "../types";
@@ -52,10 +52,19 @@ export default defineWidget({
   },
   View({ state, ctx, preview }) {
     const now = state.now;
+    const lines = ui.tile.lines;
     const time = formatTime(now, { seconds: state.seconds });
-    // A side-edge column is narrow: the date without its year ("19/11"), as Windows' vertical taskbar shows it.
+    // A side-edge column is narrow: the date without its year ("19/11"), as Windows' vertical taskbar shows it,
+    // and a 12-hour time too wide for it on two lines (columnTime).
     const vertical = dockVertical() && !preview;
+    const shown = vertical ? columnTime(time, formatTime(now, { seconds: state.seconds, marker: false }), lines.primary, 400) : { lines: [time], size: lines.primary };
     const date = vertical ? formatDayMonth(now) : formatDate(now, "short");
+    const line = (text: string | undefined) =>
+      text ? (
+        <Text size={shown.size} weight={400} color={ui.text} style={{ ...numeric, lineHeight: lines.lineHeight }}>
+          {text}
+        </Text>
+      ) : null;
     return (
       <Tile
         onClick={homeClick(ctx.config, `tip:${ctx.instanceId}`)}
@@ -64,13 +73,12 @@ export default defineWidget({
         side="full"
         tip={{ id: `tip:${ctx.instanceId}`, lines: () => [...clockTip(true), homeClickTip(ctx.config)] }}
       >
-        <Column style={{ align: vertical ? "center" : "end", gap: ui.tile.lines.gap }}>
-          <Text size={ui.tile.lines.primary} weight={400} color={ui.text} style={{ ...numeric, lineHeight: ui.tile.lines.lineHeight }}>
-            {time}
-          </Text>
+        <Column style={{ align: vertical ? "center" : "end", gap: lines.gap }}>
+          {line(shown.lines[0])}
+          {line(shown.lines[1])}
           {ctx.config.showDate ? (
             // Windows 11 draws the date as the time: same size, same colour, right-aligned under it.
-            <Text size={ui.tile.lines.primary} weight={400} color={ui.text} style={{ ...numeric, lineHeight: ui.tile.lines.lineHeight }}>
+            <Text size={lines.primary} weight={400} color={ui.text} style={{ ...numeric, lineHeight: lines.lineHeight }}>
               {date}
             </Text>
           ) : null}

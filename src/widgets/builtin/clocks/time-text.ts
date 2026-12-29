@@ -40,10 +40,13 @@ export function clockParts(d: Date, format: HourFormat, utc = false) {
   return { hh: twelve ? String(h) : pad(h), mm: pad(m), ss: pad(s), suffix: mark.text, suffixBefore: mark.before };
 }
 
-/** Text time: Windows' own formatting for "system", else HH:MM(:SS) with AM/PM where the language puts it ("6:00 PM", "午後6:00"). */
-export function timeText(d: Date, format: HourFormat, options: { seconds?: boolean; utc?: boolean } = {}) {
+/**
+ * Text time: Windows' own formatting for "system", else HH:MM(:SS) with AM/PM where the language puts
+ * it ("6:00 PM", "午後6:00"); `marker: false` leaves AM/PM out.
+ */
+export function timeText(d: Date, format: HourFormat, options: { seconds?: boolean; utc?: boolean; marker?: boolean } = {}) {
   if (format === "system") return formatTime(d, options);
   const p = clockParts(d, format, options.utc);
   const time = `${p.hh}:${p.mm}${options.seconds ? `:${p.ss}` : ""}`;
-  return !p.suffix ? time : p.suffixBefore ? `${p.suffix}${time}` : `${time} ${p.suffix}`;
+  return !p.suffix || options.marker === false ? time : p.suffixBefore ? `${p.suffix}${time}` : `${time} ${p.suffix}`;
 }

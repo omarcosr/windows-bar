@@ -2,7 +2,7 @@ import { Column, Row, Text } from "@tarve/core";
 import { HoverTip } from "../../../menu/hover-tip";
 import { utcLabel, zoneTime, type ZoneTime } from "../../../native/clocks-zones";
 import { numeric, ui } from "../../../theme";
-import { Tile, compactView } from "../../ui";
+import { Tile, columnTime, compactView } from "../../ui";
 import { defineWidget } from "../../types";
 import { AnalogFace, Caption, clickSetting, clockClick, clockMenu, clockState, demoNow, hourFormatSetting, timeText, zoneChoices, type HourFormat } from "./shared";
 
@@ -145,14 +145,24 @@ export const worldTime = defineWidget({
     const z = zoneOrDemo(ctx.config.zone, now, preview, demos[2]!);
     const shift = z ? dayShift(z, now) : "";
     const click = clockClick(ctx);
+    const format = ctx.config.hourFormat as HourFormat;
+    const size = Math.round(ui.tile.height * 0.42);
+    const time = z ? timeText(z.wall, format, { utc: true }) : "--:--";
+    // In a side-edge column: a 12-hour time too wide for it on two lines (columnTime); the row there stacks them.
+    const shown = z && compactView(preview) ? columnTime(time, timeText(z.wall, format, { utc: true, marker: false }), size, 700) : { lines: [time], size };
+    const line = (text: string | undefined) =>
+      text ? (
+        <Text size={shown.size} weight={700} color={ui.text} style={{ ...numeric, lineHeight: 1.05 }}>
+          {text}
+        </Text>
+      ) : null;
     return (
       <HoverTip id={click.id} tip={click.tip} panelHover={click.panelHover} disabled={preview}>
         <Tile padding={{ left: 12, right: 12 }} onClick={click.onClick}>
           <Column style={{ gap: 0 }}>
             <Row style={{ gap: 5, align: "end" }}>
-              <Text size={Math.round(ui.tile.height * 0.42)} weight={700} color={ui.text} style={{ ...numeric, lineHeight: 1.05 }}>
-                {z ? timeText(z.wall, ctx.config.hourFormat as HourFormat, { utc: true }) : "--:--"}
-              </Text>
+              {line(shown.lines[0])}
+              {line(shown.lines[1])}
               {shift ? <Caption color={ui.orange}>{shift}</Caption> : null}
             </Row>
             {/* A Text of Caption's look, not Caption: in a side-edge column the compact tile fits a Text it holds to its width; there the city alone. */}

@@ -40,6 +40,7 @@ const advapi32 = dlopen("advapi32.dll", {
 });
 
 const TIME_NOSECONDS = 0x2;
+const TIME_NOTIMEMARKER = 0x4;
 const DATE_SHORTDATE = 0x1;
 const DATE_LONGDATE = 0x2;
 const LOCALE_NOUSEROVERRIDE = 0x80000000;
@@ -63,9 +64,12 @@ const text = (length: number) => (length > 1 ? Buffer.from(out.buffer, 0, (lengt
 const localeName = (locale?: string) => (locale ? Buffer.from(`${locale}\0`, "utf16le") : null);
 const override = (flags: number, locale?: string) => (locale ? flags | LOCALE_NOUSEROVERRIDE : flags) >>> 0;
 
-/** The user's short time ("23:24", "11:24 PM"), with seconds only when asked; `locale` asks another region's default. */
-export function formatTime(d: Date, options: { seconds?: boolean; utc?: boolean; locale?: string } = {}): string {
-  const flags = options.seconds ? 0 : TIME_NOSECONDS;
+/**
+ * The user's short time ("23:24", "11:24 PM"), with seconds only when asked; `locale` asks another
+ * region's default; `marker: false` leaves out the AM/PM mark and the space beside it ("11:24").
+ */
+export function formatTime(d: Date, options: { seconds?: boolean; utc?: boolean; locale?: string; marker?: boolean } = {}): string {
+  const flags = (options.seconds ? 0 : TIME_NOSECONDS) | (options.marker === false ? TIME_NOTIMEMARKER : 0);
   return text(kernel32.symbols.GetTimeFormatEx(localeName(options.locale), override(flags, options.locale), systemTime(d, options.utc), null, new Uint8Array(out.buffer), out.length));
 }
 

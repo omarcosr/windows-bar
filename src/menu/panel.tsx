@@ -282,7 +282,8 @@ const fitWindow = ({ surface: s, popup: room }: Slot) => {
   const rest = s.target + CHROME;
   if (!(s.state.changing || s.heightMoving)) {
     if (room.shown) s.frameMin.value = 0;
-    return room.fit({ rest, span: rest, now: rest });
+    // A height that changes without a move (no motion) still shows the one before until the next frame.
+    return room.fit({ rest, span: rest, now: (s.areaShown || s.target) + CHROME });
   }
   const now = Math.max(s.reserve, s.areaShown);
   const move = lookMove(lookOf(s), 220, 400, 0.2);
