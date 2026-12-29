@@ -60,8 +60,8 @@ const out = option("--out") ?? "dist";
 const baseUrl = option("--base-url") ?? `https://github.com/${REPO}/releases/download/${tag}/`;
 const exe = join(out, "WindowsBar.exe");
 const pack = join(out, "WindowsBar-bun.tarve");
-// The Tarve CLI's shebang names node, which bunx would honour: --bun keeps the CLI on Bun.
-const tarve = ["bunx", "--bun", "tarve"];
+// The Tarve CLI asks the process it runs in for `build --help` before it trims the executable: bun.exe answers, bunx.exe (or node, which its shebang names) does not.
+const tarve = ["bun", "node_modules/@tarve/core/dist/npm/cli.js"];
 const releaseDir = join(out, "release");
 const updatesDir = join(out, "updates");
 
