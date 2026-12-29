@@ -20,11 +20,24 @@ O vidro e a pérola pegam a cor do seu wallpaper; menus e painéis acompanham. B
 
 Nos dois formatos a barra pode reservar o espaço dela na tela, seguir a cor do app aberto ou se ocultar sozinha.
 
+## Vários monitores
+
+A barra pode aparecer só na tela principal, como no Windows ou em todas as telas. As outras telas têm a própria lista de widgets, os mesmos apps fixados e os efeitos da principal; quais janelas cada barra mostra segue o que está escolhido no Windows. Os ícones da bandeja ficam na barra principal.
+
 ## Painéis
 
 ![Painel de música aberto sobre a barra em Pérola, com capa, tempo e controles](docs/media/music.webp)
 
 Passe o mouse na música para ver capa, tempo e controles. Nos apps, aparecem as miniaturas das janelas abertas.
+
+Os blocos da barra também abrem painéis próprios, que você monta escolhendo os blocos e a ordem:
+
+- **Início**: notificações, música e calendário.
+- **Configurações rápidas**: Wi-Fi, Bluetooth, volume de cada app, brilho e modo de energia.
+- **Processador e memória**: uso, histórico e os programas que mais pesam.
+- **Discos**: o espaço de cada unidade.
+
+Quem preferir os painéis do Windows pode continuar com eles, nas opções de cada widget.
 
 <sub>Imagens ilustrativas, com o vidro e a pérola desenhados pelo código do app. Música, horário e números são exemplos.</sub>
 
@@ -74,11 +87,13 @@ Alguns widgets de serviços pedem uma chave de acesso, informada nas opções do
 Em **Configurações** você ajusta:
 
 - **Aparência**: formato e material, escolhidos por imagem, com os ajustes de cada um (brilho, fosco, refração, cores na borda; em Luz, as luzes do app em uso, da capa da música e do mouse); altura, cantos, tamanho dos ícones e espaço entre widgets.
-- **Posição**: alinhamento, distância da borda, reserva de espaço para as janelas maximizadas, faixa em volta do dock (ou a barra inteira) na cor do app aberto e ocultar automaticamente.
+- **Posição**: em quais telas a barra aparece, alinhamento, distância da borda, reserva de espaço para as janelas maximizadas, faixa em volta do dock (ou a barra inteira) na cor do app aberto e ocultar automaticamente.
+- **Efeitos**: a onda que o mouse levanta na borda da barra e a gota com que os painéis e menus saem dela, com altura, largura, velocidade e movimento.
 - **Ícones e janelas**: movimento suave ou elástico (com a elasticidade que você quiser), efeito ao passar o mouse, luz ao passar o mouse nos blocos (efeito, cor, intensidade e velocidade), linha de app aberto, ícones empilhados, comportamento do clique, miniaturas e menus que surgem suavemente.
 - **Avisos**: como o ícone de um app pede sua atenção.
+- **Painéis**: a aparência de tudo o que abre da barra (tamanho, cantos, material, transparência, cor e animação) e o conteúdo de cada painel.
 - **Sistema**: idioma (português, inglês, japonês ou chinês simplificado; por padrão segue o Windows, com inglês para os demais idiomas), abrir com o Windows, atualizações automáticas e restaurar os padrões.
-- **Na barra**: ordem e opções de cada widget que está na barra.
+- **Na barra**: ordem e opções de cada widget que está na barra, a da tela principal ou a das outras.
 - **Adicionar**: todos os widgets, com busca e categorias.
 
 A configuração fica em `%APPDATA%\windows-bar\config.json`.
@@ -202,6 +217,7 @@ Componentes de layout e texto (`Row`, `Column`, `View`, `Text`, `Image`...) e `s
 | Camada | Arquivos |
 | --- | --- |
 | Janela nativa: posição, reserva de espaço, esconder a barra do Windows, tela cheia | `src/native/dock-window.ts`, `src/native/win32.ts` |
+| Barras das outras telas: um processo por monitor, iniciado e seguido pela principal | `src/runtime/bar.ts`, `bar-processes.ts`, `bar-channel.ts` |
 | Vigia que confere e devolve a barra do Windows depois que o dock termina | `watchdog/src/main.rs`, `src/native/watchdog.ts` |
 | Bandeja e contadores de notificação (repassados ao Explorer) | `src/native/tray-host.ts`, `src/services/taskbar-host.ts`, `src/services/badges.ts` |
 | Serviços de dados | `src/services/` |
