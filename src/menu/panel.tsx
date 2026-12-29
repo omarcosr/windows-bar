@@ -731,11 +731,22 @@ const pageMotion = (s: Surface) => {
   return { transform: lookMove(look, 200, 380, 0.3), opacity: { duration: Math.round(170 / look.speed), easing: "easeOut" as const } };
 };
 
+/**
+ * The id of node `name` of surface `s` in its current opening. The surface mounts again with each
+ * opening, and Tarve sends a node's first size only under an id it has not reported yet
+ * (docs/tarve-gaps.md): under the last opening's ids, the area and the pages would never tell the
+ * sizes reset forgot.
+ */
+const openedId = (s: { frame: string; state: { opened: number } }, name: string) => `${s.frame}-${s.state.opened}-${name}`;
+
 /** The node id of page `k`'s scroll area on surface `s` (app.scrollTo). */
-export const pageScrollId = (s: { frame: string }, k: string) => `${s.frame}-scroll-${k}`;
+export const pageScrollId = (s: { frame: string; state: { opened: number } }, k: string) => openedId(s, `scroll-${k}`);
 
 /** The scroll area's id of the page shown in the dock's popup's surface (and a harness window's). */
 export const panelScrollId = () => pageScrollId(dock, currentKey(dock.state.stack));
+
+/** The page area's id in the dock's popup's surface (and a harness window's). */
+export const panelAreaId = () => openedId(dock, "area");
 
 /** A page of surface `s`: while it draws, its panel's View and all inside read their page, depth, surface and look. */
 const Page = component<{ s: Surface; k: string; name: string; depth: number }>(() => (props) => {
@@ -829,7 +840,7 @@ function SurfaceView(props: { s: Surface; popup?: boolean }) {
         }}
       >
         <View
-          id={`${s.frame}-area`}
+          id={openedId(s, "area")}
           onSize={(e) => (s.areaShown = e.borderBox.height)}
           onTransitionEnd={(e) => {
             if (e.property === "height") heightMoved(s);

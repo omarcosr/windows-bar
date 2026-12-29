@@ -148,8 +148,9 @@ export const worldTime = defineWidget({
     const format = ctx.config.hourFormat as HourFormat;
     const size = Math.round(ui.tile.height * 0.42);
     const time = z ? timeText(z.wall, format, { utc: true }) : "--:--";
+    const compact = !!z && compactView(preview);
     // In a side-edge column: a 12-hour time too wide for it on two lines (columnTime); the row there stacks them.
-    const shown = z && compactView(preview) ? columnTime(time, timeText(z.wall, format, { utc: true, marker: false }), size, 700) : { lines: [time], size };
+    const shown = compact && z ? columnTime(time, timeText(z.wall, format, { utc: true, marker: false }), size, 700) : { lines: [time], size };
     const line = (text: string | undefined) =>
       text ? (
         <Text size={shown.size} weight={700} color={ui.text} style={{ ...numeric, lineHeight: 1.05 }}>
@@ -163,12 +164,15 @@ export const worldTime = defineWidget({
             <Row style={{ gap: 5, align: "end" }}>
               {line(shown.lines[0])}
               {line(shown.lines[1])}
-              {shift ? <Caption color={ui.orange}>{shift}</Caption> : null}
+              {/* The column's square holds the time and the city alone: the day there is the peek's. */}
+              {shift && !compact ? <Caption color={ui.orange}>{shift}</Caption> : null}
             </Row>
-            {/* A Text of Caption's look, not Caption: in a side-edge column the compact tile fits a Text it holds to its width; there the city alone. */}
-            <Text size={ui.tile.lines.secondary - 1} weight={600} color={ui.muted} style={{ ...numeric, lineHeight: 1.1 }}>
-              {z ? (compactView(preview) ? z.label : `${z.label} · ${utcLabel(z.offset)}`) : t("widgets.clocks.world.timeZoneUnavailable")}
-            </Text>
+            {/* A Text of Caption's look, not Caption: in a side-edge column the compact tile fits a Text it holds to its width; there the city alone, and not under a time on two lines. */}
+            {compact && shown.lines.length > 1 ? null : (
+              <Text size={ui.tile.lines.secondary - 1} weight={600} color={ui.muted} style={{ ...numeric, lineHeight: 1.1 }}>
+                {z ? (compact ? z.label : `${z.label} · ${utcLabel(z.offset)}`) : t("widgets.clocks.world.timeZoneUnavailable")}
+              </Text>
+            )}
           </Column>
         </Tile>
       </HoverTip>
